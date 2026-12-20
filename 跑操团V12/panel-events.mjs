@@ -1,0 +1,247 @@
+import {venueChoice} from './gameplay/venues.mjs';
+import {playCommand} from './gameplay/activities.mjs';
+import {createHash, randomUUID} from 'node:crypto';
+import {JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, stripUnsafeText} from './gameplay/game.mjs';
+import {classify} from './intents.mjs';
+const giftNames = new Set(gifts.map(({gift})=>gift));
+const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
+const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
+const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
+const instruction=/^(?:定位小熊|取消贴贴|同意(?:\s*[@＠][^:：]+)?|贴贴\s*[@＠][^:：]+)$/u;
+const mention=/^(?:贴贴|同意)\s*[@＠](.+)$/u;
+const metadata=/^(?:\d{1,2}:\d{2}(?::\d{2})?|(?:粉丝团|粉丝|等级|Lv\.?|LV\.?)\s*\d{1,3}|房管|管理员|主播|铁粉|粉丝牌|直播间管理员)$/u;
+function panelName(value) {
+  const name=cleanNickname(value);
+  return name && !ignored.test(name) && !/[:：\r\n]/u.test(name)?name:'';
+}
+const giftVerb = /^(?:给主播送出了?|赠送了?|送出了?|送给主播|送了|投喂了?)/u;
+const giftLine = /^(.+?)\s*(?:给\s*主播\s*送\s*出\s*了?|赠\s*送\s*了?|送\s*出\s*了?|送\s*给\s*主播|送\s*了|投\s*喂\s*了?)\s*(.+)$/u;
+const giftText = value => value.replace(/\s+/gu,'')
+  .replace(/[！-～]/g, char=>String.fromCharCode(char.charCodeAt(0)-0xfee0));
+
+function giftDetails(value, afterVerb) {
+  let body=giftText(value);
+  if(afterVerb) body=body.replace(/^(?:给主播|主播)?[:]?/u,'');
+  body=body.replace(/^礼物:?/u,'').replace(/thuglife/iu,'墨镜');
+  // The dedicated gift panel can prefix the unit or put an explicit
+  // quantity after the name. Never infer an amount from an arbitrary number.
+  if(afterVerb)body=body.replace(/^一副墨镜$/u,'墨镜')
+    .replace(/^(\d{1,4})副墨镜$/u,'$1个墨镜')
+    .replace(/^墨镜(\d{1,4})(?:副|个)$/u,'墨镜×$1')
+    .replace(/^墨镜([xX×✕*]\d{1,4})连击$/u,'墨镜$1');
+  const amount=body.match(/^(?:(一[份束只朵]|\d{1,4}[个份支朵瓶根发枚辆颗束只]?))?(.+?)(?:(?:连击[xX×✕*]?|[xX×✕*])(\d{1,4})[个份支朵瓶根发枚辆颗束只]?)?$/u);
+  if(!amount || (amount[1] && amount[3])) return;
+  const gift=canonicalGift(amount[2]);
+  if(!giftNames.has(gift)) return;
+  let count=1;
+  if(amount[1] && !amount[1].startsWith('一')) count=Number.parseInt(amount[1],10);
+  if(amount[3]) count=Number(amount[3]);
+  if(count<1||count>9999) return;
+  return {gift,count};
+}
+
+function parseGiftRow(row, parts, line) {
+  // The collector marks fragments from a row in the dedicated gift area as structured.
+  // An exact gift field in such a row can be present even when the verb is an inaccessible icon.
+  const firstName=parts.length>1 && row.structured && parts[0]==='管理员' && giftVerb.test(giftText(parts[1]))
+    ? parts[0] : parts.length>1 ? panelName(parts[0]) : '';
+  if(firstName) {
+    const tail=giftText(parts.slice(1).join(''));
+    if(giftVerb.test(tail)) {
+      const details=giftDetails(tail.replace(giftVerb,''),true);
+      if(details) return {type:'gift',name:firstName,...details};
+    } else if(row.structured===true && !giftVerb.test(firstName) && !/^[:：]/u.test(tail)) {
+      const details=giftDetails(tail,false);
+      if(details) return {type:'gift',name:firstName,...details};
+    }
+  }
+  const match=giftLine.exec(line);
+  if(!match) return;
+  const name=panelName(match[1]);
+  if(!name) return;
+  const details=giftDetails(match[2],true);
+  if(details) return {type:'gift',name,...details};
+}
+function stripMeta(parts,area){
+  while(parts.length>1 && metadata.test(parts[0])){
+    if(area==='gift' && giftVerb.test(giftText(parts[1]))) break;
+    parts.shift();
+  }
+  return parts;
+}
+// The source must distinguish the gift area from comments. A typed comment
+// cannot create a gift, even if it contains the same words as a gift notice.
+export function parseRow(row,{conversation=false}={}) {
+  if(!['chat','gift'].includes(row?.area) || !Array.isArray(row.parts) || row.parts.length>45) return;
+  // Only an identified picture *after* a complete gift phrase can be
+  // redundant. Never strip a nickname, a plain text token or a different gift.
+  if(row.area==='gift' && row.structured===true && Array.isArray(row.images) && row.images.length){
+    const images=new Set(row.images.filter(i=>Number.isInteger(i)&&i>0&&i<row.parts.length));
+    const keep=row.parts.filter((value,i)=>{
+      if(!images.has(i)||typeof value!=='string')return true;
+      if(!/^(?:墨镜(?:图标|图片)?|礼物图标[:：]?墨镜|🕶️?|图片|礼物图标|图标)$/u.test(giftText(clean(value)).replace(/thuglife/iu,'墨镜')))return true;
+      const prefix=giftText(row.parts.slice(0,i).map(clean).join(''));
+      const match=giftLine.exec(prefix);
+      return !match || giftDetails(match[2],true)?.gift!=='墨镜';
+    });
+    if(keep.length!==row.parts.length)row={...row,parts:keep};
+  }
+  // Preserve words inside a comment. Dropping a fragment such as “发送”
+  // would otherwise change an explanation into a literal vote or jump.
+  let parts=stripMeta(row.parts.map(clean).filter(p => p && ((conversation && row.area==='chat') || !ignored.test(p) ||
+    (row.area==='gift' && p==='管理员'))),row.area);
+  if(!parts.length || parts.join('').length>1100) return;
+  const line=parts.join(' ').replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/u,'');
+  if(row.area==='chat'){
+    // Do not turn pasted control characters into a literal action or ballot.
+    if(conversation && row.parts.some(p=>typeof p==='string' && stripUnsafeText(p)!==p.normalize('NFC')))return;
+    let name, text;
+    // An @ mention, emoji or nickname can span several accessibility nodes.
+    // Preserve spaces inside each fragment without inventing any between nodes.
+    const comment=parts.join('').replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/u,'');
+    const colon=comment.match(/^([^：:]+?)\s*[:：]\s*(.+)$/u);
+    if(colon) [,name,text]=colon;
+    else if(parts.length===2) [name,text]=parts;
+    else if(row.structured===true && parts.length>2){
+      name=parts[0];
+      text=parts.slice(1).join('');
+    }
+    name=panelName(name); text=cleanChatText(text);
+    // A gift notice split across the name and comment is never a command.
+    // A genuine question about a missed gift may only become a fixed reply.
+    if(conversation && giftLine.test(comment) && classify(text)!=='missing')return;
+    const reverse=/^[@＠]([^:：@＠]+?)\s+(贴贴|同意)$/u.exec(text);
+    if(reverse) text=reverse[2]+' @'+reverse[1].trim();
+    else if(row.structured && /^[@＠]/u.test(text) && /^(贴贴|同意)$/u.test(parts.at(-1))) {
+      const verb=parts.at(-1);
+      text=verb+' @'+text.slice(1,-verb.length).trim();
+    }
+    const target=mention.exec(text)?.[1];
+    if(!name || (target!==undefined && !panelName(target))) return;
+    if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && !instruction.test(text) && !(!conversation && text==='找我') &&
+       !(conversation && classify(text)))return;
+    return {type:'chat',name,text};
+  }
+  return parseGiftRow(row,parts,line);
+}
+
+// A visible row can outlive a whole race. Match the accessible node rather
+// than the current ordinal of another gift with the same sender and text.
+const refOf=row=>row.area==='gift' && typeof row.ref==='string' && /^-?\d{1,12}\.\d{1,10}$/.test(row.ref)
+  ? row.ref : null;
+function overlap(oldRows,newRows) {
+  for(let k=Math.min(oldRows.length,newRows.length);k>0;k--){
+    if(newRows.slice(0,k).every((r,i)=>r.fingerprint===oldRows[oldRows.length-k+i].fingerprint))return k;
+  }
+  return 0;
+}
+export function tracker({seed=randomUUID(),conversation=false}={}) {
+  const previous=new Map();
+  let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null;
+  const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
+  const glasses=health.glasses={passed:0,baseline:0,unreadable:0,recovered:0,lastPassedAt:null,lastUnreadableAt:null};
+  const badRows=new Set();
+  return {
+    health,
+    reset(){ if(!initial)health.reattachments++; initial=true; reattaching=lastGifts.length>0; },
+    tick(rows,now=Date.now()){
+      const events=[],items=[],gifts=[];
+      const occurrences=new Map();
+      health.visible=health.readable=health.identified=0;
+      for(const row of rows) {
+        if(row?.area==='gift')health.visible++;
+        const action=parseRow(row,{conversation});
+        if(!action){
+          if(row?.area==='gift' && Array.isArray(row.parts) && row.parts.length<=45 &&
+             /(?:送出|赠送|送给主播|投喂|送了).*(?:墨镜|thuglife)/iu.test(giftText(row.parts.map(clean).join('')))){
+            const token=hash(JSON.stringify([refOf(row),row.key,row.parts]));
+            if(!badRows.has(token)){
+              badRows.add(token);glasses.unreadable++;glasses.lastUnreadableAt=now;
+              if(badRows.size>128)badRows.delete(badRows.values().next().value);
+            }
+          }
+          continue;
+        }
+        const fingerprint=hash(JSON.stringify([action.type,action.name,action.gift||action.text]));
+        const nth=occurrences.get(fingerprint)||0;
+        occurrences.set(fingerprint,nth+1);
+        const ref=refOf(row);
+        // Same-second row ordinals shift as comments scroll. Never turn an old
+        // chat command into a fresh event just because a preceding row vanished.
+        const stableChat=action.type==='chat' && (conversation || action.text===JUMP_TEXT);
+        const rowKey=stableChat && typeof row.key==='string'
+          ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1') : row.key;
+        const key=hash([row.area,ref ? 'node:'+ref : rowKey||('similar-'+nth),fingerprint].join('|'));
+        const item={key,ref,action,fingerprint,fallback:!ref&&!row.key,stamp:row.key};
+        items.push(item);
+        if(action.type==='gift'){
+          health.readable++;
+          if(ref||row.key)health.identified++;
+          gifts.push(item);
+        }
+      }
+      // On a momentary disconnect, an unchanged old node anchors the list.
+      // Only rows appended below it can be new. A recreated panel containing
+      // the same history is a baseline, not a second series of transactions.
+      const anchors=new Set(lastGifts.filter(g=>g.ref).map(g=>g.key));
+      const anchor=gifts.findLastIndex(g=>g.ref&&anchors.has(g.key));
+      const shift=anchor<0 ? overlap(lastGifts,gifts) : 0;
+      const fallbackScroll=shift>0 && shift<lastGifts.length && shift<gifts.length &&
+        gifts.every(g=>g.fallback) && lastGifts.every(g=>g.fallback);
+      const rebuilt=anchor<0 && shift>0 && (reattaching ||
+        (shift>=2 && gifts.every(g=>g.ref) && shift===gifts.length && shift===lastGifts.length));
+      if(rebuilt||fallbackScroll){
+        for(let i=0;i<shift;i++) gifts[i].mapped=lastGifts[lastGifts.length-shift+i].record;
+        if(fallbackScroll)for(const g of gifts.slice(shift))g.appended=true;
+      }
+      let index=-1;
+      for(const item of items){
+        const {action,key,ref}=item;
+        const gift=action.type==='gift';
+        if(gift)index++;
+        const old=item.appended ? undefined : item.mapped||previous.get(key);
+        const count=action.count||1;
+        if(old && (action.type==='chat'||count<=old.count)){
+          old.seen=now; item.record=old; previous.set(key,old); continue;
+        }
+        const token=old?.token||hash(seed+'|'+(++serial)+'|'+key);
+        item.record={count,token,seen:now,identified:!!ref};
+        previous.set(key,item.record);
+        const uncertain=(initial && !(gift && ref && (anchor>=0 || rebuilt))) ||
+          (gift && ref && !old && index<anchor) ||
+          (gift && ref && reattaching && anchor<0 && !rebuilt);
+        if(uncertain){
+          // The panel can scroll through all old anchors during a short stall.
+          // Only a previously unseen, time-stamped row newer than the last
+          // good scan can bridge this gap. Never replay the startup history.
+          const parts=gift && ref && !old && typeof item.stamp==='string' &&
+            /^time:([01]\d|2[0-3]):([0-5]\d):([0-5]\d):\d+$/u.exec(item.stamp);
+          let fresh=false;
+          if(parts && previousScan!==null && now>previousScan && now-previousScan<30000){
+            const stamp=new Date(now);
+            stamp.setHours(+parts[1],+parts[2],+parts[3],0);
+            if(+stamp>now)stamp.setDate(stamp.getDate()-1);
+            fresh=+stamp>previousScan && +stamp<=now;
+          }
+          if(!fresh){if(action.gift==='墨镜')glasses.baseline++;continue;}
+          if(action.gift==='墨镜')glasses.recovered++;
+        }
+        const uid='panel:'+hash(seed+'|'+action.name);
+        if(gift){
+          action.count=count-(old?.count||0);health.dispatched++;
+          if(action.gift==='墨镜'){glasses.passed+=action.count;glasses.lastPassedAt=now;}
+        }
+        events.push({...action,uid,id:'row:'+token+'-'+count});
+      }
+      if(gifts.length){
+        lastGifts=gifts.map(({key,ref,fingerprint,record,fallback})=>({key,ref,fingerprint,record,fallback}));
+        reattaching=false;
+      }
+      initial=false;previousScan=now;
+      for(const [k,v] of previous) if(!v.identified && now-v.seen>90000)previous.delete(k);
+      while(previous.size>4096)previous.delete(previous.keys().next().value);
+      return events;
+    },
+  };
+}
+

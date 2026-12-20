@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一二布布跑操团 · 客厅游乐会</title>
+<style>
+body{margin:0;background:#11231e;color:#fffaf1;font:15px "Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;gap:24px;min-height:100vh;flex-wrap:wrap}
+canvas{width:min(54vh,90vw);height:auto;border-radius:8px}
+section{padding:12px;max-width:320px}button{background:#b5f1c8;border:0;color:#153d32;border-radius:12px;padding:12px 18px;font:inherit;font-weight:700;cursor:pointer}
+p{white-space:pre-line;line-height:1.8;color:#cbdfd6}output{display:block;max-width:280px;margin:18px 0;line-height:1.8}
+.music{padding:14px;border:1px solid #40554a;border-radius:12px;background:#192e26}
+.music label{display:flex;align-items:center;gap:10px;justify-content:space-between}
+select{display:block;margin:9px 0 14px;width:100%;padding:8px;color:#fffaf1;border-radius:6px;border:1px solid #63756a;background:#203e32;font:inherit}
+input{min-width:60px;flex:1;accent-color:#b5f1c8}#level{min-width:42px;text-align:right}
+#playing{display:block;margin-top:10px;color:#cbdfd6}
+button:disabled{opacity:.52;cursor:default}h2{margin:0 0 6px}p,output{margin:8px 0;line-height:1.55}
+.desk{width:min(92vw,330px);max-width:330px}
+.desk small{display:block;color:#cbdfd6;line-height:1.6}
+.music+.music{margin-top:10px}#scene{padding:6px 11px;font-size:13px;border-radius:8px}
+#reply{margin-bottom:8px}#replyStatus{margin:6px 0 0}
+.bar{display:flex;justify-content:space-between;align-items:center}
+@media(min-width:820px){.desk{max-height:94vh;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#486658 transparent}}
+.roomDesk{background:#fff7e5;color:#433126;border:1px solid #f4e7c8;border-radius:19px;padding:18px;margin:14px 0}
+.roomDesk h3{margin:0;font-size:21px;letter-spacing:.6px}.roomDesk small{color:#6f5546;margin-top:8px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.roomDesk button{font-size:14px;padding:10px 12px;background:#e9dfc9;color:#634129;border-radius:11px}
+.roomDesk button.primary{color:white;background:#21664d;font-weight:800}
+.roomDesk button:hover:enabled{filter:brightness(.95)}#roomValue{color:#25654c;font-weight:bold}
+.roomDesk [hidden],body [hidden]{display:none!important}
+#meterHelp{font-size:13px;color:#634129;margin:12px 0 2px}#meterHelp summary{cursor:pointer;font-weight:bold}#meterHelp input{padding:8px;background:#fffef7;border:1px solid #cdb89a;border-radius:8px;min-width:0;font:inherit;width:100px}#meterHelp form{display:flex;gap:8px;margin-top:9px}.roomDesk #cmdNote{color:#a54928}.roomDesk #cmdNote:empty{display:none}
+body.preview{background:#102f26 radial-gradient(ellipse at 40% 45%,#285442,#112c24 75%)}
+body.preview canvas{box-shadow:0 20px 75px #04150e55;border-radius:18px}
+body.preview .desk{width:min(92vw,360px);max-width:360px}
+body.preview :is(.music,#start,#status,#heartStats,#relay,#onAirInfo){display:none!important}
+body.preview #source{font-size:13px;color:#bbd2c9}
+body.preview h2{font-size:25px}
+#playPanel{margin-top:12px}
+#playPanel small{margin-top:3px}
+#switches,#playKeys{display:flex;gap:6px;margin:6px 0}
+#playPanel button{flex:1;font-size:14px;padding:9px 3px}
+#playKeys button{background:#fffdf7;border:1px solid #d49762;color:#8e3d1f}
+#switches button[aria-pressed=true]{color:white;background:#a44c35}
+#playStatus{font-weight:bold}
+body.preview .roomDesk{margin:10px 0;padding:16px}
+body.preview .roomDesk>.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+body.preview .roomDesk>.actions button{padding:9px 6px}
+body.preview #trialPanel{margin-top:12px;padding-top:10px}
+#trialPanel{margin-top:14px;padding-top:12px;border-top:1px solid #e9d9b9}
+#trialPanel .actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:7px 0 9px}
+#trialPanel button{padding:10px 2px;font-size:14px}
+#trialPanel button[aria-pressed=true]{background:#26694d;color:#fff9ed}
+#trialPanel button[data-room=sun],#trialPanel button[data-room=rain],#trialPanel button[data-room=snowfall]{background:#d5e8eb;color:#194552}
+#listen{background:#cfefe1;color:#174733;font-size:14px;margin-right:10px;padding:10px 15px}
+#localLine{margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff12;line-height:1.7}
+#localLine:empty{display:none}
+@media(max-width:800px){body{gap:4px;padding:12px 0}body.preview canvas{width:min(50vh,85vw)}}
+body.phoneView #field{width:min(43vh,89vw);height:auto;aspect-ratio:1206 / 2622;object-fit:cover;object-position:50% 50%}
+#framing{padding:6px 10px;border-radius:8px;font-size:13px;color:#d8fbe4;background:#29543f;border:1px solid #73a68b}
+#framingHint{margin-left:8px;display:inline}
+</style>
+<canvas width="1080" height="1920" id="field"></canvas>
+<section class="desk"><h2>一二布布跑操团 · 客厅游乐会</h2><p id="subtitle">1080 × 1920　竖屏 · 本机输出</p>
+<button id="framing" type="button" aria-pressed="true">看完整推流</button><small id="framingHint">长屏取景预览 · 不影响推流</small>
+<div class="roomDesk">
+  <div class="bar"><h3 id="roomTitle">准备集合</h3><span id="roomValue"></span></div>
+  <small id="roomTip">正在连接客厅…</small>
+  <div id="playPanel" hidden>
+    <div class="bar"><b>客厅活动</b><small id="playStatus"></small></div>
+    <div id="switches">
+      <button data-switch="balloon">气球吊布布</button>
+      <button data-switch="hide">沙发捉迷藏</button>
+      <button data-switch="pillow">枕头大战</button>
+    </div>
+    <small id="playHint">点击下面的按钮模拟观众弹幕</small>
+    <div id="playKeys"></div>
+  </div>
+  <div id="trialPanel" hidden>
+    <b id="trialTitle">弹幕选场</b>
+    <div class="actions">
+      <button data-room="tulip" hidden>郁金香</button>
+      <button data-room="xmas" hidden>圣诞</button>
+      <button data-room="beach" hidden>海边</button>
+      <button data-room="snow" hidden>雪地</button>
+      <button data-room="sun" hidden>晴天</button>
+      <button data-room="snowfall" hidden>下雪</button>
+      <button data-room="rain" hidden>下雨</button>
+    </div>
+    <small id="trialTip"></small>
+  </div>
+  <div class="actions">
+    <button class="primary" data-room="like" hidden>模拟 +500 赞</button>
+    <button data-room="photo" hidden>跳到合影</button>
+    <button data-room="heart" hidden>模拟小心心</button>
+    <button data-room="glasses" hidden>模拟墨镜</button>
+    <button data-room="jump" hidden>小熊跳一下</button>
+    <button data-room="hello" hidden>打招呼</button>
+  </div>
+  <details id="meterHelp" hidden>
+    <summary>手动同步本场点赞</summary>
+    <small>仅填直播伴侣显示的精确累计值。首次记录作为起点，之后按新增量更新。</small>
+    <form id="likeForm"><input type="number" id="totalLikes" aria-label="本场累计点赞" min="0" step="1" max="9007199254740991" required placeholder="累计赞数"><button type="submit" id="recordTotal">同步</button></form>
+  </details>
+  <small id="cmdNote" role="status"></small>
+</div>
+<button id="listen" hidden>开启试听</button>
+<small id="listenTip" hidden>本机试听客厅新曲、跑操原曲和点名语音。开启后试试打招呼或模拟送礼。</small>
+<div id="localLine" hidden></div>
+<button id="start" disabled hidden>启动本机视频源</button><output id="status">正在连接游戏</output>
+<div class="music">
+  <div class="bar"><label for="reply">互动解说</label><button id="scene" disabled>解说当前跑况</button></div>
+  <select id="reply">
+    <option value="ai">DeepSeek 辅助解说 + 本机问答</option>
+    <option value="local">只用本机台词与问答</option>
+    <option value="off">关闭互动解说，保留原版对白</option>
+  </select>
+  <small id="replyHelp">礼物点名在本机完成。只向模型发送预设话题和场景。人数、圈数和倒计时显示实时字幕。</small>
+  <small id="replyStatus">DeepSeek 按互动触发，不限累计次数，按实际用量计费。</small>
+</div>
+<div class="music">
+  <label for="track">跑操原曲起点</label>
+  <select id="track">
+    <option value="clip">《跑步曲》 · 原版起拍段</option>
+    <option value="intro">《跑步曲》 · 从头播放</option>
+  </select>
+  <label>配乐音量 <input id="volume" type="range" min="0" max="100" value="67"><span id="level">67%</span></label>
+  <label>对白音量 <input id="dialogueVolume" type="range" min="0" max="100" value="88"><span id="dialogueLevel">88%</span></label>
+  <small id="dialogueStatus">一二和布布 · 双人对白与字幕</small>
+  <small id="playing">口令和脚步声的音量独立保持不变</small>
+</div>
+<p id="source">正在读取消息状态</p><small id="heartStats"></small><p id="relay"></p><p id="onAirInfo">直播伴侣使用此视频源时，请保持页面打开。</p></section>
+<script type="module">
+import {games} from './activities.mjs';
+import {venues,venueFor} from './venues.mjs';
+import {previewAudio} from './preview-audio.mjs';
+import {captionParts} from './dialogue-caption.mjs';
+import {renderer} from './paint.mjs';
+import {gifts} from './game.mjs';
+import {RunAudio,defaults} from './sound.mjs';
+import {VIDEO_FPS,motionClock} from './smooth-clock.mjs';
+import {Dialogue} from './dialogue.mjs';
+import {drawDialogue} from './dialogue-caption.mjs';
+const displayTime=motionClock();
+const canvas=document.querySelector('#field');
+const frameButton=document.querySelector('#framing');
+function framing(narrow){
+  document.body.classList.toggle('phoneView',narrow);
+  frameButton.setAttribute('aria-pressed',String(narrow));
+  frameButton.textContent=narrow?'看完整推流':'看长屏取景';
+  document.querySelector('#framingHint').textContent=(narrow?'长屏取景':'9∶16 全画面')+'预览 · 不影响推流';
+}
+frameButton.onclick=()=>framing(!document.body.classList.contains('phoneView'));
+framing(true);
+const paint=renderer(canvas);
+const start=document.querySelector('#start');
+const status=document.querySelector('#status');
+const connection=document.querySelector('#relay');
+const source=document.querySelector('#source');
+const heartStats=document.querySelector('#heartStats');
+const track=document.querySelector('#track'), volume=document.querySelector('#volume');
+const playing=document.querySelector('#playing'), level=document.querySelector('#level');
+const dialogueVolume=document.querySelector('#dialogueVolume'),dialogueLevel=document.querySelector('#dialogueLevel');
+const dialogueStatus=document.querySelector('#dialogueStatus');
+const reply=document.querySelector('#reply'),scene=document.querySelector('#scene');
+const replyStatus=document.querySelector('#replyStatus');
+const replyHelp=document.querySelector('#replyHelp'),defaultHelp=replyHelp.textContent;
+let previousRelease;
+let lastSeq=0,accepted=0,spoken=0,epoch=0;
+const replyMode=()=>sound?.dialogue?.level?reply.value:'off';
+function discardReply(){
+  epoch++;
+  sound?.dialogue?.cancelLive();
+}
+reply.onchange=()=>{discardReply();controls();};
+scene.onclick=async()=>{
+  if(!sourceId||replyMode()==='off')return;
+  scene.disabled=true;
+  try{
+    const r=await fetch('/scene?id='+sourceId,{method:'POST',signal:AbortSignal.timeout(1800)});
+    const result=await r.json();
+    replyStatus.textContent=result.ok?'正在准备跑况解说':'当前正在播报、处于冷却或不在跑操中';
+  }catch{replyStatus.textContent='解说服务未连接';}
+};
+async function receiveLine(line){
+  if(!line || !recorder || !ctx || line.seq<=lastSeq || !state.source?.connected ||
+      replyMode()==='off' || (line.kind==='ai' && replyMode()!=='ai'))return;
+  lastSeq=line.seq;
+  const active=ctx,version=epoch;
+  let buffer=null;
+  if(line.hasAudio){
+    for(let attempt=0;attempt<2 && !buffer && version===epoch && state.commentary?.seq===line.seq;attempt++){
+      try{
+        const r=await fetch('/commentary.wav?seq='+line.seq,{signal:AbortSignal.timeout(160)});
+        if(r.ok)buffer=await active.decodeAudioData(await r.arrayBuffer());
+      }catch{}
+    }
+  }
+  if(active!==ctx || version!==epoch || state.commentary?.seq!==line.seq ||
+      !state.source?.connected || performance.now()-received>=1200 || replyMode()==='off')return;
+  if(sound?.dialogue?.offerLive({...line,buffer})){
+    accepted++;
+    if(sound.dialogue.active.sources.length)spoken++;
+  }
+}
+dialogueStatus.style.display='block';
+dialogueVolume.oninput=()=>{
+  dialogueLevel.textContent=dialogueVolume.value+'%';
+  sound?.dialogue?.setVolume(Number(dialogueVolume.value));
+  if(!Number(dialogueVolume.value))discardReply();
+};
+let originalBg;
+let state, received, sound, recorder, ctx, timer, sourceId;
+let starting=false, inUse=false, mirrored=false;
+const el=id=>document.getElementById(id);
+const previewTab=crypto.randomUUID();
+const trialSound=previewAudio(el('listen'),async value=>{
+  try{
+    const r=await fetch('/room',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
+      body:JSON.stringify({kind:'listen',value,tab:previewTab})});
+    if(!r.ok)throw Error();
+  }catch{
+    if(value)el('cmdNote').textContent='点名语音暂未连接，可以关闭试听再重新开启。';
+  }
+});
+let demoCue=null;
+let sending=false,shownPhase='',shownGame='';
+function activityDesk(r,preview){
+  const a=r?.activity;
+  el('playPanel').hidden=!preview||!a;
+  if(!preview||!a){shownGame='';return;}
+  const spec=games[a.kind];
+  if(shownGame!==a.serial){
+    shownGame=a.serial;
+    el('cmdNote').textContent='';
+    el('playKeys').replaceChildren(...Object.entries(spec.choices).map(([key,word])=>{
+      const b=document.createElement('button');
+      b.textContent=word;
+      b.dataset.move=key;
+      b.onclick=()=>void roomCommand('play',key,a.serial);
+      return b;
+    }));
+  }
+  for(const b of el('switches').querySelectorAll('button')){
+    b.disabled=sending;
+    b.setAttribute('aria-pressed',String(b.dataset.switch===a.kind));
+    b.title=b.dataset.switch===a.kind?'重新试玩这项活动':'切换试玩活动';
+  }
+  for(const b of el('playKeys').querySelectorAll('button')){
+    b.disabled=sending||a.done||!state.source?.connected||
+      (b.dataset.move==='higher' && a.balloons>=7)||
+      (a.shots?.some(shot=>shot.side===b.dataset.move && r.time-shot.at<.48)??false);
+  }
+  el('playStatus').textContent=a.done?'本局结束':spec.title+' · '+Math.ceil(a.end-r.time)+' 秒';
+  el('playHint').textContent=a.done?'正在展示结果，马上换一项。':'点下面的按钮模拟一条弹幕';
+}
+for(const b of document.querySelectorAll('[data-switch]'))b.onclick=()=>void roomCommand('switch',b.dataset.switch,state?.lobby?.activity.serial);
+function roomDesk(){
+  if(!state)return;
+  const r=state.lobby,preview=!!state.source?.preview,photo=state.phase==='photo';
+  document.body.classList.toggle('preview',preview);
+  start.hidden=preview;
+  const key=state.round+'-'+state.phase;
+  if(shownPhase!==key){el('cmdNote').textContent='';el('totalLikes').value='';el('meterHelp').open=false;shownPhase=key;}
+  el('subtitle').textContent=preview?'本机试玩 · 仅模拟互动 · 不开播':'1080 × 1920　手机适配 · 直播伴侣等比铺满';
+  el('roomTitle').textContent=r?'客厅集合':photo?'毕业合影':venueFor(state.venue).name;
+  for(const id of ['listen','listenTip','localLine'])el(id).hidden=!preview;
+  activityDesk(r,preview);
+  el('trialPanel').hidden=!preview||photo;
+  if(preview){
+    el('trialTitle').textContent=r?'弹幕选场':'弹幕换天气';
+    el('trialTip').textContent=r?'点地名投票或改票。无人投票时随机选场，避开上一张地图。跑道随机选椭圆或方块。':'每点一次模拟一位观众投票，三人同选就换天气。';
+    if(r)for(const v of venues){
+      const button=document.querySelector('[data-room="'+v.key+'"]');
+      button.setAttribute('aria-pressed',String(r.venueVotes[v.key]>0));
+    }
+    if(!state.commentary||photo){demoCue=null;el('localLine').textContent='';}
+    else if(demoCue?.seq!==state.commentary.seq){
+      const line=state.commentary;
+      demoCue={...line,at:performance.now(),parts:captionParts(line.text)};
+      el('localLine').textContent=line.speaker+' · '+line.text;
+    }
+  }
+  el('roomValue').textContent='第 '+state.round+' 场';
+  el('roomTip').textContent=r?(preview?'投票、玩游戏或打招呼可参加骑行。集满 2000 赞出发。':
+    r.likeSource==='studio'?'已同步直播伴侣本场点赞，回客厅后只计算新增点赞。':
+    r.likeSource==='manual'?'已记录本场累计值，下一次同步将计入新增点赞。':
+    '等待读取直播伴侣的本场点赞。暂时没有数据时，也能正常出发。'):
+    photo?'合影结束后自动回到客厅。':(state.trackShape==='square'?'圆角方块跑道':'椭圆跑道')+(preview?' · 可以跳到合影，回客厅再选场。':' · 跑完合影后回客厅。');
+  el('meterHelp').hidden=mirrored||preview||!r||r.likeSource==='studio'||!recorder;
+  el('recordTotal').disabled=sending||inUse;
+  const keys=preview?(r?[...venues.map(v=>v.key),'like','jump','hello','heart','glasses']:photo?['heart']:['jump','hello','heart','glasses','photo','sun','rain','snowfall']):[];
+  for(const b of document.querySelectorAll('[data-room]')){
+    b.hidden=!keys?.includes(b.dataset.room);
+    b.disabled=sending||inUse||!state.source?.connected;
+  }
+}
+async function roomCommand(kind,value,serial){
+  if(sending||!state)return;
+  sending=true;
+  roomDesk();
+  el('cmdNote').textContent='';
+  try{
+    const response=await fetch('/room',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind,value,serial,phase:state.phase,round:state.round}),signal:AbortSignal.timeout(2500)});
+    const data=await response.json();
+    if(data.reason==='activity_changed'||data.ignored==='activity_finished')el('cmdNote').textContent='这一局已结束，请试试当前活动。';
+    else if(data.ignored==='throw_busy')el('cmdNote').textContent='枕头还在飞，落下后再试。';
+    else if(!data.ok)el('cmdNote').textContent=data.reason==='decreased'?'数值比上次小，请核对本场累计点赞。':'请核对当前画面和数据来源。';
+    else if(kind==='total')el('totalLikes').value='';
+  }catch{el('cmdNote').textContent='操作未确认，请先检查当前进度。';}
+  finally{sending=false;roomDesk();}
+}
+el('likeForm').onsubmit=e=>{e.preventDefault();void roomCommand('total',el('totalLikes').valueAsNumber);};
+for(const b of document.querySelectorAll('[data-room]'))b.onclick=()=>void roomCommand(b.dataset.room);
+function controls(){
+  start.disabled=starting || (!recorder && (!state || inUse));
+  track.disabled=volume.disabled=dialogueVolume.disabled=starting || inUse;
+  reply.disabled=mirrored || starting || inUse;
+  scene.disabled=mirrored||state?.phase!=='race'||!recorder||!state?.source?.connected||replyMode()==='off'||state?.paused||state?.photoUntil>state?.now;
+}
+function musicStatus(){
+  if (!sound) return;
+  if(sound.dialogue){
+    const cue=sound.dialogue.caption();
+    dialogueStatus.textContent=!sound.dialogue.level?'对白已静音':cue ? cue.speaker+' · '+cue.text:
+      state?.lobby?(replyMode()==='off'?'客厅解说已关闭':'客厅互动解说待机'):'双人对白已开启 · '+sound.dialogue.playCount+' 组已播';
+  }
+  if(state?.lobby)playing.textContent='客厅轻音乐 · 起跑后切换到'+(sound.bg?'原版《跑步曲》':'备用合成伴奏');
+  else if (!sound.bg) playing.textContent='《跑步曲》加载或播放失败，已切换到合成伴奏';
+  else {
+    const song=sound.bg.track;
+    const s=Math.floor(song.currentTime);
+    playing.textContent='《跑步曲》 '+(song.paused?'暂停':'播放中')+' · '+Math.floor(s/60)+'分'+String(s%60).padStart(2,'0')+'秒 · '+song.playbackRate+' 倍速';
+  }
+}
+function chooseMusic(){
+  if (!sound) return;
+  if(!state?.lobby)sound.stop();
+  sound.bg=originalBg;
+  sound.jump(track.value==='intro');
+  sound.mix({...defaults,music:Number(volume.value)});
+  sound.update(state);
+  musicStatus();
+}
+track.onchange=chooseMusic;
+volume.oninput=()=>{
+  level.textContent=volume.value+'%';
+  sound?.mix({music:Number(volume.value)});
+};
+setInterval(musicStatus,1000);
+async function updateRelay(){
+  try {
+    const data=await (await fetch('/status')).json();
+    mirrored=!!data.mirror;
+    if(mirrored && data.commentary?.mode)reply.value=data.commentary.mode;
+    if(data.release!==previousRelease){
+      previousRelease=data.release;
+      const version=/^interaction-\d{8}-(\d+\.\d+)$/.exec(data.release)?.[1];
+      const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏主持台');
+      document.title=heading;
+      document.querySelector('.desk h2').textContent=heading;
+      replyHelp.textContent=mirrored?'正在同步原主持台的弹幕、礼物和解说，请同时保留原主持台。':version==='12.1' ? defaultHelp :
+        '当前服务仍是旧版。新版问答、跨场对白去重和互动回顾需重启本机服务后生效。';
+    }
+    const c=data.commentary;
+    if(c){
+      const why={voice:'配音未就绪，使用字幕',invalid:'生成结果未通过校验，已用本机台词',
+        key:'密钥不可用，使用本机台词',balance:'余额不足，使用本机台词',
+        timeout:'请求超时，使用本机台词',rate:'请求受限，使用本机台词',unavailable:'服务暂不可用，使用本机台词'};
+      const mode=c.mode==='ai'?'AI 辅助':c.mode==='local'?'本机问答':'解说待机';
+      replyStatus.textContent=mode+' · API 累计 '+c.used+' 次'+(c.mode==='ai'?'（不限次数）':'')+' · 已显示 '+(data.accepted||0)+' 条 · 已配音 '+(data.spoken||0)+' 条'+
+        (c.mode==='ai'&&why[c.reason]?' · '+why[c.reason]:'');
+    }
+    if(data.hearts){
+      const h=data.hearts;
+      heartStats.textContent='小心心 '+h.received+' 颗 · 直接入队 '+h.joined+' 次 · 打卡 '+h.checkins+' 次 · 预约 '+h.queued+' 次 · 当前排队 '+data.waiting+' 人'+(h.rejected?' · 未入队 '+h.rejected+' 次':'');
+    }
+    inUse=Boolean(data.encoder) && !sourceId;
+    connection.textContent=data.ready?
+      '本机视频流已就绪 · '+data.activeClients+' 个接收端 · 数据延迟 '+data.ageMs+' 毫秒':
+      data.encoderWarning || '等待本机视频流';
+    if(inUse) connection.textContent='本机视频源已由另一个页面启动，请保留原页面。';
+  } catch {connection.textContent='本机视频源未连接';}
+  controls();
+}
+setInterval(updateRelay,1500);
+updateRelay();
+const events=new EventSource('/events');
+let painted=0, fps=0, peak=0, sampleAt=performance.now();
+// Drive canvas updates from the same audio clock used by the recorded track.
+// Timers in a background browser page may otherwise drop to one tick per second.
+let frameClock=null;
+async function connectFrameClock(audioContext, destination, track) {
+  const src = `
+    class VideoClock extends AudioWorkletProcessor {
+      constructor(options) {
+        super();
+        this.rate=options.processorOptions.rate;
+        this.ticks=0;
+        this.index=0;
+        this.sent=0;
+        this.waiting=false;
+        this.port.onmessage=()=>{this.waiting=false;};
+      }
+      process(inputs, outputs) {
+        this.ticks+=outputs[0][0].length*this.rate;
+        if(this.ticks>=sampleRate) {
+          this.ticks-=sampleRate;
+          this.index++;
+        }
+        if(this.sent!==this.index && !this.waiting) {
+          this.sent=this.index;
+          this.waiting=true;
+          this.port.postMessage(this.index);
+        }
+        return true;
+      }
+    }
+    registerProcessor('stage-video-clock',VideoClock);
+  `;
+  const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+  try {await audioContext.audioWorklet.addModule(url);}
+  finally {URL.revokeObjectURL(url);}
+  if(ctx!==audioContext || audioContext.state==='closed') throw Error('视频源已停止');
+  const node=new AudioWorkletNode(audioContext,'stage-video-clock',{
+    numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{rate:VIDEO_FPS}
+  });
+  node.port.onmessage=event=>{
+    if(frameClock!==node) return;
+    // The current message has been consumed. Allow one more tick to arrive
+    // while the canvas is drawing a large team.
+    node.port.postMessage(1);
+    if(track.readyState==='live') track.requestFrame();
+    draw(event.data);
+  };
+  clearInterval(timer);
+  frameClock=node;
+  painted=0; sampleAt=performance.now();
+  node.connect(destination);
+}
+function releaseFrameClock(){
+  if(!frameClock) return;
+  const node=frameClock;
+  frameClock=null;
+  node.port.onmessage=null;
+  node.port.close();
+  node.disconnect();
+  timer=setInterval(draw,1000/15);
+}
+function draw(frameIndex){
+  if (!state) return;
+  const now=performance.now();
+  const away=state.lobby;
+  const t=away?away.time+(state.source?.connected?Math.max(0,Math.min(.24,(now-received)/1000)):0):displayTime(state,received,now,frameIndex);
+  const online=state.source?.connected===true && now-received<1200;
+  if(!online && sound?.dialogue?.liveBusy)discardReply();
+  const display=online?state:{...state,source:{...state.source,connected:false}};
+  let caption=sound?.dialogue?.caption();
+  if(state.source?.preview){
+    caption=trialSound.caption();
+    if(demoCue && !caption){
+      const progress=Math.min(.999,(now-demoCue.at)/Math.max(1,demoCue.seconds*1000));
+      caption={...demoCue,text:demoCue.parts[Math.floor(progress*demoCue.parts.length)],progress};
+    }
+  }
+  // Feed the same audio-clocked line into both faces and the speech bubble.
+  const photo=!!display.album && display.photoUntil>display.now;
+  paint(online&&caption&&away ? {...display,roomCaption:caption} : online&&caption&&photo ? {...display,photoCaption:true} : display,t);
+  if (caption && online && !away) drawDialogue(canvas.getContext('2d'),{...caption,photo});
+  painted++;
+  if(now-sampleAt>=1000) {
+    fps=Math.round(1000*painted/(now-sampleAt));
+    painted=0;
+    sampleAt=now;
+  }
+}
+events.onmessage=e=>{
+  const last=state;
+  state=JSON.parse(e.data);
+  if(!state.source?.connected || last?.round!==state.round || last?.phase!==state.phase ||
+      (last?.commentary && !state.commentary))discardReply();
+  roomDesk();
+  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':state.source?.connected?(state.lobby?'弹幕已连接 · 礼物在起跑时生效':'消息已连接 · '+gifts.length+' 种礼物 · 弹幕入队已关闭'):'互动未接通，请勿送礼';
+  received=performance.now();
+  if (!timer) {
+    timer=setInterval(draw,1000/(state.source?.preview?30:15));
+    status.value='游戏已连接';
+  }
+  controls();
+  if(state.source?.preview)trialSound.update(state);else if(last?.source?.preview)trialSound.stop();
+  sound?.update(state);
+  void receiveLine(state.commentary);
+};
+events.onerror=()=>{
+  discardReply();
+  received=performance.now()-1200;
+  source.textContent='互动未接通，请勿送礼';
+  trialSound.stop();
+  sound?.stop();
+  status.value='正在重新连接游戏';
+  controls();
+};
+async function begin(id){
+  if(starting || inUse || !state || state.source?.preview) return;
+  starting=true;
+  controls();
+  sourceId=id;
+  lastSeq=accepted=spoken=0;
+  ctx=new AudioContext({sampleRate:48000});
+  await ctx.resume();
+  if (sourceId!==id) return;
+  const destination=ctx.createMediaStreamDestination();
+  const meter=ctx.createAnalyser();
+  meter.connect(destination);
+  const buffer=new Float32Array(meter.fftSize);
+  const audio=new RunAudio(ctx,meter);
+  const dialogueData=fetch('/dialogue.wav').then(async r=>{
+    if(!r.ok) throw Error('对白音频不可用');
+    return audio.ctx.decodeAudioData(await r.arrayBuffer());
+  }).catch(()=>null);
+  const [missing,clips]=await Promise.all([audio.load({recording:true}),dialogueData]);
+  if (sourceId!==id) {
+    audio.dispose();
+    return;
+  }
+  if(missing.some(name=>name!=='music')) {
+    audio.dispose();
+    throw Error('缺少语音 '+missing.filter(name=>name!=='music').join(' '));
+  }
+  // Publish to the event handler only after the recording and voices are ready.
+  originalBg=audio.bg;
+  audio.dialogue=new Dialogue(audio,clips);
+  audio.dialogue.setVolume(Number(dialogueVolume.value));
+  if(!clips)dialogueStatus.textContent='预置对白未加载，互动解说和口令仍可用';
+  audio.onMusicError=()=>{if(sound===audio){originalBg=null;musicStatus();}};
+  sound=audio;
+  chooseMusic();
+  const stream=canvas.captureStream(0);
+  const videoTrack=stream.getVideoTracks()[0];
+  if(!ctx.audioWorklet || !videoTrack?.requestFrame) throw Error('请使用支持音频工作线程和画布捕捉的浏览器');
+  await connectFrameClock(ctx,destination,videoTrack);
+  stream.addTrack(destination.stream.getAudioTracks()[0]);
+  const mimeType=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus'].find(type=>MediaRecorder.isTypeSupported(type));
+  if(!mimeType) throw Error('浏览器缺少 WebM 编码器');
+  const media=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:9200000,audioBitsPerSecond:160000});
+  recorder=media;
+  let pending=Promise.resolve();
+  let chunks=0;
+  let packetStart = [];
+  let firstBytes = 0;
+  let queued=0;
+  media.ondataavailable=e=>{
+    if(!e.data.size || media!==recorder) return;
+    if (queued>=10) return stop('本机编码处理不及，请稍等再启动。');
+    // A browser may split the initial EBML header between blobs, especially
+    // when the first capture is requested before video encoding is ready.
+    let piece=e.data;
+    if(packetStart) {
+      packetStart.push(piece);
+      firstBytes+=piece.size;
+      if(firstBytes<128) return;
+      piece=new Blob(packetStart,{type:mimeType});
+      packetStart=null;
+    }
+    meter.getFloatTimeDomainData(buffer);
+    peak=0;
+    for(const sample of buffer) peak=Math.max(peak,Math.abs(sample));
+    const path='/frame?id='+id+'&fps='+fps+'&peak='+peak.toFixed(4)+
+      '&reply='+replyMode()+'&accepted='+accepted+'&spoken='+spoken+'&gap='+audio.dialogue.voiceGap.toFixed(2);
+    queued++;
+    pending=pending.then(async()=>{
+      if(recorder!==media) return;
+      if(!chunks) {
+        const prefix=new DataView(await piece.slice(0,4).arrayBuffer());
+        if(prefix.getUint32(0)!==0x1a45dfa3) throw Error('首包格式异常，请重启视频源 · '+piece.size+' 字节');
+      }
+      const result=await fetch(path,{method:'POST',body:piece,signal:AbortSignal.timeout(3000)});
+      if(result.status===409) throw Error('本机视频源可能已在另一个页面启动，请查看当前状态。');
+      if(!result.ok) throw Error('本机编码器返回 '+result.status+' · 分片 '+chunks+' · '+piece.size+' 字节');
+      if(++chunks%5===1) status.value='正在输出　'+fps+' 帧/秒　音频峰值 '+peak.toFixed(2);
+    }).catch(error=>{if(recorder===media) stop(error.message);}).finally(()=>queued--);
+  };
+  media.onerror=e=>stop(e.error.message);
+  media.start(40);
+  videoTrack.requestFrame();
+  draw();
+  status.value='正在启动本机编码器';
+  start.textContent='停止本机视频源';
+  starting=false;
+  controls();
+}
+function stop(message) {
+  discardReply();
+  releaseFrameClock();
+  if(recorder && recorder.state!=='inactive') recorder.stop();
+  recorder?.stream.getTracks().forEach(track=>track.stop());
+  recorder=null;
+  if(originalBg && sound?.bg!==originalBg) originalBg.dispose();
+  originalBg=null;
+  sound?.dispose();
+  sound=null;
+  dialogueStatus.textContent='一二和布布 · 双人对白与字幕';
+  playing.textContent='口令和脚步声的音量独立保持不变';
+  ctx?.close().catch(()=>{});
+  ctx=null;
+  const stoppedId=sourceId;
+  sourceId=null;
+  if(stoppedId) fetch('/stop?id='+stoppedId,{method:'POST',keepalive:true}).catch(()=>{});
+  starting=false;
+  controls();
+  start.textContent='启动本机视频源';
+  status.value=message;
+}
+start.onclick=()=>{
+  if(recorder) return stop('本机视频源已停止');
+  const id=crypto.randomUUID();
+  begin(id).catch(e=>{if(sourceId===id) stop(e.message);});
+};
+</script>
+</html>

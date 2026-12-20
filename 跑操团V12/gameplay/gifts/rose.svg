@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="petal" x1=".35" y1="0" x2=".63" y2="1">
+      <stop stop-color="#ff9786"/>
+      <stop offset=".38" stop-color="#ff4141"/>
+      <stop offset="1" stop-color="#c70628"/>
+    </linearGradient>
+    <linearGradient id="leaf" x2=".45" y2="1">
+      <stop stop-color="#b8ee4b"/>
+      <stop offset="1" stop-color="#5bae35"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g stroke="#2f6220" stroke-width="2.4" fill="url(#leaf)">
+      <path d="M31 32Q46 42 44 59q-2 5-5 1 2-15-13-25Z"/>
+      <path d="M40 49q-6-12-23-6 6 17 23 6Zm2-2q-1-14 17-15-2 17-17 15Zm1 5q8-8 15 3-10 5-15-3Z"/>
+      <path d="M40 50Q34 47 28 47m14 0 9-8" fill="none"/>
+    </g>
+    <g fill="url(#petal)" stroke="#890c20" stroke-width="2.3">
+      <path d="M15 35C3 32 0 19 8 16c0-6 4-10 10-9 6-7 15-6 19-3q8-1 9 7c7 6 2 19-6 22q-10 7-25 2Z"/>
+      <path d="M12 24C9 10 31-1 41 14l-7 14-13 3Z"/>
+      <path d="M21 21C13 12 32 6 35 15q2 6-8 6c-7 0-4-6 1-5" fill="none"/>
+      <path d="M5 21q4-7 14 0 12 7 23-7 4-6 7 0 2 19-20 23Q7 39 5 21Z"/>
+    </g>
+    <path d="M11 23q3-2 7 1m-2-12q4-4 9-5" fill="none" stroke="#ffb29a" stroke-width="3"/>
+  </g>
+</svg>

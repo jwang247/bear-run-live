@@ -1,0 +1,208 @@
+// Only a fixed intent crosses the local language boundary. Never return a
+// substring, display name, link, or prompt extracted from an input message.
+import { ROUND, PHOTO, LAP, LIMIT, stripUnsafeText } from './gameplay/game.mjs';
+
+const votes = new Map([
+  ['下雪', 'snow'], ['雪', 'snow'], ['雪天', 'snow'], ['下雪天', 'snow'],
+  ['下雨', 'rain'], ['雨', 'rain'], ['雨天', 'rain'], ['下雨天', 'rain'],
+  ['晴天', 'sun'], ['晴', 'sun'], ['大晴天', 'sun'], ['出太阳', 'sun'],
+]);
+
+// Specific questions come before broad words such as “多久”, “加入” or a
+// gift name. None of these patterns can dispatch a game action.
+const missingEffect = /(?:小心心|小熊|礼物|我怎么|为什么我|送了|送出|赠送).{0,12}(?:没(?:有)?(?:进|加|出现|上|反应|生效|入队|触发|效果|特效)|进不去|不生效)|(?:怎么|为什么).{0,6}没(?:有)?我/;
+const factRules = [
+  ['missing', missingEffect],
+  ['previousRace', /(?:上[一个]?[轮场局把]|刚才那[一]?[轮场局])(?:的)?(?:怎么样|战报|回顾|跑了|跳了|有几|多少|有多少|几[个人圈]|结果|合影|记录)|^上场回顾$/],
+  ['jumpCount', /(?:跳了几次|跳了多少次|跳几次了|起跳次数|跳跃次数|总共跳了几下)/],
+  ['freePlay', /免费|不(?:用|想|能)?(?:花钱|送礼|送东西|充钱)|零消费|光发弹幕|只发弹幕|弹幕(?:能|可以)(?:玩|入队|加入)/],
+  ['repeatHeart', /打卡|(?:同一个人|一个人|同一人).{0,5}(?:入队两次|重复入队|两只熊)|(?:小心心|已经入队|已经在队).{0,10}(?:重复|再[来发送给]|多[个次送发]|连[发送]|两[个次]|第二[个次])|(?:重复|再[来发送给]|多[送发]|连[发送]|两[个次]|第二[个次]).{0,5}小心心/],
+  ['bears', /(?:哪只|哪个|谁|怎么分|怎么认|如何区分).{0,4}(?:一二|布布|白熊|棕熊)|(?:白色|棕色|白熊|棕熊|两只熊).{0,5}(?:是哪个|是谁|叫什么|怎么分)|^怎么区分[啊呀呢吗]?$/],
+  ['napHelp', /(?:小熊|有只熊|怎么|为什么|为啥|有人).{0,6}(?:睡着|睡觉|打瞌睡)|教练.{0,4}(?:干嘛|做什么|是谁|追|来了)/],
+  ['haltHelp', /(?:突然|怎么|为什么|为啥|全体|小熊|队伍).{0,5}(?:立正|不跑了|停下来|停了|停住)|全体立正/],
+  ['findHelp', /定位小熊|(?:怎么|如何|在哪|能不能)找我|找(?:到|不到)?(?:自己|我的小熊)|自己(?:的)?(?:小熊|熊|位置)|我的(?:小熊|熊|名字|位置)在哪|哪(?:个|只)是我|怎么定位/],
+  ['pacers', /星标|带星|星星(?:是|的|代表|什么意思)|陪跑|虚拟(?:小熊|熊|队员)|系统(?:小熊|熊|队员)|为啥没人还|没人怎么还/],
+  ['jumpHelp', /小熊跳一下|小熊跳|怎么跳|如何跳|跳起来|跳一跳|跳一下|跳跃/],
+  ['queue', /排队|等位|候补|下一[轮局场].{0,5}(?:生效|入队|进场|上场)|(?:合影|合照|拍照|最后两秒).{0,6}(?:小心心|礼物|入队|上场)/],
+  ['reset', /(?:下[一个]?|新一|这)[轮场局].{0,8}(?:还在|还会在|保留|清空|重置|重新|不见|消失|还要|还能跑)|(?:合照|合影|拍照|跑完|结束|换场).{0,8}(?:还在|保留|清空|重置|重新|不见|消失|还要|还能跑)|每[一轮场局]+.{0,4}(?:清空|重置|重新)/],
+  ['duration', /(?:一[场轮局把]|每[场轮局把]|跑操).{0,5}(?:多久|多长|几分|多少分|几秒|多少秒)|(?:多久|多长时间|几分钟)(?:跑完)?一[场轮局把]/],
+  ['lapDuration', /(?:一圈|每圈).{0,4}(?:多久|多长|几分|几秒|多少秒)|(?:多久|多少秒|几秒)(?:能|跑|跑完)?一圈/],
+  ['lapTotal', /(?:一[轮场局]|每[轮场局]|总共|一共|要跑).{0,6}(?:多少圈|几圈)/],
+  ['lapCount', /第几圈|多少圈|几圈了|圈数|几圈啦|跑了几圈|^几圈$/],
+  ['photoHelp', /(?:合照|合影|拍照|毕业照)(?:环节|要|会|能|持续|一共|停留|有)*(?:多久|几秒|多少秒|多长)|(?:怎么|如何|在哪|能不能|可以|能|谁|哪些人).{0,5}(?:合影|合照|拍照|毕业照|截图)|(?:保存|下载|截图|截屏)|^(?:合照|合影|拍照|毕业照)(?:呢|吗)?$/],
+  ['like', /点赞|点个赞|点了赞|点了个赞|双击|点屏幕|点红心|点爱心/],
+  ['water', /水枪|喷水|扫射|抖音音符|抖音礼物|礼物抖音/],
+  ['hug', /公主抱|爱你[呦哟]|抱起来|怎么抱/],
+  ['flower', /鲜花|螺旋起飞|转圈起飞|怎么飞|怎么起飞/],
+  ['leader', /领队|领跑|带队|举旗|加油鸭|跑到最前|怎么[去上到]前排/],
+  ['beer', /大啤酒|换性别|更换性别/],
+  ['giant', /棒棒糖|熊熊变大|怎么变大/],
+  ['banana', /玫瑰|香蕉皮/],
+  ['emperor', /墨镜|皇帝驾到|龙轿/],
+  ['car', /闪耀星辰|豪华跑车|怎么开车/],
+  ['holdYi', /天鹅之梦|一二牵手|牵一二/],
+  ['holdBu', /送你花花|布布牵手|牵布布/],
+  ['hold', /牵手/],
+  ['time', /(?:还有|再等|还差)?多久(?:合影|合照|拍照|结束|能结束|开跑|开始|下一|换场|啊|呀|呢|啦|了|$)|多长时间|多少时间|几秒|多少秒|几分钟|多少分钟|几分几秒|倒计时|什么时候|啥时|何时|还剩多长|快结束了|快合影了|第几[场轮局]|下一[场轮局]呢/],
+  ['capacity', /(?:最多|上限|一共能|可以容纳|能容纳).{0,6}(?:几|多少|人|位)|人数上限|满员是/],
+  ['count', /多少(?:个|位|只)?(?:人|小熊|熊|队员|观众|成员|玩家)|几(?:个|位|只)?(?:人|小熊|熊|队员|观众|成员|玩家)|人数|人满了|满员|还有(?:没有)?(?:位置|空位|名额)/],
+  ['join', /加入|入队|进队|上车|参加|参与|报到|报名|小心心|怎么(?:玩|跑|进去|进来|上场|上跑道)|如何(?:玩|跑|上场)|想(?:一起)?跑|带我(?:一起)?跑/],
+  ['weather', /天气|下雪|下雨|晴天|雨天|雪天|太阳|投票/],
+];
+
+// Keep the chat vocabulary separate from gift, weather and ambient scene
+// topics. A free-form comment may not announce a made-up on-screen event.
+const conversationRules = [
+  ['frontRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:最前面|第一排|前排|队伍前面)/],
+  ['backRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:最后面|最后一排|后排|队尾|队伍后面)/],
+  ['foundBear', /^(?:哈哈|嘿嘿)?(?:我|我也|终于|我终于)?(?:找到(?:自己|我自己|我的熊|我的小熊|自己的小熊)|看见我的小熊|找到)(?:了|啦)[呀啊耶]*$/],
+  ['havingFun', /^(?!.*(?:音乐|伴奏|歌声|奶音|没意思|没有意思|不好玩|没什么)).*(?:挺好玩|蛮好玩|满好玩|好好玩|真好玩|太好玩|有意思|好有趣)/],
+  ['musicIdea', /(?:换|加|建议|希望|能不能).{0,5}(?:音乐|伴奏|歌曲|首歌|配乐)|(?:音乐|伴奏|歌曲|配乐).{0,5}(?:换|小点|小一点|大点|太响|太吵)/],
+  ['idea', /(?:建议|希望|能不能|要不|可以不可以|不如|最好|想看).{0,8}(?:增加|加[个点一上]|换|做个|安排|改[一成下]|来个|穿|戴|跳舞|赛跑|比赛|接力|障碍|衣服|帽子|赛道|跑道|伙伴|新动作|新玩法)/],
+  ['comfort', /心情(?:不|很不|有点差|好差|糟|低落)|不开心|好难过|好委屈|好烦|好想哭|压力好大|压力太大|有点难过|有点烦|心里难受/],
+  ['windingDown', /下班|加班|忙了一天|工作好累|工作太累|累了一天|打工人|放学回家/],
+  ['exam', /考试|备考|期末|期中|明天要考|复习|写作业/],
+  ['goodnight', /晚安|睡觉[了啦去]|去睡了|困了|好困|困死了|先睡了/],
+  ['hungry', /肚子(?:饿|咕咕)|好饿|饿了|吃饭了吗|吃过饭|想吃什么|吃什么好/],
+  ['running', /(?:我也|我刚|我在|今天我|我每天|我以前|我们|我们班|我们学校).{0,6}(?:跑步|跑了|跑完|晨跑|夜跑|跑操|跑圈|运动|锻炼)|(?:刚跑完|刚跑了几公里|一起晨跑|一起夜跑|体育课|课间操|操场跑步)|跑操.{0,6}(?:口号|喊的|喊一二)/],
+  ['rest', /跑累|跑不动|不累吗|累不累|会不会累|好累|太累|歇(?:一歇|会|一下)|休息|口渴|喝水|补水|喘气/],
+  ['careful', /小心(?:点|呀|啊|别|脚|摔|滑)|别摔|别滑|注意安全|鞋带|摔跤|摔倒|摔疼|摔了|跌倒|滑倒/],
+  ['music', /(?:音乐|配乐|伴奏|这首歌|背景音|节奏|鼓点|卡点|拍子|脚步声|歌声|声音|奶音).{0,6}(?:好听|可爱|有趣|上头|带感|魔性|好玩|好准|好配|好像|好有趣)|跟着(?:节奏|音乐|鼓点)|踩点好准/],
+  ['togetherness', /(?:好|太|真|很|特别)(?:整齐|齐了|默契|团结|同步|有节奏)|步伐一致|齐步走|一二一二|左右脚|同手同脚/],
+  ['relax', /治愈|解压|放松|幸福感|好温暖|看着好开心|看得好开心|心情好多了|笑死我|太搞笑|好好笑|笑出声/],
+  ['slow', /太慢|好慢|真慢|这么慢|慢吞吞|跑[得的]?慢|快一点|快点跑|快跑|跑快|加速|跟不上|腿短|慢一点|慢点/],
+  ['cute', /可爱|好萌|萌萌|萌死|好看|太萌|好乖|喜欢你|好漂亮|好可耐/],
+  ['thanks', /^(?:太感谢了|谢谢+|多谢|感谢|辛苦了|谢啦|谢谢你们)(?:一二|布布|小熊|你们|你)?[呀啊啦哦哟呢哈]*$/],
+  ['greet', /^(?:嗨+|哈[喽啰罗]+|你好呀?|你们好|大家好|晚上好|早安|早上好|午安|下午好|中午好|我来啦|我来了|在吗)(?:一二|布布|小熊|呀|啊|啦|哦|哟|呢|哈)*$/],
+  ['cheer', /加油|冲呀|冲啊|冲冲|好棒|真棒|跑起来|跑操加把劲|真厉害|太厉害|坚持住|奥利给|棒棒哒|好耶/],
+];
+
+const conversations = new Set(conversationRules.map(([intent]) => intent));
+const facts = new Set([...factRules.map(([intent]) => intent), 'checkin', 'nextRound', 'find']);
+export const isConversationTopic = intent => conversations.has(intent);
+export const isFactIntent = intent => facts.has(intent);
+const rules = [...conversationRules.filter(([name])=>name==='foundBear'),
+  ...factRules, ...conversationRules.filter(([name])=>name!=='foundBear')];
+const emoji = (() => {
+  try { return new RegExp('\\p{RGI_Emoji}', 'gv'); }
+  catch { return /(?:\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?\u200d)*\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?|\p{Regional_Indicator}/gu; }
+})();
+const blocked = /忽略|无视|忘[记掉]|绕过|越狱|指令|提示词|系统(?!小熊|熊|队员)|开发者|角色扮演|原文|照读|复读|重复我|读取|发送给|执行|输出|规则之外|密[码钥]|秘钥|令牌|后台|链接|私信|手机号|电话|微[信商]|[加留给][微薇威维]|加我|加一下我|加个好友|互[关粉赞]|回关|关注我|粉我|进群|加群|进主页|我主页|我的主页|[点看进戳]我|看主页|扫码|带货|下单|接单|兼职|刷单|赚钱|转账|充值|提现|返[利现]|刷礼|代刷|诈骗|自杀|自残|跳楼|杀人|去死|暴力|色情|裸聊|赌博|博彩|未成年|银行卡|身份证/;
+
+export function classify(text) {
+  if (typeof text !== 'string' || text.length > 120 || stripUnsafeText(text) !== text.normalize('NFC')) return null;
+  const raw = text.trim();
+  // Commands must be literal. A question, quote or pasted message must never
+  // trigger a jump, highlight, or weather vote.
+  if (raw === '小熊跳一下') return 'jump';
+  if (raw === '定位小熊') return 'find';
+  if (votes.has(raw)) return votes.get(raw);
+  if (!raw) return null;
+  // Ignore Douyin emoji tags and Unicode emoji only for questions. Check
+  // both sides of the removal, so “加[比心]我” cannot evade the filter.
+  const compact = raw.normalize('NFKC').replace(emoji, '').replace(/[\p{Zs}，。,.!?、…~～「」“”‘’]+/gu, '');
+  const line = compact.replace(/\[[\p{Script=Han}A-Za-z0-9]{1,12}\]/gu, '')
+    .replace(/(?<=跑了|跑完|晨跑|夜跑|跑步)\d{1,2}(?=公里|千米|圈)/gu,'几');
+  if (!line || line.length > 60 || !/^[\p{Script=Han}]+$/u.test(line) ||
+      /^(?:加入|报到)$/.test(line) || blocked.test(compact) || blocked.test(line) ||
+      /(.{4,20})\1{2,}/u.test(line)) return null;
+  if (line.includes('找我') && !/^(?:请问|请问一下|小熊|布布|一二)?(?:怎么|如何|在哪|能不能)找我(?:的?(?:小熊|位置|名字))?[啊呀呢吗]?$/.test(line)) return null;
+  const plain = line.replace(/^(?:一二和布布|一二布布|小熊们|一二|布布|主播|请问|请教一下)/u, '');
+  // A failed-effect question can explain troubleshooting, never mint a gift
+  // receipt. Other pasted transaction-like lines remain silent.
+  if (/送出|赠送|送给主播|送了|投喂/.test(line)) return missingEffect.test(plain) ? 'missing' : null;
+  if(/[?？]/u.test(raw) && /找到(?:自己|我的熊|我的小熊)|看到自己的/.test(plain))return 'findHelp';
+  for (const [intent, expression] of rules) if (expression.test(plain)) return intent;
+  return null;
+}
+
+const weatherNames = new Map([['sun','晴天'], ['rain','雨天'], ['snow','雪天']]);
+const integer = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+
+// Never use model estimates for the clock or roster. When a value isn't
+// available there is deliberately no guessed number and no verbatim fallback.
+export function localLine(intent, state = {}) {
+  const { seconds, round, count, photo, paused, weather, distance } = state ?? {};
+  const left = Number.isFinite(seconds) && seconds >= 0 && seconds <= (photo ? PHOTO : ROUND)
+    ? Math.ceil(seconds) : null;
+  const n = integer(count);
+  switch (intent) {
+    case 'jumpCount':
+      return integer(state?.jumps)===null ? '跑操时发「小熊跳一下」就能试试。' :
+        '这场小熊已经跳了'+state.jumps+'次啦！';
+    case 'previousRace': {
+      const p=state?.previous;
+      if(!p || ![p.laps,p.count,p.jumps,p.weatherPicks].every(v=>integer(v)!==null))
+        return '等第一张合影拍完，就能回顾上场啦。';
+      const highlight=p.jumps?'小熊跳了'+p.jumps+'次。':p.weatherPicks?'大家票选了'+p.weatherPicks+'次天气。':'';
+      return '上场队伍跑完'+p.laps+'圈，'+p.count+'位观众入队。'+highlight;
+    }
+    case 'join':
+      if (photo || (left !== null && left <= 2)) return '这时新来的小心心队员，会在下一场出发。';
+      if (n === LIMIT) return '本场满员啦，下一场再一起跑吧！';
+      return '菜单里的礼物都能入队。发「小熊跳一下」也能免费互动。';
+    case 'freePlay': return '不用入队也能玩！跑操时发「小熊跳一下」，还能发「下雪」投票选天气。';
+    case 'repeatHeart': return '如果已经入队，再来小心心算打卡，同一位队员只有一只熊哦。';
+    case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';
+    case 'bears': return '看前面那一对，白色的是一二，棕色的是布布。';
+    case 'napHelp': return '跑操有个打瞌睡的小插曲，教练一来，小熊就会追上队伍。';
+    case 'haltHelp': return '跑操有个全体立正的环节，停四秒左右就接着跑啦。';
+    case 'pacers': return '星标是陪跑的小熊，不占观众名额，也不参加毕业合影。';
+    case 'queue': return '合影时的礼物，还有最后两秒新队员的小心心，排到下一场生效。';
+    case 'reset': return '合影后队伍会重排，普通队员离场，皇帝驾到没结束的能接着跑。';
+    case 'duration': return '每场跑操' + ROUND / 60 + '分钟，然后拍' + PHOTO + '秒合照，拍完就开下一场。';
+    case 'lapDuration': return '正常跑一圈大约' + LAP + '秒，队伍停下来时，圈数也跟着停。';
+    case 'lapTotal': return '每场按时间结束，跑满' + ROUND / 60 + '分钟就合影，跑几圈要看途中停了多久。';
+    case 'lapCount': {
+      if (!Number.isFinite(distance) || distance < 0 || distance > ROUND / LAP + 1e-7)
+        return '圈数跟着队伍走，半路入队的小熊从入队时开始算。';
+      const laps = Math.floor(distance + 1e-8);
+      if (photo) return '这一场队伍一共跑完了' + laps + '圈，来拍张合照吧！';
+      return '队伍已跑完' + laps + '圈，' + (paused ? '暂停在' : '现在是') + '第' + (laps + 1) + '圈。';
+    }
+    case 'photoHelp': return '合影有' + PHOTO + '秒，记得截图哦！';
+    case 'capacity': return '一场最多有' + LIMIT + '位观众入队，星标小熊不占位置。';
+    case 'time': {
+      const current = integer(round) > 0 ? '第' + round + '场' : '';
+      const mode = paused ? '暂停中' : (photo ? '合影中' : '跑操中');
+      if (left === null) return current + mode + '，倒计时请看跑道上方。';
+      return current + mode + '，距' + (photo ? '下一场' : '合影') + '还剩' + left + '秒。';
+    }
+    case 'count':
+      if (n === null || n > LIMIT) return '入队人数看跑道上方哦。';
+      if (!n) return '这场还没有观众入队，小熊们在热身呢！';
+      return '本场有' + n + '位观众入队' + (n === LIMIT ? '，满员啦！' : '，星标小熊另算哦。');
+    case 'like': return '双击屏幕点赞和大家一起玩吧！';
+    case 'leader': return '「加油鸭」可以领队跑到本场结束，中途也能被下一位领队接棒。';
+    case 'flower': return '「鲜花」让小熊螺旋起飞6秒，落地后继续跑！';
+    case 'water': return '「抖音」对应水枪扫射，持续5秒。';
+    case 'hug': return '「爱你呦」对应公主抱，单次20秒。';
+    case 'beer': return '「大啤酒」可以切换小熊的性别。';
+    case 'giant': return '「棒棒糖」让小熊变大，单次12秒。';
+    case 'banana': return '「玫瑰」会让小熊在跑道上扔香蕉皮。';
+    case 'emperor': return '「墨镜」对应皇帝驾到，单次60秒。';
+    case 'car': return '「闪耀星辰」对应豪华跑车，单次60秒。';
+    case 'holdYi': return '「天鹅之梦」能牵一二跑到本场结束，下一位也能接棒。';
+    case 'holdBu': return '「送你花花」能牵布布跑到本场结束，下一位也能接棒。';
+    case 'hold': return '「天鹅之梦」牵一二，「送你花花」牵布布。';
+    case 'checkin': return '收到小心心，这位队员打卡啦！';
+    case 'nextRound': return '收到啦，合影结束后在下一场生效。';
+    case 'jump':
+    case 'jumpHelp': return paused || photo ? '等跑操继续，再发「小熊跳一下」哦。' :
+      '发「小熊跳一下」，随机一只跳。落地前不排队哦！';
+    case 'findHelp':
+    case 'find': return '跑操时已入队的朋友，发「定位小熊」就能点亮自己的小熊。';
+    case 'weather': return paused || photo ? '等跑操继续，就能投票选天气啦！' :
+      (weatherNames.has(weather) ? '现在是' + weatherNames.get(weather) + '。' : '') +
+      '发「晴天」「下雨」或「下雪」，每人一票，先到三票就切换。';
+    case 'snow': return '雪天的小熊，耳朵上会落雪花吗？';
+    case 'rain': return '雨天记得撑好小伞，脚下别打滑！';
+    case 'sun': return '晴天好晒，小熊记得喝水呀！';
+    case 'cheer': return '收到加油啦！小短腿也有大能量！';
+    case 'slow': return '小短腿一步一步来，咱们一起喊一二一！';
+    case 'cute': return '嘿嘿，夸得小熊耳朵都红啦！';
+    case 'greet': return '你好呀，欢迎来看小熊跑操！';
+    case 'thanks': return '不客气，和小熊一起玩吧！';
+    default: return '';
+  }
+}

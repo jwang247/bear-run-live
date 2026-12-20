@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="petals" x2=".3" y2="1">
+      <stop stop-color="#ffdae9"/>
+      <stop offset=".5" stop-color="#ff89ba"/>
+      <stop offset="1" stop-color="#ff4189"/>
+    </linearGradient>
+    <linearGradient id="wrap" x1=".13" y1=".4" x2=".93" y2=".65">
+      <stop stop-color="#fff9ed"/>
+      <stop offset=".56" stop-color="#ffded3"/>
+      <stop offset="1" stop-color="#ff9fb6"/>
+    </linearGradient>
+    <g id="bloom">
+      <path d="M-6-6C-6-15 6-15 6-6 15-8 17 4 9 5 13 13 3 16 0 10-5 17-14 11-9 5-18 3-14-9-6-6Z" fill="url(#petals)" stroke="#ab235b" stroke-width="2.5"/>
+      <circle cy="1" r="4.5" fill="#ffe357" stroke="#b6562a" stroke-width="2"/>
+      <path d="M-3-7q1-3 4-2" stroke="white" stroke-width="2.5" fill="none"/>
+    </g>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 42Q6 30 9 6q18 4 20 20Q35 10 55 6q1 21-25 36Z" fill="#8ad644" stroke="#35733d" stroke-width="2.6"/>
+    <path d="M31 45Q11 41 3 31q14-4 26 5 14-11 32-6-9 13-30 15Z" fill="#60c981" stroke="#287347" stroke-width="2.5"/>
+    <use xlink:href="#bloom" x="32" y="15"/>
+    <use xlink:href="#bloom" x="16" y="25"/>
+    <use xlink:href="#bloom" x="48" y="25"/>
+    <path d="M9 34Q22 34 32 40q10-6 23-6L37 53l3 7q-8 3-16 0l3-7Z" fill="url(#wrap)" stroke="#a64d5c" stroke-width="2.5"/>
+    <path d="m32 40 6 5" stroke="#d88289" stroke-width="2.4"/>
+    <path d="M32 49c-15-12-18 13 0 4 18 9 15-16 0-4Z" fill="#f72d72" stroke="#a51a52" stroke-width="2.4"/>
+    <circle cx="32" cy="51" r="4" fill="#ff88ab" stroke="#a51a52" stroke-width="2"/>
+  </g>
+</svg>

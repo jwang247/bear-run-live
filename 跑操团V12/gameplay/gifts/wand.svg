@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="blush" x1=".25" y1="0" x2=".7" y2="1">
+      <stop stop-color="#ffe1ef"/>
+      <stop offset=".52" stop-color="#ff97c9"/>
+      <stop offset="1" stop-color="#fc55a6"/>
+    </linearGradient>
+    <radialGradient id="berry" cx=".38" cy=".12" r=".92">
+      <stop stop-color="#ffa6bd"/>
+      <stop offset=".58" stop-color="#ff397b"/>
+      <stop offset="1" stop-color="#da095d"/>
+    </radialGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M45 13C39 1 24 4 24 16c0 9 6 16 14 25 10-3 21-10 23-18 3-11-7-18-16-10Z" fill="url(#blush)" stroke="#af206b" stroke-width="2.8"/>
+    <path d="M30 15q1-6 7-4m13 5q4-2 6 2" stroke="#fff" stroke-width="3.3" fill="none"/>
+    <path d="M22 28C12 18 0 28 4 39c3 10 17 16 28 20 8-9 15-20 13-30-2-13-19-13-23-1Z" fill="url(#berry)" stroke="#a10c51" stroke-width="3"/>
+    <path d="M9 35q1-6 7-5m13-2q4-6 9-2" stroke="#fff7fc" stroke-width="4.2" fill="none"/>
+    <path d="M12 4q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9Zm40 34q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10Z" fill="#ffdf3b" stroke="#f49915" stroke-width="1.8"/>
+  </g>
+</svg>

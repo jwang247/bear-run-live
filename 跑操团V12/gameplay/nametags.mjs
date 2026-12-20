@@ -1,0 +1,142 @@
+import {box,clamp,fontSpec,text,W} from './field.mjs';
+
+const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
+const memo=new Map();
+
+// Split at whole graphemes nearest the visual midpoint, including emoji and
+// combining marks. Keep measurements out of the animation loop.
+export function fitName(c,name,limit,size,rows=2,height=Infinity) {
+  const key=[limit,size,rows,height,name].join('|');
+  if (memo.has(key)) return memo.get(key);
+  c.font=fontSpec(size);
+  const measure=s=>c.measureText(s).width;
+  const width=measure(name);
+  const lines=[];
+  if (width<=limit*1.16 || rows===1) lines.push(name);
+  else {
+    const parts=Array.from(graphemes.segment(name),p=>p.segment);
+    const sums=[0];
+    for (const part of parts) sums.push(sums.at(-1)+measure(part));
+    let start=0;
+    for (let left=Math.min(rows,parts.length,Math.ceil(width/limit));left>1;left--) {
+      const target=sums[start]+(sums.at(-1)-sums[start])/left;
+      let end=start+1;
+      while (end<=parts.length-left && Math.abs(sums[end+1]-target)<Math.abs(sums[end]-target)) end++;
+      lines.push(parts.slice(start,end).join(''));
+      start=end;
+    }
+    lines.push(parts.slice(start).join(''));
+  }
+  const longest=Math.max(1,...lines.map(measure));
+  const font=Math.min(size,height/lines.length-1,size*Math.max(.80,limit/longest));
+  const layout={lines,font,width:Math.min(limit,Math.ceil(longest*font/size)),height:(font+1)*lines.length};
+  if (memo.size>=512) memo.delete(memo.keys().next().value);
+  memo.set(key,layout);
+  return layout;
+}
+
+export function drawName(c,layout,x,y,color,align='center') {
+  const {lines,font,width}=layout;
+  lines.forEach((line,i)=>text(c,line,x,y+(i-(lines.length-1)/2)*(font+1),font,width,color,800,align));
+}
+
+// Mark the five in-game companions directly on their name tags.
+export function virtualStar(c,x,y,size=6) {
+  c.beginPath();
+  for (let i=0;i<8;i++) {
+    const t=i*Math.PI/4, r=size*(i%2 ? .43 : 1);
+    const dx=x+Math.cos(t)*r,dy=y+Math.sin(t)*r;
+    if(i===0)c.moveTo(dx,dy);else c.lineTo(dx,dy);
+  }
+  c.fillStyle='#7542b2';
+  c.fill();
+}
+
+function overlap(a,b) {
+  const w=(a.w+b.w)/2+1-Math.abs(a.x-b.x);
+  const h=(a.h+b.h)/2+1-Math.abs(a.y-b.y);
+  return w>0 && h>0 ? Math.min(w,a.w,b.w)*Math.min(h,a.h,b.h) : 0;
+}
+
+// Draw all tags after the bears. Give highlighted viewers and the leader
+// first choice of space, with the usual position immediately above the head.
+export function drawBadges(c,tags,obstacles) {
+  const placed=[];
+  tags.sort((a,b)=>Number(b.high)-Number(a.high) || Number(b.leader)-Number(a.leader) ||
+    Number(!!a.companion)-Number(!!b.companion) || a.id-b.id);
+  for (const tag of tags) {
+    const {x,top,bottom,high,leader,name}=tag;
+    // On the straight, fit within one running slot before shifting tags.
+    // This prevents a longer label from pushing every neighbour one place over.
+    let gap=Infinity;
+    for (const peer of tags) {
+      const dx=Math.abs(x-peer.x);
+      if (dx>=36 && Math.abs(top-peer.top)<9) gap=Math.min(gap,dx);
+    }
+    const compact=gap<57 && !high && !leader && name.length<=11;
+    const size=high?15:leader?14:gap<95 || tags.length>18?11.5:12.7;
+    const max=high?182:leader?140:compact?32:Math.min(tags.length>18?85:104,Math.max(60,Math.floor(gap)-11));
+    let best, penalty=Infinity;
+    const narrow=high?110:leader?86:68;
+    for (const limit of max>narrow?[max,narrow]:[max]) {
+      const mark=tag.companion ? 12 : 0;
+      const layout=fitName(c,name,Math.max(28,limit-mark),size,3);
+      if (limit!==max && best && best.w<=limit+10) break;
+      const w=Math.max(high?53:compact?32:41,layout.width+mark+(high?10:compact?5:8)),h=Math.ceil(layout.height)+(high?6:4);
+      const shift=Math.min(w*.32,29);
+      const under=bottom-top+h;
+      const choices=[[0,0,0],[-shift,0,12],[shift,0,12],[0,-h-2,27],[0,under,34],
+        [-shift,under,53],[shift,under,53],[-shift,-h-2,58],[shift,-h-2,58]];
+      for (const [dx,dy,cost] of choices) {
+        const candidate={x:clamp(x+dx,w/2+3,W-w/2-3),y:Math.max(133+h/2,top-h/2+dy),w,h,layout,tag};
+        let score=cost+(limit===max?0:9);
+        for (const other of placed) score+=overlap(candidate,other)*24;
+        for (const other of obstacles) score+=overlap(candidate,other)*(other.weight??.42);
+        if (score<penalty) {penalty=score;best=candidate;}
+        if (!penalty) break;
+      }
+      if (!penalty) break;
+    }
+    // At tight bends, clear a neighbouring label by just enough pixels to
+    // keep both names legible instead of masking the end of one name.
+    if (placed.some(other=>overlap(best,other)>0)) {
+      const anchor=best;
+      const {w,h}=anchor;
+      for (const other of placed) {
+        if (Math.abs(other.x-anchor.x)>(w+other.w)/2+2) continue;
+        for (const sign of [-1,1]) {
+          const positions=[[anchor.x,other.y+sign*((h+other.h)/2+2)],
+            [other.x+sign*((w+other.w)/2+2),anchor.y]];
+          for (const [cx,cy] of positions) {
+            if (cx-w/2<3 || cx+w/2>W-3 || Math.abs(cx-x)>w/2+8) continue;
+            if (cy-h/2<133 || cy>bottom+h+18 || cy<top-h-36 || (cy>top && cy<bottom)) continue;
+            const candidate={...anchor,x:cx,y:cy};
+            let score=20+Math.abs(cy-top+h/2)+Math.abs(cx-x);
+            for (const peer of placed) score+=overlap(candidate,peer)*24;
+            for (const body of obstacles) score+=overlap(candidate,body)*(body.weight??.42);
+            if (score<penalty) {penalty=score;best=candidate;}
+          }
+        }
+      }
+    }
+    placed.push(best);
+  }
+  for (const {x,y,h,tag} of placed) {
+    const below=y>tag.bottom;
+    if (Math.abs(x-tag.x)>10 || Math.abs(y+h/2-tag.top)>3) {
+      c.beginPath();
+      c.moveTo(x,y);
+      c.lineTo(tag.x,below?tag.bottom:tag.top);
+      c.strokeStyle=tag.high?'#a95b1e':'#705541';
+      c.lineWidth=1.2;
+      c.stroke();
+    }
+  }
+  for (const {x,y,w,h,layout,tag} of placed.reverse()) {
+    const {high,leader}=tag;
+    box(c,x-w/2,y-h/2,w,h,6,high?'#ffeb81':leader?'#cd343e':'#fffef5fa',
+      high?'#a95b1e':'#4d382845',high?1.5:1,1.5);
+    if(tag.companion)virtualStar(c,x-w/2+8,y,5.8);
+    drawName(c,layout,x+(tag.companion?6:0),y,leader&&!high?'white':'#282019');
+  }
+}

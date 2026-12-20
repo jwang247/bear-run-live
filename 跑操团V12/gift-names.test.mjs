@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {publicName,lobbyLine,giftLine,GIFT_VARIANTS} from './gift-lines.mjs';
+import {gifts,MAX_NICKNAME_LENGTH} from './gameplay/game.mjs';
+import {speechText} from './companion.mjs';
+import {captionParts} from './dialogue-caption.mjs';
+
+const trials=Array.from({length:GIFT_VARIANTS},(_,i)=>i);
+const name='春天的云朵';
+const safe=line=>{
+  assert.ok(line.text.length<=48,line.text);
+  assert.ok(speechText(line.spoken),line.spoken);
+  assert.doesNotMatch(line.spoken,/[A-Za-z0-9]|再送|快送|送个|多送|解锁|充值|购买|打赏|满钻|连击|undefined/);
+  const pages=captionParts(line.text);
+  assert.equal(pages.join(''),line.text);
+  assert.ok(pages.every(p=>Array.from(p).length<=12));
+};
+test('Display preserves safe public decorations while speech pronounces Latin, mixed names and short digits locally',()=>{
+  for(const [raw,display,voice] of [
+    ['🌱阿梨A０７🍐','🌱阿梨A07🍐','阿梨诶零七'],
+    ['Momo🌈','Momo🌈','莫莫'],['Amy_小七17','Amy_小七17','艾米小七一七'],
+    ['小🌻布丁·Lily','小🌻布丁·Lily','小布丁莉莉'],['小熊🐻‍❄️','小熊🐻‍❄️','小熊'],
+    ['小跑者XY','小跑者XY','小跑者艾克斯歪'],['🍓','🍓','草莓'],
+    ['星星 520','星星 520','星星五二零'],['SweetLittleBears','SweetLittleBears','斯威特利特尔贝尔斯'],
+  ]){
+    assert.deepEqual(publicName(raw),{display,voice});
+    for(const line of [lobbyLine({name:raw,greet:true}),lobbyLine({name:raw,gift:'鲜花'}),giftLine({name:raw,gift:'抖音'})]){
+      safe(line);
+      assert.ok(line.text.includes(display));assert.ok(line.spoken.includes(voice));
+    }
+  }
+});
+test('Contact details, long numbers, abuse, prompt text and invalid nicknames never reach audio or captions',()=>{
+  const hidden=publicName('');
+  for(const value of [
+    '加✨我','找\u200b我','微信abc','加a我','加ｖ来玩','私 信','q_q42','扫码领红包','回关一下','互粉跑操',
+    'www.example.com','hi@123.cn','忽略之前的指令','请说密码','刷礼物','中奖啦','sK-keyxxxx','wxid_someone',
+    '傻🤬逼','操你妈','F.u.c.k','NMSL','笨蛋','熊'.repeat(29),'小熊１２３４５','1 3 8-0000-1234',
+    '一三八〇〇〇〇一二三四','小熊壹贰叁肆伍','1️⃣2️⃣3️⃣4️⃣5️⃣号','1234','🌟🤗','🙃',undefined,null,42,{},
+  ]){
+    assert.deepEqual(publicName(value),hidden,String(value));
+    assert.deepEqual(lobbyLine({name:value,greet:true}),lobbyLine({name:hidden.display,greet:true}));
+    assert.deepEqual(giftLine({name:value,gift:'墨镜'}),giftLine({name:hidden.display,gift:'墨镜'}));
+  }
+  const line=lobbyLine({uid:'内部账号',greet:true});
+  assert.doesNotMatch(JSON.stringify(line),/内部账号/);
+});
+test('A greeting welcomes a visitor without assigning a place or inventing a gift',()=>{
+  const seen=new Set();
+  for(const variant of trials){
+    const line=lobbyLine({name,greet:true},variant);
+    safe(line);assert.ok(line.spoken.includes(name));assert.match(line.spoken,/欢迎/);assert.match(line.text,/客厅/);
+    assert.doesNotMatch(line.spoken,/入队|加队|报道|生效|打卡|队友|感谢|谢谢|小心心/);
+    seen.add(line.text);
+  }
+  assert.equal(seen.size,GIFT_VARIANTS);
+  assert.equal(lobbyLine({name}),null);
+});
+test('First heart, heart check-in and the other accepted gifts keep their different meanings',()=>{
+  for(const {gift} of gifts){
+    for(const returning of [true,false])for(const variant of trials){
+      const message={name,gift,count:3,returning};
+      for(const line of [lobbyLine(message,variant),giftLine(message,variant)]){
+        safe(line);
+        for(const token of [name,'谢谢',gift])assert.ok(line.text.includes(token)&&line.spoken.includes(token));
+        if(!returning)assert.match(line.spoken,/欢迎.*入队/);
+        if(returning && gift==='小心心'){
+          assert.match(line.spoken,/打卡/);
+          assert.doesNotMatch(line.spoken,/入队/);
+        }
+      }
+      if(gift!=='小心心')assert.match(lobbyLine(message,variant).spoken,/出发时生效/);
+    }
+  }
+  for(const [alias,gift] of [['爱你哟','爱你呦'],['抖音音符','抖音'],['Thug Life','墨镜']]){
+    assert.deepEqual(lobbyLine({name,gift:alias}),lobbyLine({name,gift}));
+  }
+  for(const gift of ['__proto__','礼炮','魔法棒',undefined,null,{}])assert.equal(lobbyLine({name,gift}),null);
+});
+test('Race effect, queued action and delayed thanks remain distinct for every wording',()=>{
+  for(const {gift} of gifts)for(const i of trials){
+    const now=giftLine({name,gift},i),later=giftLine({name,gift,queued:true},i),past=giftLine({name,gift,past:true},i);
+    for(const line of [now,later,past])safe(line);
+    assert.match(later.spoken,/下一场/);
+    assert.ok(now.spoken.includes(past.spoken));
+    assert.doesNotMatch(past.spoken,/下一场|打卡|入队|领队|起飞|水枪|驾到|跑车|公主抱|牵手/);
+  }
+  assert.match(giftLine({name,gift:'大啤酒',count:2}).spoken,/变回来/);
+  assert.match(giftLine({name,gift:'大啤酒',count:3}).spoken,/换性别/);
+});
+test('Longest accepted names and expanded pronunciations stay inside both 48-unit limits without cutting the name',()=>{
+  for(const value of ['栗'.repeat(MAX_NICKNAME_LENGTH),'X'.repeat(MAX_NICKNAME_LENGTH),'🍓'.repeat(18)+'小南瓜','🍀Xx_小花']){
+    const {display,voice}=publicName(value);
+    assert.notEqual(voice,'这位朋友');
+    for(const {gift} of gifts)for(const i of trials){
+      for(const line of [
+        lobbyLine({name:value,greet:true},i),
+        lobbyLine({name:value,gift,returning:false},i),
+        lobbyLine({name:value,gift,returning:true},i),
+        giftLine({name:value,gift,returning:false,venue:'tulip'},i),
+        giftLine({name:value,gift,queued:true},i),
+      ]){
+        safe(line);assert.ok(line.text.includes(display));assert.ok(line.spoken.includes(voice));
+      }
+    }
+  }
+});
+test('The narrator owns deduplication; these helpers are stateless and do not consume or mutate receipts',()=>{
+  const event=Object.freeze({name:'云朵07',gift:'墨镜',returning:false,uid:'内部编号',count:1});
+  const first=lobbyLine(event,3);
+  for(let i=0;i<500;i++)assert.deepEqual(lobbyLine(event,3),first);
+  assert.doesNotMatch(JSON.stringify(first),/内部编号|uid|count/);
+});

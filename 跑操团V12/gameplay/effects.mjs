@@ -1,0 +1,170 @@
+import {drawBear} from './bears.mjs';
+import {drawRide} from './rides.mjs';
+import {track,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
+
+function stroke(c,points,width,color){
+  c.beginPath(); c.moveTo(...points[0]);
+  for(const p of points.slice(1))p.length===2 ? c.lineTo(...p) : c.quadraticCurveTo(...p);
+  c.strokeStyle=color; c.lineWidth=width; c.lineCap=c.lineJoin='round'; c.stroke();
+}
+function heart(c,x,y,size){
+  c.save();c.translate(x,y);c.scale(size/20,size/20);
+  c.beginPath();c.moveTo(0,9);c.bezierCurveTo(-20,-5,-6,-14,0,-6);
+  c.bezierCurveTo(6,-14,20,-5,0,9);c.closePath();
+  c.fillStyle='#ff4679';c.strokeStyle='#fffcfb';c.lineWidth=2;c.fill();c.stroke();
+  oval(c,-4,-4,2,1.4,'#ffdce7',-.4);c.restore();
+}
+
+export function arrangeEffects(group,s,t,front){
+  const byId=new Map(group.map(a=>[a.p.id,a]));
+  const jets=[];
+  for(const e of s.effects){
+    if(t<e.at||t>=e.until)continue;
+    const a=byId.get(e.id);
+    if(!a)continue;
+    if(e.kind==='emperor'||e.kind==='tycoon'){
+      const platform=e.kind==='emperor';
+      const scale=.91+.09*ease(Math.min(t-e.at,e.until-t)/.25);
+      const half=platform?65:63, h=platform?50:39;
+      a.x=clamp(a.x,half+5,W-half-5);a.y=clamp(a.y,164+h,H-h-8);
+      Object.assign(a,{feature:e.kind,high:true,scale,half,h});
+    }else if(e.kind==='hug'){
+      const partner=e.partner<=-1000?{name:'小熊搭档',white:!a.p.white}:e.partner===-1?{name:'一二',white:true}:e.partner===-2?{name:'布布',white:false}:s.players.find(p=>p.id===e.partner);
+      if(!partner)continue;
+      Object.assign(a,{feature:'hug',partner,high:true,half:44,h:38,x:clamp(a.x,48,W-48),y:clamp(a.y,194,H-46)});
+    }else if(e.kind==='water'){
+      a.high=true;
+      const point=track(front+.001,a.p.row,a.p.lane,s.trackShape), here=track(front,a.p.row,a.p.lane,s.trackShape);
+      const tangent=Math.atan2(point.y-here.y,point.x-here.x);
+      const targets=e.targets.map(id=>byId.get(id)).filter(Boolean);
+      const elapsed=t-e.at,duration=e.until-e.at;
+      const sweep=e.sweep||e.targets;
+      const spacing=(duration-1.40)/Math.max(1,sweep.length-1);
+      const shots=targets.map(q=>({q,start:.06+spacing*sweep.indexOf(q.p.id)}));
+      jets.push({a,targets,shots,elapsed,tangent,duration,spacing});
+      for(const {q,start} of shots){
+        const i=sweep.indexOf(q.p.id);
+        const phase=clamp((elapsed-start-.16)/1.13),arc=4*phase*(1-phase);
+        if(phase<=0||phase>=1||q.feature)continue;
+        const ahead=track(front+.016*arc,q.p.row,q.p.lane,s.trackShape);
+        q.shadow=[q.x,q.y];
+        q.x=clamp(q.x+ahead.x-track(front,q.p.row,q.p.lane,s.trackShape).x,26,W-26);
+        q.y=Math.max(166,q.y-(58+i%3*8)*arc);
+        q.tilt=(i%2?-1:1)*arc*.76;
+      }
+    }
+  }
+  // Apply exactly one hop after gift choreography. Gifts always take precedence.
+  const jump=s.jump;
+  if(jump && t>=jump.at && t<jump.until){
+    const a=byId.get(jump.id);
+    if(a && !a.feature && !a.vortex && !a.shadow && !a.p.mate && !a.isLeader &&
+       a.size<55 && (a.pose==='run'||a.pose==='stand') &&
+       !s.effects.some(e=>e.at<=t && e.until>t && (e.id===a.p.id || e.targets?.includes(a.p.id)))){
+      const u=clamp((t-jump.at)/(jump.until-jump.at));
+      const air=clamp((u-.105)/.76);
+      const arc=4*air*(1-air);
+      const bend=Math.sin(Math.PI*clamp(u/.105))+Math.sin(Math.PI*clamp((u-.865)/.135));
+      const start=a.y, x=a.x;
+      const inset=ease((Math.abs(x-W/2)-136)/32);
+      const floor=132+(a.p.pacer?21:5)+a.size*.55;
+      const lower=ease((start-675)/56)*(1-inset);
+      const maxRise=Math.min(70,Math.max(0,start-floor),70-lower*clamp(70-(start-719-a.size*.45),0,70));
+      a.shadow=[x,start];a.hop={arc,bend,air};
+      a.y=start-maxRise*arc+3*bend;
+      a.pose='jump';a.high=true;
+      a.tilt=(a.dir||1)*.15*Math.sin(air*TAU);
+    }
+  }
+  return jets;
+}
+
+// The two short trails follow the body. The expanding puff stays at its feet.
+export function drawHop(c,a){
+  const {arc,bend}=a.hop;
+  const {x,y,size}=a;
+  c.save();
+  if(arc>.04){
+    c.globalAlpha=Math.min(1,arc*1.8);
+    for(const side of [-1,1]){
+      const sx=x+side*size*.38, sy=y+size*.34;
+      stroke(c,[[sx,sy],[sx+side*3,sy+5],[sx+side*4,sy+7+8*arc]],2.2,'#fffce9');
+      stroke(c,[[sx+side*4,sy-5],[sx+side*7,sy+1]],1.9,'#ffd452');
+    }
+  }
+  if(bend>.005){
+    c.globalAlpha=bend*.93;
+    const feet=a.shadow[1]+size*.43;
+    for(const side of [-1,1]){
+      const spread=side*(size*.32+5*bend);
+      oval(c,x+spread,feet-2,5,3.3,'#fffbe3');
+      oval(c,x+spread+6*side,feet-6,2.8,2.3,'#fffbe3');
+    }
+  }
+  c.restore();
+}
+
+export function drawLink(c,a,b,t){
+  const x=a.x,y=a.y+7,X=b.x,Y=b.y+7;
+  if(Math.hypot(X-x,Y-y)>90)return;
+  const m=(x+X)/2,n=(y+Y)/2+1.5*Math.sin(t*7);
+  const arms=[[x,y],[m,n],[X,Y]];
+  stroke(c,arms,6.3,'#78381e');stroke(c,arms,4.1,'#ffd7b7');
+  heart(c,m,n-1,14+Math.sin(t*5)*1.8);
+}
+
+export function drawFeature(c,a,t){
+  const {x,y,dir,p,feature,partner}=a;
+  if(feature!=='hug')return drawRide(c,feature,x,y,dir,p.white,t,a.scale);
+  const bounce=Math.sin(t*7)**2*2;
+  oval(c,x,y+28,29,5,'#54270936');
+  drawBear(c,x-dir*9,y+3,55,{time:t,strideTime:t,dir,white:p.white,paired:true});
+  c.save();c.translate(x+dir*12,y+4-bounce);c.rotate(dir*.90);
+  drawBear(c,0,0,41,{pose:'stand',time:t,white:partner.white,dir:-dir});c.restore();
+  for(const off of [-5,23]){
+    oval(c,x+dir*off,y+13-bounce,5.8,4.1,'#532917',-.25*dir);
+    oval(c,x+dir*off,y+13-bounce,4.6,3.1,p.white?'#fffaf8':'#e6b090',-.25*dir);
+  }
+  for(let i=0;i<3;i++){
+    const u=(t*.84+i/3)%1;
+    c.save(); c.globalAlpha=Math.sin(u*Math.PI);
+    heart(c,x+dir*(23+i*5),y-13-u*26,9+i*2); c.restore();
+  }
+}
+
+function jet(c,x,y,X,Y,phase,t,life){
+  const u=clamp(phase/.17), endX=x+(X-x)*u,endY=y+(Y-y)*u;
+  const mid=[(x+endX)/2,(y+endY)/2-16];
+  const curve=[[x,y],[...mid,endX,endY]];
+  c.save();c.globalAlpha*=ease((life-phase)/.18);
+  stroke(c,curve,8.7,'#0879b6');stroke(c,curve,6.5,'#3acfff');stroke(c,curve,2.6,'#d9ffff');
+  for(let j=0;j<8;j++){
+    const ang=j*TAU/8+t*3,r=5+((j*7+t*80)%20);
+    const px=endX+Math.cos(ang)*r,py=endY+Math.sin(ang)*r;
+    oval(c,px,py,4.5,2.3,'#168ac5',ang);oval(c,px,py-.6,3.7,1.7,'#9dfbff',ang);
+  }
+  c.restore();
+}
+
+export function drawJets(c,jets,t){
+  for(const {a,shots,elapsed,tangent,duration,spacing} of jets){
+    const x=clamp(a.x,36,W-36),y=a.y+7;
+    const active=shots.filter(({start})=>start<=elapsed && elapsed-start<Math.min(1.14,spacing+.23));
+    const focus=active.at(-1)?.q;
+    const angle=focus?Math.atan2(focus.y-y,focus.x-x):tangent+Math.sin(elapsed*5)*.32;
+    const dx=Math.cos(angle),dy=Math.sin(angle);
+    c.save();c.globalAlpha=ease(elapsed/.09)*ease((duration-elapsed)/.38);
+    const oX=x+23*dx,oY=y+23*dy;
+    for(const {q,start} of active)jet(c,oX,oY,q.x,q.y,elapsed-start,t,Math.min(1.14,spacing+.23));
+    if(!active.length && elapsed>.08){
+      jet(c,oX,oY,clamp(x+80*dx,24,W-24),clamp(y+80*dy,155,H-24),elapsed,t,duration);
+    }
+    c.translate(x+dx*14,y+dy*14);c.rotate(angle);if(dx<0)c.scale(1,-1);
+    box(c,-6,-2,8,15,3,'#ff9a41','#632c22',1.4);
+    box(c,-11,-6,27,12,4,'#00bfdd','#123c67',1.5);
+    box(c,-7,-10,15,8,4,'#fff795','#63322b',1.3);
+    box(c,11,-5,8,10,2,'#ff973b','#763525',1.3);
+    stroke(c,[[-7,-2],[5,-2]],1.6,'#a1f7ff');
+    c.restore();
+  }
+}

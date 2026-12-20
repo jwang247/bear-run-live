@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="paper" x1=".18" x2=".72" y2="1">
+      <stop stop-color="#fff5fa"/><stop offset=".4" stop-color="#ffccde"/><stop offset="1" stop-color="#ed83b6"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx=".45" cy=".28" r=".78">
+      <stop stop-color="#fff1f2"/><stop offset=".49" stop-color="#ff99ad"/><stop offset="1" stop-color="#ff397e"/>
+    </radialGradient>
+    <g id="blossom" stroke-linejoin="round">
+      <path d="M-4-6Q-3-13 3-10q3 1 3 5 7-1 6 5-1 4-5 4Q9 10 3 11q-4 0-5-4-5 6-9 0-2-4 2-7-5-6 1-8 2-1 4 2Z" fill="url(#bloom)" stroke="#ac315f" stroke-width="2.2"/>
+      <circle r="4" fill="#ffe15d" stroke="#c26c31" stroke-width="1.8"/>
+      <circle cx="-1" cy="-1.2" r="1.4" fill="#fffee1"/>
+    </g>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 31Q2 25 4 17q11-2 18 8Q13 9 21 4q10 4 11 18 11-14 23-13-1 10-7 16l13-2q-2 11-13 15Z" fill="#80d76a" stroke="#347c47" stroke-width="2.4"/>
+    <path d="M41 30 53 16M25 23l-3-12" fill="none" stroke="#c8f49b" stroke-width="2.6"/>
+    <use href="#blossom" transform="translate(33 15) rotate(-12)"/>
+    <use href="#blossom" transform="translate(17 24) rotate(-19) scale(.94)"/>
+    <use href="#blossom" transform="translate(47 26) rotate(19) scale(.95)"/>
+    <use href="#blossom" transform="translate(32 30) scale(1.02)"/>
+    <path d="M7 31q13-1 27 9 8-7 22-8L38 50l4 8q-8 4-17 1l2-9Z" fill="url(#paper)" stroke="#9c456b" stroke-width="2.7"/>
+    <path d="m33 44 15-9M15 35l12 9" fill="none" stroke="#fff8db" stroke-width="3"/>
+    <path d="M32 48C19 32 10 57 26 53l6-3q15 11 15-2 0-9-15 0Z" fill="#fa3d65" stroke="#a2204c" stroke-width="2.2"/>
+    <circle cx="32" cy="49" r="4.6" fill="#ffcb4a" stroke="#b45334" stroke-width="2"/>
+  </g>
+</svg>
