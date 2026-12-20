@@ -62,6 +62,9 @@ body.phoneView #field{width:min(43vh,89vw);height:auto;aspect-ratio:1206 / 2622;
 #macDesk summary{cursor:pointer;font-size:13px;color:#ffdf99}
 #macDesk label{font-size:13px;gap:4px}#macDesk input{min-width:0}
 #macDesk details .bar{margin-top:8px}
+html[data-window] body {display:block;padding:0;overflow:hidden;background:#11231e;cursor:none}
+html[data-window] .desk {display:none!important}
+html[data-window] body #field {display:block;width:100vw;height:100vh;aspect-ratio:9/16;object-fit:contain;border-radius:0}
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section class="desk"><h2>一二布布跑操团 · 客厅游乐会</h2><p id="subtitle">1080 × 1920　竖屏 · 本机输出</p>
@@ -154,6 +157,8 @@ import {VIDEO_FPS,motionClock} from './smooth-clock.mjs';
 import {Dialogue} from './dialogue.mjs';
 import {drawDialogue} from './dialogue-caption.mjs';
 const displayTime=motionClock();
+const nativeWindow=document.documentElement.hasAttribute('data-window');
+let windowMode=nativeWindow;
 const canvas=document.querySelector('#field');
 const frameButton=document.querySelector('#framing');
 function framing(narrow){
@@ -195,7 +200,7 @@ scene.onclick=async()=>{
   }catch{replyStatus.textContent='解说服务未连接';}
 };
 async function receiveLine(line){
-  if(!line || !recorder || !ctx || line.seq<=lastSeq || !state.source?.connected ||
+  if(!line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !state.source?.connected ||
       replyMode()==='off' || (line.kind==='ai' && replyMode()!=='ai'))return;
   lastSeq=line.seq;
   const active=ctx,version=epoch;
@@ -271,7 +276,7 @@ function roomDesk(){
   if(!state)return;
   const r=state.lobby,preview=!!state.source?.preview,photo=state.phase==='photo';
   document.body.classList.toggle('preview',preview);
-  start.hidden=preview;
+  start.hidden=preview||windowMode;
   const key=state.round+'-'+state.phase;
   if(shownPhase!==key){el('cmdNote').textContent='';el('totalLikes').value='';el('meterHelp').open=false;shownPhase=key;}
   el('subtitle').textContent=preview?'本机试玩 · 仅模拟互动 · 不开播':'1080 × 1920　手机适配 · 直播伴侣等比铺满';
@@ -299,7 +304,7 @@ function roomDesk(){
     r.likeSource==='manual'?'已记录本场累计值，下一次同步将计入新增点赞。':
     '等待读取直播伴侣的本场点赞。暂时没有数据时，也能正常出发。'):
     photo?'合影结束后自动回到客厅。':(state.trackShape==='square'?'圆角方块跑道':'椭圆跑道')+(preview?' · 可以跳到合影，回客厅再选场。':' · 跑完合影后回客厅。');
-  el('meterHelp').hidden=mirrored||preview||!r||r.likeSource==='studio'||!recorder;
+  el('meterHelp').hidden=mirrored||preview||!r||r.likeSource==='studio'||(!recorder&&!windowMode);
   el('recordTotal').disabled=sending||inUse;
   const keys=preview?(r?[...venues.map(v=>v.key),'like','jump','hello','heart','glasses']:photo?['heart']:['jump','hello','heart','glasses','photo','sun','rain','snowfall']):[];
   for(const b of document.querySelectorAll('[data-room]')){
@@ -398,7 +403,14 @@ async function updateRelay(){
   try {
     const data=await (await fetch('/status')).json();
     mirrored=!!data.mirror;
-    el('macDesk').hidden=!isMac||data.preview;
+    windowMode=nativeWindow||!!data.windowMode;
+    el('macDesk').hidden=!isMac||data.preview||windowMode;
+    if(windowMode){
+      start.hidden=true;
+      for(const item of document.querySelectorAll('.desk>.music'))item.hidden=true;
+      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。仅使用本机解说。';
+      status.value=data.windowReady?'竖屏输出中 · '+data.fps+' 帧/秒 · 音频峰值 '+data.peak.toFixed(2):'等待竖屏窗口';
+    }
     if(isMac&&!data.preview){
       const help={permission:'读取互动需要 macOS 辅助功能权限。请在系统设置中核对启动程序的授权，重开后再试。',
         login:'请先登录抖音直播伴侣。',window:'请打开直播伴侣主窗口并保持展开。',
@@ -434,6 +446,7 @@ async function updateRelay(){
     connection.textContent=data.ready?
       '本机视频流已就绪 · '+data.activeClients+' 个接收端 · 数据延迟 '+data.ageMs+' 毫秒':
       data.encoderWarning || '等待本机视频流';
+    if(windowMode)connection.textContent='Mac 独立窗口 · 无需添加在线视频';
     if(inUse) connection.textContent='本机视频源已由另一个页面启动，请保留原页面。';
   } catch {connection.textContent='本机视频源未连接';}
   controls();
@@ -485,7 +498,7 @@ async function connectFrameClock(audioContext, destination, track) {
     // The current message has been consumed. Allow one more tick to arrive
     // while the canvas is drawing a large team.
     node.port.postMessage(1);
-    if(track.readyState==='live') track.requestFrame();
+    if(track && track.readyState==='live') track.requestFrame();
     draw(event.data);
   };
   clearInterval(timer);
@@ -544,6 +557,10 @@ events.onmessage=e=>{
   controls();
   if(state.source?.preview)trialSound.update(state);else if(last?.source?.preview)trialSound.stop();
   sound?.update(state);
+  if(nativeWindow && !sourceId && !starting && !state.source?.preview) {
+    const id=crypto.randomUUID();
+    begin(id).catch(()=>{ if(sourceId===id) setTimeout(()=>location.reload(),3000); });
+  }
   void receiveLine(state.commentary);
 };
 events.onerror=()=>{
@@ -564,7 +581,7 @@ async function begin(id){
   ctx=new AudioContext({sampleRate:48000});
   await ctx.resume();
   if (sourceId!==id) return;
-  const destination=ctx.createMediaStreamDestination();
+  const destination=nativeWindow?ctx.destination:ctx.createMediaStreamDestination();
   const meter=ctx.createAnalyser();
   meter.connect(destination);
   const buffer=new Float32Array(meter.fftSize);
@@ -591,6 +608,28 @@ async function begin(id){
   audio.onMusicError=()=>{if(sound===audio){originalBg=null;musicStatus();}};
   sound=audio;
   chooseMusic();
+  if(nativeWindow){
+    await connectFrameClock(ctx,destination,null);
+    starting=false;
+    // The window displays the canvas and plays its soundtrack directly.
+    // Report only aggregate health to the local server. No second encoder.
+    let busy=false,high=0,at=0;
+    setInterval(async()=>{
+      meter.getFloatTimeDomainData(buffer);
+      for(const value of buffer)high=Math.max(high,Math.abs(value));
+      if(busy || performance.now()-at<300 || !frameClock || ctx.state!=='running')return;
+      at=performance.now();
+      busy=true;
+      const gap=audio.dialogue.voiceGap;
+      const stats={fps,peak:+high.toFixed(4),gap:Number.isFinite(gap)?gap:120,accepted,spoken};
+      high=0;
+      try{
+        await fetch('/window-meter',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(stats),signal:AbortSignal.timeout(900)});
+      }catch{}finally{busy=false;}
+    },50);
+    return;
+  }
   const stream=canvas.captureStream(0);
   const videoTrack=stream.getVideoTracks()[0];
   if(!ctx.audioWorklet || !videoTrack?.requestFrame) throw Error('请使用支持音频工作线程和画布捕捉的浏览器');

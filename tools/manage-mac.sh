@@ -49,8 +49,8 @@ done
 [[ -n $py ]] || fail '请安装带 pip 的原生 Python 3.10 至 3.13。'
 case ${1:-} in
   check) "$py" -I tools/mac-runtime.py --check ;;
-  preview|live) "$py" -I tools/mac-runtime.py ;;
-  *) fail '请使用 check、preview、live 或 update。' ;;
+  preview|live|window) "$py" -I tools/mac-runtime.py ;;
+  *) fail '请使用 check、preview、live、window 或 update。' ;;
 esac
 if [[ $1 != preview ]]; then
   helper=.mac-runtime/StudioPanel
@@ -62,10 +62,12 @@ if [[ $1 != preview ]]; then
 fi
 case $1 in
   check)
+    /bin/bash tools/build-window.sh
     "$nodebin" 跑操团V12/start.mjs --preview --check
     "$nodebin" tools/smoke-test.mjs
     "$nodebin" --test --test-concurrency=2 --test-reporter=dot 跑操团V12/*.test.mjs tools/mac.test.mjs
     echo 'Mac 环境自检通过。未读取直播伴侣，未开播。' ;;
   preview) exec "$nodebin" 跑操团V12/start.mjs --preview --open ;;
+  window) /bin/bash tools/build-window.sh; exec "$nodebin" tools/mac-window.mjs ;;
   live) exec "$nodebin" 跑操团V12/start.mjs --phone --open ;;
 esac

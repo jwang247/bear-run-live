@@ -99,3 +99,39 @@ test('Mac encoder muxes video and sound into a decodable loopback FLV',{skip:!ma
     assert.equal(info.commentary.used,0);
   }finally{await reader.cancel()}
 });
+
+test('Native window requires the local reader and excludes previews and mirror sessions',()=>{
+  for(const mode of [{},{preview:true},{mirror:true},{localPanel:true,preview:true},{localPanel:true,mirror:true}])
+    assert.throws(()=>createStage({...mode,windowMode:true}));
+});
+
+test('Mac studio window shares the real stage, no dual encoder, always local speech', {skip:!mac}, async t=>{
+  const stage=createStage({localPanel:true,windowMode:true,readLikes:async()=>null,
+    commentaryOptions:{voice:{warm(){},close(){}},api:{used:0,reply(){assert.fail()}}}});
+  stage.server.listen(0,'127.0.0.1');
+  await once(stage.server,'listening');
+  const origin='http://127.0.0.1:'+stage.server.address().port;
+  const headers={origin,'user-agent':'BearStage/1','Content-Type':'application/json'};
+  const post=(obj,options=headers)=>fetch(origin+'/window-meter',{headers:options,method:'POST',body:JSON.stringify(obj)});
+  const meter={fps:45,peak:.31,gap:9,accepted:0,spoken:0,reply:'ai'};
+  const stream=await fetch(origin+'/events');
+  t.after(async()=>{await stream.body.cancel();await stage.stop()});
+  const player=await fetch(origin+'/window.html',{headers}).then(r=>r.text());
+  assert.match(player,/<html lang="zh" data-mac data-window>/);
+  assert.equal((await fetch(origin+'/window.html')).status,404);
+  assert.doesNotMatch(await fetch(origin).then(r=>r.text()),/<html lang="zh" data-mac data-window>/);
+  for(const path of ['frame','stop','stage.flv','scene','source','event'])
+    assert.equal((await fetch(origin+'/'+path,{headers,method:'POST'})).status,403);
+  assert.equal((await post(meter,{...headers,origin:'https://example.invalid'})).status,403);
+  assert.equal((await post({...meter,fps:-1})).status,400);
+  assert.equal((await post(meter)).status,204);
+  const info=await fetch(origin+'/status').then(r=>r.json());
+  assert.equal(info.windowReady,true);
+  assert.equal(info.source.connected,false);
+  assert.equal(info.commentary.mode,'local');
+  assert.equal(info.commentary.used,0);
+  assert.equal(info.encoder,null);
+  assert.equal(info.peak,.31);
+  await new Promise(resolve=>setTimeout(resolve,1550));
+  assert.equal((await fetch(origin+'/status').then(r=>r.json())).windowReady,false);
+});

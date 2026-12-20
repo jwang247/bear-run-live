@@ -123,7 +123,9 @@ async function renderedPaint() {
   return readFile(new URL('paint.mjs',game),'utf8');
 }
 
-export function createStage({ clock, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, mirror=false, mirrorFetch } = {}) {
+export function createStage({ clock, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, mirror=false, mirrorFetch, windowMode=false } = {}) {
+  if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
+    throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
   if(preview && (localPanel || upstream))throw Error('试玩与正式数据不能混用');
   const follower=mirror?createMirror(mirrorFetch,clock):null;
@@ -137,7 +139,8 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
   let encoder;
   let lastPacket = 0;
   const likes=localPanel?likeSampler(team,readLikes):null;
-  const activeStage=()=>viewers.size>0&&(!localPanel||Boolean(encoder&&Date.now()-lastPacket<1800));
+  const emitting=()=>Boolean((windowMode || encoder) && lastPacket && Date.now()-lastPacket<1500);
+  const activeStage=()=>viewers.size>0&&(!localPanel||(windowMode?emitting():Boolean(encoder&&Date.now()-lastPacket<1800)));
   let session = '';
   let encoderWarning = '';
   let telemetry = {};
@@ -153,7 +156,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
-    connected:()=>(preview?activeStage():!!encoder && Date.now()-lastPacket<1500) && summary().source.connected});
+    connected:()=>(preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
 
   function stopEncoder() {
@@ -246,6 +249,21 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
     res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     try {
       const url = requestUrl(req);
+      if(windowMode && ['/stage.flv','/stop','/frame','/scene'].includes(url.pathname))
+        throw reject(403,'window_only');
+      if(windowMode && url.pathname==='/window-meter'){
+        requireRenderer(req);
+        if(!req.headers['user-agent']?.includes('BearStage/1') || !viewers.size)throw reject(403,'player_required');
+        const info=await readJson(req);
+        if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
+          throw reject(400,'invalid_meter');
+        lastPacket=Date.now();
+        narrator.setMode('local');
+        narrator.voiceGap=Math.min(120,info.gap);
+        telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted};
+        res.writeHead(204).end();
+        return;
+      }
       if(mirror && ['/event','/source','/scene','/room'].includes(url.pathname)){
         req.resume();
         throw reject(403,'mirror_read_only');
@@ -328,6 +346,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
           commentary:narrator.info(),votes:interactions.votes()};
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, ...gameStatus, ...relay.status(), ...telemetry,
+          ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
           ageMs: lastPacket ? Date.now() - lastPacket : null, encoder: encoder?.pid ?? null, encoderWarning,
         });
       }
@@ -345,14 +364,15 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         frame(res);
         return;
       }
-      const home = url.pathname === '/';
+      const player = windowMode && url.pathname==='/window.html' && req.headers['user-agent']?.includes('BearStage/1');
+      const home = player || url.pathname === '/';
       const stageFile = stageFiles.has(url.pathname);
       if (!home && !stageFile && !assetPath.test(url.pathname)) throw reject(404, 'unknown_resource');
       const file = home ? new URL('stage-feed.html', root) : new URL(url.pathname.slice(1), stageFile ? root : url.pathname.startsWith('/audio/') ? audioAssets : game);
       const kind = file.pathname.split('.').at(-1);
       let body = await readFile(file);
       if(home && process.platform==='darwin'){
-        body=body.toString('utf8').replace('<html lang="zh">','<html lang="zh" data-mac>')
+        body=body.toString('utf8').replace('<html lang="zh">',player?'<html lang="zh" data-mac data-window>':'<html lang="zh" data-mac>')
           .replace('<option value="local">','<option value="local" selected>');
       }
       res.writeHead(200, { 'Content-Type': mime[kind], 'Content-Length': Buffer.byteLength(body) });
