@@ -210,13 +210,16 @@ export class RunAudio {
   }
   update(s) {
     if(s.lobby){
-      if(!s.source?.connected||s.paused){if(this.mode)this.stop();return;}
+      // The Mac desk can check its soundtrack before the message panel
+      // connects. Keep receipts, dialogue and activity sounds gated.
+      const connected=!!s.source?.connected;
+      if((!connected&&!this.standbyMusic)||s.paused){if(this.mode)this.stop();return;}
       if(this.mode!=='lobby'||this.roomRound!==s.round){
         this.stop();this.mode='lobby';this.cue=this.startCue;this.roomRound=s.round;
         this.roomBeat=-1;this.roomEvent=-1;this.activityId=undefined;this.roomTime=-1;
       }
       const room=s.lobby,at=this.ctx.currentTime+.02,beat=Math.floor(room.time/.49);
-      this.roomEffects(room,at);
+      if(connected)this.roomEffects(room,at);
       if(beat!==this.roomBeat){
         const note=(roomTunes[room.activity?.kind]||roomTunes.balloon)[beat%16];
         if(note)this.play('music',room.activity?.kind==='hide'?'pluck':'keys',at,.16,pitch(note));
@@ -224,7 +227,7 @@ export class RunAudio {
         this.roomBeat=beat;
       }
       const cue=Math.max(room.hop?.at??-1,room.hello?.at??-1,room.receipt?.at??-1,room.voteReceipt?.at??-1);
-      if(cue>this.roomEvent){this.roomEvent=cue;this.play('effects','mallet',at,.23,pitch(79));}
+      if(connected&&cue>this.roomEvent){this.roomEvent=cue;this.play('effects','mallet',at,.23,pitch(79));}
       this.dialogue?.update(s,at,{fresh:false,change:false,recent:[]});
       return;
     }

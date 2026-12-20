@@ -7,10 +7,11 @@ import { tracker } from './panel-events.mjs';
 import { readKey } from './companion.mjs';
 import { LocalVoice } from './local-voice.mjs';
 
-const readerIssues=new Set(['window','panel','layout','read_error','slow']);
+const mac=process.platform==='darwin';
+const readerIssues=new Set(['permission','login','window','panel','layout','read_error','slow']);
 const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
 const phases=['idle','locate','layout','gift','chat'];
-export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL('./StudioPanel-v8.exe',import.meta.url)),
+export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL(mac?'../.mac-runtime/StudioPanel':'./StudioPanel-v8.exe',import.meta.url)),
     ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true})) {
   let connected = false, closing = false, child, retry, last = 0;
   const health=track.health??{};
@@ -78,11 +79,19 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
     closing=true;
     clearTimeout(retry);
     clearInterval(watchdog);
-    child?.kill();
+    if(child?.pid>0)child.kill();
     offline();
   };
 }
 function openDesk(port){
+  if(mac){
+    const address='http://127.0.0.1:'+port+'/';
+    const opener=spawn('/usr/bin/open',['-a','Google Chrome',address],{stdio:'ignore'});
+    opener.on('error',()=>console.log('请用 Chrome 打开 '+address));
+    opener.on('exit',code=>{if(code)console.log('请用 Chrome 打开 '+address);});
+    opener.unref();
+    return;
+  }
   const opener=spawn('rundll32.exe',['url.dll,FileProtocolHandler','http://127.0.0.1:'+port+'/'],{windowsHide:true,stdio:'ignore'});
   opener.on('error',()=>console.log('请用浏览器访问上面的本机互动页。'));
   opener.unref();
@@ -139,7 +148,8 @@ async function run() {
   }
   else {
   console.log('V12 手机版 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
-  console.log('弹幕分类在本机完成。DeepSeek 按互动触发，不限累计次数，按实际用量计费。可选择仅本机回答或关闭互动解说。');
+  if(mac)console.log('默认本机解说。若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
+  console.log('弹幕分类在本机完成。选用 DeepSeek 时按互动触发，不限累计次数，按实际用量计费。');
   console.log('此程序不会开播。请保持“互动消息”面板展开，勿最小化直播伴侣。按 Ctrl+C 可关闭本机服务。');
   }
   if(process.argv.includes('--open'))openDesk(port);

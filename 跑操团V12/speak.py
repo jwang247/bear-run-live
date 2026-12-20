@@ -49,7 +49,8 @@ def main():
     # Keep native library output off the response pipe even during startup.
     stream = os.fdopen(os.dup(sys.stdout.fileno()), 'wb', buffering=0)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    sys.path.insert(0, str(ROOT / 'packages'))
+    packages = ROOT.parent.parent / '.mac-runtime' / 'packages' if sys.platform == 'darwin' else ROOT / 'packages'
+    sys.path.insert(0, str(packages))
     import sherpa_onnx as so
     import numpy as np
     from fractions import Fraction

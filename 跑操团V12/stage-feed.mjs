@@ -28,6 +28,11 @@ const relayFile = find('flv-relay.mjs');
 if (!relayFile) throw new Error('找不到本机试播工具的 flv-relay.mjs');
 const { FlvRelay } = await import(relayFile.href);
 const ffmpegPath = () => {
+  if(process.platform==='darwin'){
+    const binary=new URL('../.mac-runtime/ffmpeg',root);
+    if(!existsSync(binary))throw Error('请先双击「检查环境.command」准备 Mac 编码器。');
+    return fileURLToPath(binary);
+  }
   const path = find('relay-ffmpeg.exe');
   if (!path) throw new Error('找不到随附的 relay-ffmpeg.exe');
   return fileURLToPath(path);
@@ -157,7 +162,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       const job = encoder;
       encoder = undefined;
       job.stdin.destroy();
-      job.kill();
+      if(job.pid>0)job.kill();
     }
     relay.reset();
     session = '';
@@ -345,7 +350,11 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       if (!home && !stageFile && !assetPath.test(url.pathname)) throw reject(404, 'unknown_resource');
       const file = home ? new URL('stage-feed.html', root) : new URL(url.pathname.slice(1), stageFile ? root : url.pathname.startsWith('/audio/') ? audioAssets : game);
       const kind = file.pathname.split('.').at(-1);
-      const body = await readFile(file);
+      let body = await readFile(file);
+      if(home && process.platform==='darwin'){
+        body=body.toString('utf8').replace('<html lang="zh">','<html lang="zh" data-mac>')
+          .replace('<option value="local">','<option value="local" selected>');
+      }
       res.writeHead(200, { 'Content-Type': mime[kind], 'Content-Length': Buffer.byteLength(body) });
       res.end(req.method === 'HEAD' ? undefined : body);
     } catch (error) {

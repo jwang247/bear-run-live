@@ -57,6 +57,11 @@ body.preview #trialPanel{margin-top:12px;padding-top:10px}
 body.phoneView #field{width:min(43vh,89vw);height:auto;aspect-ratio:1206 / 2622;object-fit:cover;object-position:50% 50%}
 #framing{padding:6px 10px;border-radius:8px;font-size:13px;color:#d8fbe4;background:#29543f;border:1px solid #73a68b}
 #framingHint{margin-left:8px;display:inline}
+#macDesk button{padding:6px 10px;font-size:13px;border-radius:8px}
+#macDesk small,#macDesk details,#macDesk .bar+.bar{margin-top:8px}
+#macDesk summary{cursor:pointer;font-size:13px;color:#ffdf99}
+#macDesk label{font-size:13px;gap:4px}#macDesk input{min-width:0}
+#macDesk details .bar{margin-top:8px}
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section class="desk"><h2>一二布布跑操团 · 客厅游乐会</h2><p id="subtitle">1080 × 1920　竖屏 · 本机输出</p>
@@ -106,6 +111,15 @@ body.phoneView #field{width:min(43vh,89vw);height:auto;aspect-ratio:1206 / 2622;
 <small id="listenTip" hidden>本机试听客厅新曲、跑操原曲和点名语音。开启后试试打招呼或模拟送礼。</small>
 <div id="localLine" hidden></div>
 <button id="start" disabled hidden>启动本机视频源</button><output id="status">正在连接游戏</output>
+<div id="macDesk" class="music" hidden>
+  <div class="bar"><b>Mac 素材</b><button id="copySource">复制视频地址</button></div>
+  <small id="macTip"></small>
+  <details><summary>找不到「在线视频」</summary>
+    <small>启动视频源后，捕获单独的竖屏窗口，裁去边框。要采集 Chrome 声音，请开启窗口声音，避免重复采集。</small>
+    <div class="bar"><button id="openScreen" disabled>打开纯画面</button>
+      <label><input id="monitorSound" type="checkbox">窗口声音</label></div>
+  </details>
+</div>
 <div class="music">
   <div class="bar"><label for="reply">互动解说</label><button id="scene" disabled>解说当前跑况</button></div>
   <select id="reply">
@@ -311,7 +325,40 @@ async function roomCommand(kind,value,serial){
 }
 el('likeForm').onsubmit=e=>{e.preventDefault();void roomCommand('total',el('totalLikes').valueAsNumber);};
 for(const b of document.querySelectorAll('[data-room]'))b.onclick=()=>void roomCommand(b.dataset.room);
+const isMac=document.documentElement.hasAttribute('data-mac');
+let screenWindow, screenVideo;
+function closeScreen(){
+  if(screenWindow && !screenWindow.closed)screenWindow.close();
+  screenWindow=screenVideo=null;
+  el('monitorSound').checked=false;
+}
+el('copySource').onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText(location.origin+'/stage.flv');
+    el('copySource').textContent='已复制';
+    setTimeout(()=>el('copySource').textContent='复制视频地址',1800);
+  }catch{window.prompt('复制本机视频地址',location.origin+'/stage.flv');}
+};
+el('openScreen').onclick=()=>{
+  if(!recorder)return;
+  if(screenWindow && !screenWindow.closed){screenWindow.focus();return;}
+  screenWindow=window.open('','_blank','popup,width=405,height=720');
+  if(!screenWindow){status.value='请允许主持台打开纯画面窗口';return;}
+  const doc=screenWindow.document;
+  doc.title='一二布布 · 竖屏画面';
+  doc.body.style.cssText='margin:0;background:black;overflow:hidden';
+  screenVideo=doc.createElement('video');
+  screenVideo.style.cssText='width:100vw;height:100vh;display:block;object-fit:contain';
+  screenVideo.muted=!el('monitorSound').checked;
+  screenVideo.playsInline=true;
+  screenVideo.srcObject=recorder.stream;
+  doc.body.replaceChildren(screenVideo);
+  screenVideo.play().catch(()=>status.value='纯画面无法播放，请重新打开。');
+};
+el('monitorSound').onchange=e=>{if(screenVideo)screenVideo.muted=!e.target.checked;};
+window.addEventListener('pagehide',closeScreen);
 function controls(){
+  el('openScreen').disabled=!recorder;
   start.disabled=starting || (!recorder && (!state || inUse));
   track.disabled=volume.disabled=dialogueVolume.disabled=starting || inUse;
   reply.disabled=mirrored || starting || inUse;
@@ -351,6 +398,15 @@ async function updateRelay(){
   try {
     const data=await (await fetch('/status')).json();
     mirrored=!!data.mirror;
+    el('macDesk').hidden=!isMac||data.preview;
+    if(isMac&&!data.preview){
+      const help={permission:'读取互动需要 macOS 辅助功能权限。请在系统设置中核对启动程序的授权，重开后再试。',
+        login:'请先登录抖音直播伴侣。',window:'请打开直播伴侣主窗口并保持展开。',
+        layout:'请在开播前展开「互动消息」，同时显示礼物和评论分区。',
+        panel:'未找到「互动消息」面板，请展开直播伴侣右侧面板。'};
+      el('macTip').textContent=mirrored?'正在同步原主持台。':data.source?.connected?
+        '已定位消息分区，实际互动请在直播间核对。':(help[data.reader?.lastIssue]||'尚未读取到直播伴侣，请检查辅助功能权限和面板布局。');
+    }
     if(mirrored && data.commentary?.mode)reply.value=data.commentary.mode;
     if(data.release!==previousRelease){
       previousRelease=data.release;
@@ -513,6 +569,7 @@ async function begin(id){
   meter.connect(destination);
   const buffer=new Float32Array(meter.fftSize);
   const audio=new RunAudio(ctx,meter);
+  audio.standbyMusic=isMac;
   const dialogueData=fetch('/dialogue.wav').then(async r=>{
     if(!r.ok) throw Error('对白音频不可用');
     return audio.ctx.decodeAudioData(await r.arrayBuffer());
@@ -589,6 +646,7 @@ async function begin(id){
   controls();
 }
 function stop(message) {
+  closeScreen();
   discardReply();
   releaseFrameClock();
   if(recorder && recorder.state!=='inactive') recorder.stop();

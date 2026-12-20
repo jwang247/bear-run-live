@@ -40,3 +40,6 @@ desktop.ini
 /试播工具/relay-ffmpeg.exe
 /.runtime-restore-*
 /.runtime-state.json
+
+# Project-local macOS wheels, symlinks and reader build
+/.mac-runtime/

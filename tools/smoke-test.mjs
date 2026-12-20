@@ -1,4 +1,4 @@
-// Offline Windows smoke test. Only the in-process preview's loopback port is used.
+// Offline smoke test. Only the in-process preview's loopback port is used.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { get } from 'node:http';
@@ -11,7 +11,7 @@ function checkWave(bytes, name) {
 
 async function testVoice() {
   const { LocalVoice } = await import('../跑操团V12/local-voice.mjs');
-  const voice = new LocalVoice({ timeoutMs: 30000 });
+  const voice = new LocalVoice({ timeoutMs: process.platform === 'darwin' ? 120000 : 30000 });
   const close = () => voice.close();
   process.once('exit', close);
   try {

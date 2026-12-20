@@ -1,11 +1,11 @@
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-const program=fileURLToPath(new URL('./StudioLikes.exe',import.meta.url));
+const program=fileURLToPath(new URL(process.platform==='darwin'?'../.mac-runtime/StudioPanel':'./StudioLikes.exe',import.meta.url));
 
 export function readStudioTotal(){
   return new Promise(resolve=>{
-    execFile(program,[],{windowsHide:true,timeout:3500,maxBuffer:512,encoding:'utf8'},(err,stdout)=>{
+    execFile(program,process.platform==='darwin'?['--likes']:[],{windowsHide:true,timeout:3500,maxBuffer:512,encoding:'utf8'},(err,stdout)=>{
       if(err)return resolve(null);
       try{
         const {total}=JSON.parse(stdout.replace(/^\uFEFF/,''));
