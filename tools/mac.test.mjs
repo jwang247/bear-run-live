@@ -162,3 +162,33 @@ test('Mac receipts after image removal skip history, count new hearts once and o
     assert.equal(status().commentary?.used??0,0);
   }finally{finish()}
 });
+
+test('Mac Vision reads a wrapped heart count, skips history and never replays a reconnect', {skip:!mac}, async t=>{
+  const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
+  const {stdout}=await promisify(execFile)(program,['--vision-fixture'],{timeout:15000});
+  const {initial,rows}=JSON.parse(stdout);
+  assert.deepEqual(initial,[]);
+  assert.equal(rows.length,3);
+  for(const row of rows){
+    assert.equal(row.area,'gift');
+    assert.deepEqual(row.parts.slice(1),['送出','小心心','x1']);
+  }
+  const {stage}=await setup(t);
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(stage.interactions,()=>fake);
+  const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');
+  const status=()=>stage.interactions.summary();
+  try{
+    send([rows[0]]);
+    assert.equal(status().hearts.received,0);
+    send(rows);
+    send(rows);
+    assert.equal(status().hearts.received,2);
+    assert.equal(status().hearts.joined,2);
+    fake.stdout.write('{"connected":false,"reason":"window"}\n');
+    send([...rows,{...rows[1],parts:['断线期间','送出','小心心','x1']}]);
+    send(rows);
+    assert.equal(status().hearts.received,2);
+    assert.equal(status().reader.dispatched,2);
+  }finally{finish()}
+});
