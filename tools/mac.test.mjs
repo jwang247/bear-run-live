@@ -135,3 +135,30 @@ test('Mac studio window shares the real stage, no dual encoder, always local spe
   await new Promise(resolve=>setTimeout(resolve,1550));
   assert.equal((await fetch(origin+'/status').then(r=>r.json())).windowReady,false);
 });
+
+test('Mac receipts after image removal skip history, count new hearts once and only credit combo increments',async t=>{
+  const {stage}=await setup(t);
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(stage.interactions,()=>fake);
+  const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');
+  const status=()=>stage.interactions.summary();
+  const heart=(name,n=1)=>({area:'gift',structured:true,images:[],parts:[name,'送出','小心心','x'+n]});
+  try{
+    const history=[heart('甲'),heart('乙')];
+    send(history);
+    send([...history,{...heart('丙'),area:'chat'}]);
+    assert.equal(status().reader.readable,2);
+    assert.equal(status().reader.dispatched,0);
+    assert.equal(status().hearts.received,0);
+    send([...history,heart('丙')]);
+    send([...history,heart('丙')]);
+    assert.equal(status().hearts.received,1);
+    assert.equal(status().hearts.joined,1);
+    send([history[1],heart('丙',3)]);
+    send([history[1],heart('丙',3)]);
+    assert.equal(status().hearts.received,3);
+    assert.equal(status().reader.dispatched,2);
+    assert.equal(status().count,1);
+    assert.equal(status().commentary?.used??0,0);
+  }finally{finish()}
+});

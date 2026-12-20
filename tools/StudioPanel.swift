@@ -29,6 +29,17 @@ struct Piece {
     let text: String
     let image: Bool
 }
+// In Webcast Mate 10 on macOS, a structured gift is a linked sender,
+// a complete text label, a decorative AXImage and an explicit count.
+// Never treat the image as a gift name or remove comment text.
+func hasReceipt(_ items: [Piece]) -> Bool {
+    guard (4...5).contains(items.count), let count = items.last, !count.image,
+          count.text.range(of: #"^[xX×✕*]\s*[1-9][0-9]{0,3}$"#, options:.regularExpression) != nil else { return false }
+    let icon = items[items.count-2]
+    guard icon.image, icon.text == "gift-icon", items.dropLast(2).allSatisfy({ !$0.image }) else { return false }
+    let action = items.dropFirst().dropLast(2).map { $0.text }.joined()
+    return action.range(of: #"^送出(?:了)?\s*\S.{0,30}$"#, options:.regularExpression) != nil
+}
 func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
     var lines: [[Piece]] = []
     for p in parts.sorted(by: { $0.box.midY < $1.box.midY }) {
@@ -39,7 +50,8 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
         } else { lines.append([p]) }
     }
     return lines.compactMap { line -> JSON? in
-        let items = line.sorted { $0.box.minX < $1.box.minX }
+        var items = line.sorted { $0.box.minX < $1.box.minX }
+        if area == "gift" && hasReceipt(items) { items.remove(at:items.count-2) }
         guard items.count <= 45, items.first?.image == false else { return nil }
         return ["area": area, "structured": true, "parts": items.map { $0.text },
                 "images": items.indices.filter { items[$0].image }]
@@ -131,6 +143,26 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
             }
         }
     }
+    // Both empty placeholders disappear in a populated live room.
+    // Require a real gift-icon image in an upper pane with a complete
+    // receipt, and a distinct aligned comments pane directly below.
+    if pair == nil {
+        var candidates: [(CGRect,CGRect)] = []
+        for g in zones where g.minY - label.box.maxY < 80 && !contains(g,chatHeaders) {
+            guard scan.pieces.contains(where:{ p in
+                guard p.image, p.text=="gift-icon", g.contains(CGPoint(x:p.box.midX,y:p.box.midY)) else {return false}
+                let line = scan.pieces.filter { abs($0.box.midY - p.box.midY) <= 7 &&
+                    g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }.sorted { $0.box.minX < $1.box.minX }
+                return hasReceipt(line)
+            }) else { continue }
+            for c in zones where validZones(g,c,win) && !contains(c,giftHeaders) {
+                guard !scan.pieces.contains(where: { $0.image && $0.text=="gift-icon" &&
+                    c.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }) else {continue}
+                if !candidates.contains(where: { $0.0 == g && $0.1 == c }) { candidates.append((g,c)) }
+            }
+        }
+        if candidates.count == 1 { pair = candidates.first }
+    }
     guard let (g,c) = pair else { return ["connected":false,"reason":"layout"] }
     learned = (pid,win,label.box,g,c)
     return ["connected":true,"rows":rows(scan.pieces,g,"gift") + rows(scan.pieces,c,"chat")]
@@ -187,6 +219,32 @@ if args.contains("--self-test") {
     let result=feeds(s,w,1)["rows"] as? [JSON]
     precondition(result?.count == 2 && result?[0]["area"] as? String == "gift" && result?[1]["area"] as? String == "chat")
     precondition(feeds(s,w,2)["connected"] as? Bool == false)
+    // Use the Mac labels exactly, including the decorative image between
+    // the gift and count. Both placeholders have gone in a live room.
+    func fragment(_ x:Int,_ text:String,_ image:Bool=false) -> Piece {
+        Piece(box:CGRect(x:x,y:378,width:26,height:16),text:text,image:image)
+    }
+    let sender=fragment(905,"测试队员"), verb=fragment(975,"送出")
+    let heart=fragment(1010,"小心心"), icon=fragment(1050,"gift-icon",true), amount=fragment(1080,"x1")
+    let receipt=[sender,verb,heart,icon,amount]
+    let combined=[sender,fragment(975,"送出 小心心"),icon,fragment(1080,"×12")]
+    precondition(hasReceipt(receipt) && hasReceipt(combined))
+    precondition(!hasReceipt([sender,verb,heart,fragment(1050,"gift-icon"),amount]))
+    precondition(!hasReceipt([sender,heart,icon,amount]))
+    precondition(!hasReceipt([sender,verb,heart,icon,fragment(1080,"x0")]))
+    precondition(!hasReceipt([sender,verb,heart,fragment(1050,"avatar",true),amount]))
+    precondition(rows(receipt,g,"chat").first?["parts"] as? [String] == receipt.map { $0.text })
+    s.groups=[g,c,c]
+    s.pieces=[part(314,"互动消息"),part(492,"甲：送出小心心")] + receipt
+    let current=feeds(s,w,3)["rows"] as? [JSON]
+    precondition(current?.count == 2 && current?[0]["area"] as? String == "gift")
+    precondition(current?[0]["parts"] as? [String] == ["测试队员","送出","小心心","x1"])
+    precondition(current?[1]["area"] as? String == "chat")
+    s.groups.append(CGRect(x:900,y:460,width:260,height:220))
+    precondition(feeds(s,w,4)["connected"] as? Bool == false)
+    s.groups=[g,c]
+    s.pieces=[part(314,"互动消息"),part(492,"甲：送出小心心")] + [sender,verb,heart,fragment(1050,"gift-icon"),amount]
+    precondition(feeds(s,w,5)["connected"] as? Bool == false)
     print("Mac 消息分区与精确点赞解析自检通过（离线样例）。")
 } else if args.contains("--likes") {
     emit(readPanel(true))
