@@ -52,29 +52,39 @@ function setup(){
   };
   return {d,g,ctx,starts,stops,volume,tick};
 }
-test('三分钟客厅实际时钟每分钟三到四组，自带音频和逐句动作，不重复、不抢转场',()=>{
+test('三分钟客厅持续对白，短句衔接揭晓，逐句动作、不抢转场',()=>{
   for(let trial=0;trial<6;trial++){
     const {d,g,starts,stops,tick}=setup();
-    const heard=new Set();
+    const heard=new Map();
+    let singles=0,lines=0;
     let previous=null,previousProgress=0;
     for(let i=0;i<1800;i++){
       const caption=tick(i?.1:0);
       if(!caption)continue;
       assert.ok(caption.room && caption.ambient && caption.gesture);
       assert.ok(caption.progress>=0&&caption.progress<1);
-      assert.equal(d.active.scene,'lobby-'+g.lobby.activity.kind);
-      assert.ok(!g.lobby.activity.done);
+      const single=d.active.scene==='bridge';
+      if(!single){
+        assert.equal(d.active.scene,'lobby-'+g.lobby.activity.kind);
+        assert.ok(!g.lobby.activity.done);
+      }
       if(previous!==caption.text){
-        assert.ok(caption.progress<.13);
-        assert.ok(!heard.has(caption.text));
-        heard.add(caption.text);
+        assert.ok(caption.progress<(single ? .18 : .13));
+        lines++;
+        if(single)singles++;
+        else{
+          assert.ok(i-(heard.get(caption.text)??-Infinity)>=375);
+          heard.set(caption.text,i);
+        }
       }else assert.ok(caption.progress>=previousProgress);
       previous=caption.text;previousProgress=caption.progress;
     }
-    assert.ok(d.playCount>=9 && d.playCount<=12,d.playCount);
-    assert.equal(heard.size,d.playCount*2);
+    assert.ok(d.playCount>=18,d.playCount);
+    assert.ok(heard.size>=34,heard.size);
+    assert.ok(singles>0);
+    assert.equal(lines,d.playCount*2+singles);
     assert.equal(stops.length,0);
-    assert.equal(starts.length,d.playCount*2);
+    assert.equal(starts.length,lines);
     for(let i=1;i<starts.length;i++)
       assert.ok(starts[i][0]>=starts[i-1][0]+starts[i-1][2]+.25);
   }
@@ -96,7 +106,8 @@ test('真实来宾语音优先于双人对白，不排队，不串场，结束�
   assert.deepEqual(volume.slice(-2),[.32,1]);
   g.lobby.receipt={at:g.lobby.time,text:'在这里！'};
   g.activities.start(g.lobby,g.lobby.time,'hide');tick();
-  tick(2.6);assert.equal(starts.length,3);
+  tick(2.6);assert.equal(starts.length,5);
+  assert.equal(d.active.scene,'lobby-hide');
   tick(2.2);assert.equal(starts.length,5);
   g.activities.finish(g.lobby.activity,g.lobby.time);
   assert.equal(tick(.1),null);

@@ -109,3 +109,5 @@ const additions=records.map(pair=>'  '+JSON.stringify(pair)+',').join('\n');
 await writeFile(wave,output);
 await writeFile(index,base+marker+original+'\nexchanges.push(\n'+additions+'\n);\n');
 console.log(records.length,'lobby pairs',Math.round((length-original)/48000),'seconds');
+// Keep the short transitions and extra race dialogue in the same WAV bank.
+await import('../tools/build-extra-voice.mjs');

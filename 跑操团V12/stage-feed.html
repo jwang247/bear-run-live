@@ -113,7 +113,7 @@ html[data-window] body #field {display:block;width:100vw;height:100vh;aspect-rat
 <button id="listen" hidden>开启试听</button>
 <small id="listenTip" hidden>本机试听客厅新曲、跑操原曲和点名语音。开启后试试打招呼或模拟送礼。</small>
 <div id="localLine" hidden></div>
-<button id="start" disabled hidden>启动本机视频源</button><output id="status">正在连接游戏</output>
+<button id="start" disabled hidden>启动本机视频源</button><button id="standby" hidden>预备接替视频源</button><output id="status">正在连接游戏</output>
 <div id="macDesk" class="music" hidden>
   <div class="bar"><b>Mac 素材</b><button id="copySource">复制视频地址</button></div>
   <small id="macTip"></small>
@@ -141,6 +141,7 @@ html[data-window] body #field {display:block;width:100vw;height:100vh;aspect-rat
   </select>
   <label>配乐音量 <input id="volume" type="range" min="0" max="100" value="67"><span id="level">67%</span></label>
   <label>对白音量 <input id="dialogueVolume" type="range" min="0" max="100" value="88"><span id="dialogueLevel">88%</span></label>
+  <small id="cadenceStatus" hidden></small>
   <small id="dialogueStatus">一二和布布 · 双人对白与字幕</small>
   <small id="playing">口令和脚步声的音量独立保持不变</small>
 </div>
@@ -217,7 +218,7 @@ async function receiveLine(line){
       !state.source?.connected || performance.now()-received>=1200 || replyMode()==='off')return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
-    if(sound.dialogue.active.sources.length)spoken++;
+    if(sound.dialogue.liveBusy)spoken++;
   }
 }
 dialogueStatus.style.display='block';
@@ -363,6 +364,8 @@ el('openScreen').onclick=()=>{
 el('monitorSound').onchange=e=>{if(screenVideo)screenVideo.muted=!e.target.checked;};
 window.addEventListener('pagehide',closeScreen);
 function controls(){
+  el('standby').hidden=location.hash!=='#standby'||!mirrored||!inUse||starting||!!recorder||
+    !state?.source?.connected||!!state.source.preview;
   el('openScreen').disabled=!recorder;
   start.disabled=starting || (!recorder && (!state || inUse));
   track.disabled=volume.disabled=dialogueVolume.disabled=starting || inUse;
@@ -424,7 +427,7 @@ async function updateRelay(){
       previousRelease=data.release;
       const version=/^interaction-\d{8}-(\d+\.\d+)$/.exec(data.release)?.[1];
       const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏主持台');
-      document.title=heading;
+      document.title=heading+' · 连续对白';
       document.querySelector('.desk h2').textContent=heading;
       replyHelp.textContent=mirrored?'正在同步原主持台的弹幕、礼物和解说，请同时保留原主持台。':version==='12.1' ? defaultHelp :
         '当前服务仍是旧版。新版问答、跨场对白去重和互动回顾需重启本机服务后生效。';
@@ -465,12 +468,31 @@ async function connectFrameClock(audioContext, destination, track) {
         super();
         this.rate=options.processorOptions.rate;
         this.ticks=0;
+        this.lastVoice=-1;
+        this.longest=0;
+        this.gaps=0;
         this.index=0;
         this.sent=0;
         this.waiting=false;
-        this.port.onmessage=()=>{this.waiting=false;};
+        this.port.onmessage=e=>{
+          this.waiting=false;
+          if(!e.data)this.lastVoice=-1;
+        };
       }
       process(inputs, outputs) {
+        // Passive tap on the voice bus only. Leave the clock output silent.
+        const voice=inputs[0][0];
+        if(voice){
+          for(let i=0;i<voice.length;i++){
+            if(Math.abs(voice[i])<.005)continue;
+            const frame=currentFrame+i;
+            if(this.lastVoice>=0 && frame-this.lastVoice>=sampleRate*.25){
+              this.longest=Math.max(this.longest,(frame-this.lastVoice)/sampleRate);
+              this.port.postMessage({longest:this.longest,gaps:++this.gaps});
+            }
+            this.lastVoice=frame;
+          }
+        }
         this.ticks+=outputs[0][0].length*this.rate;
         if(this.ticks>=sampleRate) {
           this.ticks-=sampleRate;
@@ -491,19 +513,26 @@ async function connectFrameClock(audioContext, destination, track) {
   finally {URL.revokeObjectURL(url);}
   if(ctx!==audioContext || audioContext.state==='closed') throw Error('视频源已停止');
   const node=new AudioWorkletNode(audioContext,'stage-video-clock',{
-    numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{rate:VIDEO_FPS}
+    numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{rate:VIDEO_FPS}
   });
   node.port.onmessage=event=>{
     if(frameClock!==node) return;
+    if(typeof event.data==='object'){
+      const label=el('cadenceStatus');
+      label.hidden=false;
+      label.textContent='连续对白 · 已测 '+event.data.gaps+' 次人声间隔 · 最长 '+event.data.longest.toFixed(2)+' 秒';
+      return;
+    }
     // The current message has been consumed. Allow one more tick to arrive
     // while the canvas is drawing a large team.
-    node.port.postMessage(1);
+    node.port.postMessage(state?.source?.connected&&!state.paused&&sound?.dialogue?.level&&!sound.voiceMuted ? 1 : 0);
     if(track && track.readyState==='live') track.requestFrame();
     draw(event.data);
   };
   clearInterval(timer);
   frameClock=node;
   painted=0; sampleAt=performance.now();
+  sound.channels.voice.connect(node);
   node.connect(destination);
 }
 function releaseFrameClock(){
@@ -572,8 +601,27 @@ events.onerror=()=>{
   status.value='正在重新连接游戏';
   controls();
 };
-async function begin(id){
-  if(starting || inUse || !state || state.source?.preview) return;
+// Optional handover on the mirror desk. Preload sound with a real user
+// gesture. Never terminate another encoder or send frames while it is live.
+async function waitForRelease(id){
+  const until=performance.now()+120000;
+  const read=async()=>await (await fetch('/status',{cache:'no-store',signal:AbortSignal.timeout(1500)})).json();
+  let original;
+  while(sourceId===id && performance.now()<until){
+    const data=await read();
+    if(!data.mirror || !data.upstreamReady || !data.source?.connected || data.preview ||
+        !state?.source?.connected || performance.now()-received>1200)throw Error('同步台互动未就绪');
+    if(!data.encoder)return;
+    if(original && original!==data.encoder)throw Error('已有其他页面接替');
+    original=data.encoder;
+    status.value='对白和画面已就绪 · 等待原页面停止视频源';
+    await new Promise(resolve=>setTimeout(resolve,120));
+  }
+  throw Error('预备接替超时，原视频源未改动');
+}
+async function begin(id,standby=false){
+  if(starting || (inUse&&!standby) || !state || state.source?.preview) return;
+  if(standby && (!inUse || !mirrored || location.hash!=='#standby'))return;
   starting=true;
   controls();
   sourceId=id;
@@ -599,6 +647,12 @@ async function begin(id){
   if(missing.some(name=>name!=='music')) {
     audio.dispose();
     throw Error('缺少语音 '+missing.filter(name=>name!=='music').join(' '));
+  }
+  if(standby){
+    try{
+      if(!clips)throw Error('对白音频未就绪');
+      await waitForRelease(id);
+    }catch(error){audio.dispose();throw error;}
   }
   // Publish to the event handler only after the recording and voices are ready.
   originalBg=audio.bg;
@@ -699,6 +753,7 @@ function stop(message) {
   playing.textContent='口令和脚步声的音量独立保持不变';
   ctx?.close().catch(()=>{});
   ctx=null;
+  el('cadenceStatus').hidden=true;
   const stoppedId=sourceId;
   sourceId=null;
   if(stoppedId) fetch('/stop?id='+stoppedId,{method:'POST',keepalive:true}).catch(()=>{});
@@ -707,6 +762,10 @@ function stop(message) {
   start.textContent='启动本机视频源';
   status.value=message;
 }
+el('standby').onclick=()=>{
+  const id=crypto.randomUUID();
+  begin(id,true).catch(e=>{if(sourceId===id)stop(e.message);});
+};
 start.onclick=()=>{
   if(recorder) return stop('本机视频源已停止');
   const id=crypto.randomUUID();
