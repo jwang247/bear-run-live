@@ -58,6 +58,7 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
     await step();
     const messages=requests[i];
     assert.deepEqual(messages.map(x=>x.role),['system','user']);
+    assert.match(messages[0].content,/八到十二个汉字/);
     assert.equal(messages[1].content,text);
     for(const [q,,a] of pairs.slice(0,i)){
       assert.ok(!JSON.stringify(messages).includes(q));
@@ -75,6 +76,16 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
   assert.equal(spoken[2][0],'一二');
   assert.equal(n.info().chats,4);
   assert.equal(n.info().fallbacks,0);
+});
+
+test('单句耗时分别统计模型与配音，只公开毫秒数',async t=>{
+  let time=100;
+  const {n,chat}=fixture(t,{send:async()=>{time+=480;return response('枫叶像只红色小熊掌！');}});
+  n.now=()=>time;
+  n.voice.render=async()=>{time+=2020;return Buffer.alloc(44+48000).toString('base64');};
+  chat('布布今天我捡到一片枫叶');
+  await settle();
+  assert.deepEqual(n.info().lastChatTiming,{modelMs:480,voiceMs:2020});
 });
 
 test('真实面板格式仅新增聊天候选，首屏、重复扫描和断线恢复不重放',async t=>{

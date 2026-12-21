@@ -1,16 +1,21 @@
 import {cleanNickname,LIMIT} from './gameplay/game.mjs';
+import {heartbeatMs} from './events.mjs';
 import {randomUUID} from 'node:crypto';
 
 const fail=reason=>({ok:false,reason});
 const ok={ok:true};
+const transient=new Set(['read_error','slow','timeout','exited','window','panel','layout']);
+const reconnectMs=6000;
 // Keep the real source and output checks independent of audience activity.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, clear}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, onResume}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'idle':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
+  let recovery=null, reconnects=0;
   let testOffline=false;
   const available=()=>input!=='idle'&&!testOffline&&summary().source.connected;
   const pause=reason=>{
+    recovery=null;
     if(h.ready){
       breaks++;
       if(reason==='offline')disconnects++;
@@ -19,14 +24,46 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     return h.pause(reason);
   };
   function guard(){
+    if(recovery && (clock()>=recovery.until || h.reason!=='offline' ||
+       recovery.round!==g.round || !output()))recovery=null;
     if(!h.ready)return;
     if(!preview && !output())pause('output');
-    else if(!available())pause('offline');
+    else if(!available()){
+      // A Mac waking from sleep may run guard before the simulated heartbeat.
+      if(preview && !testOffline)interactions.heartbeatUpdate({connected:true});
+      else pause('offline');
+    }
   }
   function heartbeatUpdate(value){
     guard();
+    const dropped=value?.connected===false;
+    const age=dropped && h.ready ? summary().source.ageMs : null;
     const result=interactions.heartbeatUpdate(value);
-    if(value?.connected===false&&h.ready)pause('offline');
+    if(dropped){
+      const retry=input==='panel' && result.body.ok && transient.has(value.reason);
+      if(h.ready){
+        const gifts=h.gifts;
+        pause('offline');
+        // Never extend the deadline on a stream of errors or a flapping reader.
+        if(retry && Number.isFinite(age) && age>=0 && age<heartbeatMs)
+          recovery={gifts,round:g.round,baseline:false,until:clock()+Math.min(reconnectMs,heartbeatMs-age)};
+      }else if(!retry)recovery=null;
+      else if(recovery)recovery.baseline=false;
+    }else if(recovery){
+      // The first read rebuilds history while dispatch is still suspended.
+      // A second consecutive read can deliver new messages immediately.
+      if(!result.body.ok || !available())recovery=null;
+      else if(!recovery.baseline)recovery.baseline=true;
+      else {
+        const {gifts}=recovery;
+        recovery=null;
+        if(h.open().ok){
+          h.gifts=gifts && !h.notices.unclear;
+          reconnects++;
+          onResume?.();
+        }
+      }
+    }
     return result;
   }
   function event(item){
@@ -46,6 +83,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(input==='panel' && h.ready && h.gifts)h.attention('unclear',count);
     }};
   function close(){
+    recovery=null;
     if(endReader){const end=endReader;endReader=undefined;end();}
   }
   function connectPanel(){
@@ -80,8 +118,14 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(!preview&&!output())return fail('output');
       if(!available())return fail('offline');
       if(h.ready)return ok;
+      recovery=null;
       if(preview)h.gifts=true;
       return h.open();
+    }
+    // A disable click may arrive just after the last visible live frame.
+    if(recovery && action==='gifts' && value===false){
+      recovery.gifts=false;
+      return ok;
     }
     if(!h.ready)return fail('paused');
     if(!preview&&!output())return fail('output');
@@ -111,7 +155,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
       gifts:h.gifts,pace:h.pace,seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
-      rejectedWhilePaused,unopenedGifts,disconnects,breaks};
+      rejectedWhilePaused,unopenedGifts,disconnects,breaks,reconnecting:!!recovery,reconnects};
   }
   return {event,heartbeatUpdate,refresh,guard,command,status,close,
     pollLikes:()=>input==='panel'&&h.ready,previewOnline:()=>!testOffline};

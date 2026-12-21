@@ -34,7 +34,7 @@ export function hostStatus(s){
 export function hostMast(c,s,clock){
   if(!s.source)return;
   const live=ready(s),photo=!!s.album && s.photoUntil>s.now;
-  // Leave the right-hand platform badge and the outer 54 units clear.
+  // Align both ends with the header below, inside the tall-phone crop.
   box(c,61,134,332,33,13,'#fffcef','#fff8e2',1.2,2);
   box(c,61,134,86,33,12,green,'#fff8e2',1.2);
   text(c,s.source.preview?'离线试玩':'北京时间',104,142,10.5,75,'#ffe9a8');
@@ -45,6 +45,11 @@ export function hostMast(c,s,clock){
   const status=hostStatus(s);
   if(live)oval(c,304,150.5,3.5,3.5,'#369a65');
   text(c,status,live?347:341,150.5,live?14:13,live?72:90,live?green:red,900);
+  if(live){
+    box(c,399,134,81,33,12,green,'#fff8e2',1.2,2);
+    text(c,'正常直播',439.5,142.5,14,67,paper,900);
+    text(c,'无不良引导',439.5,157.5,12,67,'#ffe9a8',800);
+  }
 }
 
 function receipt(c,item,x,y,width,height,size){

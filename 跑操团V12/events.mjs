@@ -10,7 +10,7 @@ import {feedback,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
 const fields = new Set(['type', 'name', 'text', 'gift', 'count', 'id', 'uid', 'comboId']);
-const heartbeatMs = 10_000;
+export const heartbeatMs = 10_000;
 const recentIds = 20_000;
 const maxCombos = 4096;
 const comboLifetime = 60_000;

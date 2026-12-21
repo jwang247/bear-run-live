@@ -25,7 +25,7 @@ export class Commentary {
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null,
-      chats:0,fallbacks:0,chatAccepted:0,chatSkipped:0};
+      chats:0,fallbacks:0,chatAccepted:0,chatSkipped:0,lastChatTiming:null};
     this.recent=new Map();
     this.voiceGap=Infinity;
     this.variety=new Variety(now);
@@ -171,7 +171,7 @@ export class Commentary {
     const original=fact && !gift ? factsNow() : null;
     const immediate=!gift && !roomAnswer && counters.has(fact);
     let captionOnly=false;
-    let answer;
+    let answer,modelMs;
     if(job.duet){
       answer={text:job.duet.text,source:'local'};
     }else if(job.single){
@@ -179,8 +179,10 @@ export class Commentary {
       delete job.message;
       job.cancel=new AbortController();
       let reply;
+      const requestedAt=this.now();
       try{reply=await this.api.chat(message,speaker,job.cancel.signal);}
       catch{reply={reason:'unavailable'};}
+      modelMs=Math.max(0,Math.round(this.now()-requestedAt));
       delete job.cancel;
       if(!this.valid(job)){this.stats.discarded++;return;}
       if(reply?.source==='deepseek' && validChatLine(reply.text,message)){
@@ -241,14 +243,18 @@ export class Commentary {
     const spoken=gift?answer?.spoken:answer?.text;
     if(!this.valid(job)||!speechText(spoken)){this.stats.discarded++;return;}
     const kind=answer.source==='deepseek'?'ai':'local';
-    let audio;
-    if(!immediate && !captionOnly){
+    let audio,voiceMs;
+    const synthesize=!immediate && !captionOnly && this.voice.enabled!==false;
+    if(synthesize){
+      const started=this.now();
       try{audio=await this.voice.render(speaker,spoken);}catch{}
+      voiceMs=Math.max(0,Math.round(this.now()-started));
     }
     if(!this.valid(job)||(!gift && fact && factsNow()!==original)){this.stats.discarded++;return;}
     const bytes=audio?Buffer.from(audio,'base64'):null;
     const seconds=bytes?(bytes.length-44)/48000:Math.min(6.5,Math.max(2.8,answer.text.length*.19));
-    if(!immediate && !captionOnly && !bytes)this.stats.reason='voice';
+    if(synthesize && !bytes)this.stats.reason='voice';
+    else if(bytes && this.stats.reason==='voice')this.stats.reason=null;
     // Do not hold a clip waiting for a gap, or start a line across a boundary.
     const duration=seconds+playbackMargin;
     if(!Number.isFinite(seconds)||seconds<=0||duration>secondsLeft(g)||
@@ -265,6 +271,7 @@ export class Commentary {
     else if(job.single){
       this.stats.chats++;
       this.lastChatAt=now;
+      this.stats.lastChatTiming=kind==='ai' && bytes ? {modelMs,voiceMs} : null;
       if(kind==='local')this.stats.fallbacks++;
       job.publish(line.text);
     }else if(!gift && !line.fact && !captionOnly)this.variety.note(line.text);

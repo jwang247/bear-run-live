@@ -53,13 +53,17 @@ function inFrame({labels},cam={x:0,scale:1}){
   }
 }
 
-test('三阶段只显示时间、场地和互动状态，长屏不裁掉标题或口令',()=>{
+test('三阶段右上角显示正常直播无不良引导，长屏不裁掉角标、标题或口令',()=>{
   const s=state();
   for(const step of [s,race(s),photo(s)]){
     const top=capture(c=>liveNotice(c,step));
     assert.match(top.text,/弹幕互动/);
-    assert.doesNotMatch(top.text,/正常直播|非录播|主持|AI|解说|接管|真人|系统陪跑/);
-    assert.ok(top.labels.every(l=>l.x+l.w/2<=394));
+    assert.doesNotMatch(top.text,/非录播|主持|AI|解说|接管|真人|系统陪跑/);
+    const badge=top.labels.filter(l=>l.x>394);
+    assert.equal(badge.map(l=>l.label).join(''),'正常直播无不良引导');
+    assert.ok(badge.every(l=>l.x-l.w/2>=399 && l.x+l.w/2<=480 && l.y>134 && l.y<167));
+    assert.ok(badge[0].y<badge[1].y);
+    assert.ok(top.labels.filter(l=>l.x<=394).every(l=>l.x+l.w/2<=394));
     inFrame(top);
   }
   inFrame(meter(s),phone);
@@ -200,7 +204,9 @@ test('暂停和失联时礼物表标明暂勿送礼，不显示旧回执或投�
       host:{...s.host,ready:reason==='stale'||reason==='pausedFrame',reason}};
     assert.equal(ready(halted),false);
     assert.equal(giftsActive(halted),false);
-    assert.ok(capture(c=>liveNotice(c,halted)).text.includes(hostStatus(halted)));
+    const top=capture(c=>liveNotice(c,halted)).text;
+    assert.ok(top.includes(hostStatus(halted)));
+    assert.doesNotMatch(top,/正常直播|无不良引导/);
     assert.ok(result(halted).text.includes(hostStatus(halted)));
     assertBubble(meter(halted),0);
     assertBubble(board(halted),1);

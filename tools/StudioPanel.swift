@@ -374,7 +374,9 @@ func readPanel() -> JSON {
               (attr(window,"AXTitle") as? String ?? "").contains("直播伴侣") else { continue }
         let scan = Scan()
         scan.walk(window)
-        return mergePanel(scan,rect,app.processIdentifier)
+        var frame = mergePanel(scan,rect,app.processIdentifier)
+        if frame["connected"] as? Bool == true { frame["panelPid"] = Int(app.processIdentifier) }
+        return frame
     }
     learned = nil
     return ["connected":false,"reason":"window"]
