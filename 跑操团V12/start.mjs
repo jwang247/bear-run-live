@@ -7,12 +7,13 @@ import { tracker } from './panel-events.mjs';
 import { readKey } from './companion.mjs';
 import { LocalVoice } from './local-voice.mjs';
 
+const version='V'+releaseId.split('-').at(-1);
 const mac=process.platform==='darwin';
 const readerIssues=new Set(['permission','login','window','panel','layout','read_error','slow']);
 const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
 const phases=['idle','locate','layout','gift','chat'];
 export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL(mac?'../.mac-runtime/StudioPanel':'./StudioPanel-v8.exe',import.meta.url)),
-    ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true})) {
+    ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true,singleChat:true})) {
   let connected = false, closing = false, child, retry, last = 0;
   const health=track.health??{};
   Object.assign(health,{goodReads:0,peakReadMs:0,failures:0,lastIssue:null,lastIssueAt:null,
@@ -57,7 +58,10 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         connected=true;
         health.goodReads++;
         interactions.heartbeatUpdate({connected:true});
-        for (const item of track.tick(frame.rows)) interactions.event(item);
+        const previous=health.unclearGifts??0;
+        const items=track.tick(frame.rows);
+        if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
+        for (const item of items) interactions.event(item);
       } catch { offline(); }
     });
     function lost(){
@@ -83,7 +87,7 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
     offline();
   };
 }
-function openDesk(port){
+export function openDesk(port){
   if(mac){
     const address='http://127.0.0.1:'+port+'/';
     const opener=spawn('/usr/bin/open',['-a','Google Chrome',address],{stdio:'ignore'});
@@ -109,13 +113,13 @@ async function run() {
       .then(r=>r.json()).catch(e=>{if(e.cause?.code==='ECONNREFUSED')return null;throw Error('无法确认 '+port+' 的状态，未启动重复的消息读取程序。');});
     const current=await inspect(8810);
     if(current?.app==='yierbubu-message-stage'&&current.release===releaseId&&!current.preview){
-      console.log('手机版已在运行，请继续使用已打开的主持台。');
+      console.log('手机版已在运行，请继续使用已打开的控制台。');
       if(args.includes('--open')&&!current.encoder)openDesk(8810);
       return;
     }
     if(current)throw Error('8810 正被其他程序使用。');
     const prev=await inspect(8799);
-    if(prev?.app==='yierbubu-message-stage'&&!prev.preview)args.push('--mirror');
+    if(prev?.app==='yierbubu-message-stage'&&!prev.preview&&prev.release===releaseId&&prev.director)args.push('--mirror');
     else if(prev)throw Error('8799 已有其他服务，未启动重复的消息读取程序。');
   }
   const mode=launchMode(args);
@@ -127,7 +131,7 @@ async function run() {
     try{
       const [key,clip]=await Promise.all([readKey(),voice.render('一二','小熊准备好啦！')]);
       console.log(key?'已找到本机解说密钥，未发送网络请求。':'密钥不可用，将使用本机台词。');
-      console.log(clip?'V12 本机奶音合成通过。':'V12 本机奶音暂不可用，动态回答将改用字幕。');
+      console.log(clip?version+' 本机奶音合成通过。':version+' 本机奶音暂不可用，动态回答将改用字幕。');
     }finally{voice.close();}
     return;
   }
@@ -136,24 +140,24 @@ async function run() {
       .then(r=>r.json()).catch(()=>null);
     if(running?.preview && running.release===releaseId && running.app==='yierbubu-message-stage')return openDesk(port);
   }
-  const stage=createStage({localPanel,preview,mirror});
+  const stage=createStage({localPanel,preview,mirror,readerFactory:connectReader});
   const ready=once(stage.server,'listening');
   stage.server.listen(port,'127.0.0.1');
   await ready;
-  const finish=localPanel?connectReader(stage.interactions):()=>{};
   if(preview)console.log('本地试玩 http://127.0.0.1:8912/ · 无真实消息，不启动推流。');
   else if(mirror){
-    console.log('V12 只读镜像 http://127.0.0.1:8810/   直播伴侣视频源 http://127.0.0.1:8810/stage.flv');
-    console.log('请保留 8799 原主持台和输出。镜像只读取原场次、互动和解说，不启动第二个读屏程序。');
+    console.log(version+' 只读镜像 http://127.0.0.1:8810/   直播伴侣视频源 http://127.0.0.1:8810/stage.flv');
+    console.log('请保留 8799 原控制台和输出。镜像只读取原场次、互动和解说，不启动第二个读屏程序。');
   }
   else {
-  console.log('V12 手机版 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
-  if(mac)console.log('默认本机解说。若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
-  console.log('弹幕分类在本机完成。选用 DeepSeek 时按互动触发，不限累计次数，按实际用量计费。');
+  console.log(version+' 自动跑操控制台 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
+  console.log('启动本机视频源，连接互动面板后选择「启动自动跑操」。默认关闭礼物反馈，不会公开开播。');
+  if(mac)console.log('若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
+  console.log('正式模式默认开启 DeepSeek 单句聊天，仅发送筛选通过的当前一句，按量计费。可切换为本机问答。');
   console.log('此程序不会开播。请保持“互动消息”面板展开，勿最小化直播伴侣。按 Ctrl+C 可关闭本机服务。');
   }
   if(process.argv.includes('--open'))openDesk(port);
-  async function close(){ finish();await stage.stop(); }
+  async function close(){ await stage.stop(); }
   process.once('SIGINT',close);
   process.once('SIGTERM',close);
 }

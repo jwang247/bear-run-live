@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicName,lobbyLine,giftLine,GIFT_VARIANTS} from './gift-lines.mjs';
+import {publicName,lobbyLine,giftLine,GIFT_VARIANTS,GREET_VARIANTS} from './gift-lines.mjs';
 import {gifts,MAX_NICKNAME_LENGTH} from './gameplay/game.mjs';
 import {speechText} from './companion.mjs';
 import {captionParts} from './dialogue-caption.mjs';
@@ -49,18 +49,26 @@ test('A greeting welcomes a visitor without assigning a place or inventing a gif
   const seen=new Set();
   for(const variant of trials){
     const line=lobbyLine({name,greet:true},variant);
-    safe(line);assert.ok(line.spoken.includes(name));assert.match(line.spoken,/欢迎/);assert.match(line.text,/客厅/);
+    safe(line);assert.ok(line.spoken.includes(name));assert.doesNotMatch(line.text,/客厅/);
     assert.doesNotMatch(line.spoken,/入队|加队|报道|生效|打卡|队友|感谢|谢谢|小心心/);
     seen.add(line.text);
   }
-  assert.equal(seen.size,GIFT_VARIANTS);
+  assert.equal(seen.size,GREET_VARIANTS);
   assert.equal(lobbyLine({name}),null);
 });
 test('First heart, heart check-in and the other accepted gifts keep their different meanings',()=>{
   for(const {gift} of gifts){
     for(const returning of [true,false])for(const variant of trials){
       const message={name,gift,count:3,returning};
-      for(const line of [lobbyLine(message,variant),giftLine(message,variant)]){
+      const start=lobbyLine(message,variant);
+      if(gift!=='小心心'){
+        safe(start);
+        assert.ok(start.spoken.includes(name)&&start.spoken.includes(gift));
+        assert.match(start.spoken,/已登记.*(?:接替|冲突)/);
+        assert.doesNotMatch(start.spoken,/出发时生效/);
+      }
+      for(const line of [giftLine(message,variant),...(gift==='小心心'?[start]:[])]){
+
         safe(line);
         for(const token of [name,'谢谢',gift])assert.ok(line.text.includes(token)&&line.spoken.includes(token));
         if(!returning)assert.match(line.spoken,/欢迎.*入队/);
@@ -69,7 +77,6 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
           assert.doesNotMatch(line.spoken,/入队/);
         }
       }
-      if(gift!=='小心心')assert.match(lobbyLine(message,variant).spoken,/出发时生效/);
     }
   }
   for(const [alias,gift] of [['爱你哟','爱你呦'],['抖音音符','抖音'],['Thug Life','墨镜']]){

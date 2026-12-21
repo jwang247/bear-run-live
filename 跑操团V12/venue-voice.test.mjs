@@ -5,9 +5,9 @@ import {setImmediate as settle} from 'node:timers/promises';
 import {Companion,validInput,speechText,topics} from './companion.mjs';
 import {Commentary} from './commentary.mjs';
 import {venues} from './gameplay/venues.mjs';
-import {Game,gifts} from './gameplay/game.mjs';
-import {venueOptions,openingLines,venueFacts,venuePrompt,shapeOptions} from './venue-voice.mjs';
-import {createInteractions} from './events.mjs';
+import {gifts} from './gameplay/game.mjs';
+import {venueOptions,venueFacts,venuePrompt} from './venue-voice.mjs';
+import {LobbyGame} from './lobby.mjs';
 import {giftLine} from './gift-lines.mjs';
 import {Variety} from './variety.mjs';
 
@@ -15,9 +15,9 @@ const clip=Buffer.alloc(48044).toString('base64');
 function setup(t,{key='beach',reply,render,mode='local'}={}){
   let now=0,connected=true;
   const requests=[],voices=[];
-  const game=new Game({demo:false});
+  const game=new LobbyGame({preview:true});
   game.venue=key;
-  game.venueResult={venue:key,reason:'vote',count:3,total:5};
+  game.tick(game.lobby.remaining);
   const narrator=new Commentary({game,connected:()=>connected,now:()=>now,
     api:{get used(){return requests.length;},async reply(v){
       requests.push(v);
@@ -54,97 +54,19 @@ test('Four original sets of local scene, weather and chat lines are distinct, sh
   assert.deepEqual(venueOptions('constructor','scene'),[]);
   assert.ok(venueOptions('xmas','skySun').every(s=>!/太阳|阳光/.test(s)));
 });
-test('Opening describes the settled result, never duplicates changed votes or invents winners',async t=>{
-  const f=setup(t,{mode:'ai'});
-  f.game.lobby={venueVotes:{tulip:0,xmas:0,beach:0,snow:0}};
-  for(const venue of ['snow','beach','beach'])f.narrator.cue({topic:'venueVote',venue,name:'隐私昵称'});
-  f.at(8);assert.equal(await f.line(),null);assert.equal(f.voices.length,0);
-  f.game.lobby=null;f.at(9);
-  assert.match((await f.line()).text,/海边操场.*3票/);
-  assert.equal(f.requests.length,0);
-  assert.doesNotMatch(JSON.stringify([f.narrator.memory,f.narrator.info()]),/隐私昵称/);
-  for(const sample of [
-    {venue:'tulip',count:8,total:9,reason:'vote'},
-    {venue:'beach',count:0,total:0,reason:'random'},
-    {venue:'beach',count:4,total:5,reason:'tie'},
-    {venue:'beach',count:-1,total:9,reason:'vote'},
-    null,
-  ])for(const line of openingLines('beach',sample))assert.doesNotMatch(line,/票|最高|第一/);
-  for(const line of openingLines('beach',{venue:'beach',count:0,total:0,reason:'random'})){
-    assert.match(line,/抽.*海边操场/);assert.ok(speechText(line));
-  }
-  for(const line of openingLines('beach',{venue:'beach',reason:'tie',count:2,total:4})){
-    assert.match(line,/打平|并列/);assert.ok(speechText(line));
+test('Every course stays silent through idle time, even after reconnect or a late start',async t=>{
+  for(const {key} of venues){
+    const f=setup(t,{key,mode:'ai'});
+    for(const second of [0,9,60,75,122,153,179]){
+      f.at(second);assert.equal(await f.line(),null);
+      f.online(false);f.online(true);
+      assert.equal(await f.line(),null);
+    }
+    assert.deepEqual(f.requests,[]);
+    assert.deepEqual(f.voices,[]);
   }
 });
-test('Idle opportunities use local lines only, skip missed windows and never fire twice',async t=>{
-  const f=setup(t,{mode:'ai'});
-  f.at(5);assert.equal(await f.line(),null);
-  f.narrator.voiceGap=2;f.at(7);assert.equal(await f.line(),null);
-  f.narrator.voiceGap=7;
-  for(const time of [10,62,124,188,254]){
-    f.at(time);assert.equal((await f.line()).kind,'local');
-    f.at(time+2);assert.equal(await f.line(),null);
-  }
-  assert.equal(f.voices.length,5);assert.equal(new Set(f.voices.map(v=>v[1])).size,5);
-  assert.equal(f.requests.length,0);
-  f.online(false);f.online(true);f.at(260);assert.equal(await f.line(),null);
-  f.game.round++;f.game.venue='snow';f.at(6);assert.match((await f.line()).text,/雪地操场/);
-  f.game.photoUntil=400;f.at(65);assert.equal(await f.line(),null);
-});
-test('A single optional mid-race aside describes only the local track and yields to questions',async t=>{
-  for(const key of ['oval','square']){
-    const f=setup(t,{mode:'ai'});
-    f.game.trackShape=key;
-    const options=shapeOptions(key);
-    assert.equal(options.length,4);
-    for(const line of options)assert.ok(speechText(line));
-    f.at(61);assert.ok(!options.includes((await f.line()).text));
-    f.at(123);assert.ok(options.includes((await f.line()).text));
-    assert.equal(f.requests.length,0);
-    f.at(132);assert.equal(await f.line(),null);
-    f.at(150);f.narrator.cue({topic:'running'});await f.line();
-    assert.doesNotMatch(JSON.stringify(f.requests),/trackShape|oval|square|圆角|椭圆/);
-    const busy=setup(t);
-    busy.game.trackShape=key;
-    busy.at(117);busy.narrator.cue({fact:'weather'});await busy.line();
-    busy.at(121);assert.equal(await busy.line(),null);
-  }
-  assert.deepEqual(shapeOptions('unknown'),[]);
-});
-test('Real local event flow counts the last vote once and reads back only the settled seats',async t=>{
-  let narrator;
-  const intake=createInteractions(()=>0,null,(v,gift)=>narrator.cue(v,gift),true);
-  const g=intake.game;
-  narrator=new Commentary({game:g,now:()=>g.now*1000,connected:()=>!g.lobby,
-    voice:{async render(){return clip;},close(){}},api:{used:0,reply(){assert.fail('unexpected model request');}}});
-  t.after(()=>narrator.close());
-  narrator.setMode('local');
-  intake.heartbeatUpdate({connected:true});
-  for(const [name,text] of [['小甲','雪地'],['小甲','郁金香'],['小乙','郁金香']]){
-    assert.ok(intake.event({type:'chat',name,text}).body.ok);
-  }
-  assert.equal(narrator.frame(),null);
-  g.observeTotal(2000,g.round,'preview');g.tick(7);narrator.tick();await settle();
-  assert.match(narrator.frame().text,/郁金香校园.*2票/);
-  assert.doesNotMatch(JSON.stringify(narrator.frame()),/小甲|小乙/);
-});
-test('A real question takes an unpublished idle slot and does not interrupt an already playing gift',async t=>{
-  let first=true;
-  const gate=Promise.withResolvers();
-  const f=setup(t,{render(){if(first){first=false;return gate.promise;}return clip;}});
-  f.at(7);assert.equal(f.voices.length,1);
-  assert.ok(f.narrator.cue({fact:'weather'}));
-  gate.resolve(clip);
-  assert.match((await f.line()).text,/天气|晴天/);
-  f.at(10);
-  f.narrator.cue({topic:'arrive'},{name:'花生',uid:'p',gift:'小心心',count:1});
-  const thanks=await f.line();
-  assert.match(thanks.text,/花生/);assert.match(thanks.text,/海边/);
-  f.narrator.cue({fact:'missing'});assert.equal((await f.line()).seq,thanks.seq);
-  f.at(12);assert.match((await f.line()).text,/核对|重复/);
-  f.at(19);assert.equal(await f.line(),null);
-});
+
 test('Model receives only enums, follows the same topic briefly and forgets it across rounds',async t=>{
   const f=setup(t,{mode:'ai'});
   for(const [time,round,angle] of [[28,1,'fresh'],[39,1,'followup'],[151,1,'fresh'],[30,2,'fresh']]){
@@ -190,12 +112,13 @@ test('Run answers retain all locally grounded gift rules and avoid stale race-on
   const questions=['duration','like','freePlay','leader','water','flower','hug','beer','giant','banana','emperor','car','holdYi','holdBu','photoHelp','jumpHelp','weather','capacity','duration','like','lapTotal','lapDuration','haltHelp','napHelp'];
   let sec=24;
   for(const fact of questions){
-    f.at(sec);sec+=9;
+    f.at(sec);sec+=6;
     assert.ok(f.narrator.cue({fact}),fact);
     const line=await f.line();
     assert.equal(line?.kind,'local',fact);assert.ok(speechText(line.text),line.text);
-    if(fact==='duration')assert.match(line.text,/5分钟.*8秒.*客厅/);
-    if(fact==='like')assert.match(line.text,/客厅/);
+    if(fact==='duration')assert.match(line.text,/3分钟.*8秒.*起跑线/);
+    if(fact==='like')assert.match(line.text,/点赞/);
+    assert.doesNotMatch(line.text,/客厅|两千赞|点赞达标/);
     if(fact==='napHelp'||fact==='haltHelp')assert.doesNotMatch(line.text,/教练|四秒|叫醒/);
     if(fact==='lapTotal'||fact==='lapDuration')assert.doesNotMatch(line.text,/停|立正/);
   }

@@ -57,9 +57,9 @@ function flag(c, phase) {
   c.restore()
 }
 
-function umbrella(c, white) {
+function umbrella(c, white, warm) {
   c.save()
-  c.translate(3, -4)
+  c.translate(3, warm ? -.6 : -4)
   const color = white ? '#ff7e8a' : '#5ec5f1'
   path(c, 'M12 -45 L33 26 Q35 35 28 32', null, 4)
   path(c, 'M12 -45 L33 26 Q35 35 28 32', null, 1.7, ivory)
@@ -119,6 +119,83 @@ function arm(c, a, side, swing) {
   c.restore()
 }
 
+// Three 40-beat sets on the same 490 ms pulse as the starting-line music.
+// Settle on both feet for the last 1.2 seconds before the whistle.
+function warmPose(time) {
+  const beat = (Math.max(time,0) % 60) / .49
+  const b = beat < 120 ? beat % 40 : 0
+  const reach = .5 - .5 * Math.cos(b * Math.PI / 2)
+  const stretch = b < 8 ? reach : 0
+  const side = b >= 8 && b < 24 ? (b % 8 < 4 ? 1 : -1) * reach : 0
+  const step = b >= 24 ? Math.sin(b * Math.PI) : 0
+  const march = step * Math.abs(step)
+  return {
+    stretch, side, march,
+    tilt: .102 * side - .052 * march,
+    nod: -.98 * stretch + .48 * Math.abs(side) - .83 * Math.abs(march),
+    gazeX: 1.85 * side - .72 * march,
+    gazeY: -1.2 * stretch,
+    smile: stretch > .79
+  }
+}
+
+// Draw from the shoulder through the elbow to a round paw. Keeping the paw
+// in front of the outer cheek makes a raised arm readable at 32 pixels.
+function warmArm(c, a, side) {
+  const {stretch, side:lean, march} = a.warm
+  const lift = stretch + Math.max(0, -side * lean) + .82 * Math.max(0, -side * march)
+  const back = Math.max(0, side * march)
+  const upper = 1.14 + .78 * lift - .15 * back
+  const lower = -.22 + 2.88 * lift - .32 * Math.max(0, side * lean) + 1.35 * back
+  // Unfold the forearm into view near the top of the stretch.
+  const unfold = smooth((lift-.66)/.34)
+  const ex = (10 + 4 * unfold) * Math.sin(upper), ey = (10 + 4 * unfold) * Math.cos(upper)
+  const x = ex + (11 + 5 * unfold) * Math.sin(lower), y = ey + (11 + 5 * unfold) * Math.cos(lower)
+  c.save()
+  c.translate(lean * 1.6 - march * 1.4, 0)
+  c.scale(side, 1)
+  c.translate(17.6, 16.5)
+  c.beginPath()
+  c.moveTo(0, 0)
+  c.quadraticCurveTo(ex, ey, x, y)
+  c.strokeStyle = a.model.edge
+  c.lineWidth = 12 + 2 * a.line
+  c.stroke()
+  c.strokeStyle = a.coat
+  c.lineWidth = 12
+  c.stroke()
+  oval(c, 0, 0, 6 + a.line * .6, 6 + a.line * .6, a.coat)
+  c.translate(x, y)
+  if (a.snow) {
+    c.rotate(-lower)
+    path(c,'M-5 -4 Q0 -1 5 -4',null,2.8,ivory)
+  } else if (unfold > 0) {
+    oval(c,0,1,3.5*unfold,2.75*unfold,a.model.cheek)
+    for (const i of [-1,0,1]) oval(c,i*2.8,i*i-3,1.05*unfold,1.15*unfold,a.model.cheek)
+  }
+  c.restore()
+}
+
+function warmStance(c,a) {
+  // The supporting foot stays at the same ground contact. Bring only the
+  // other knee forward and show the underside of the paw as the toe lifts.
+  const side = Math.sign(a.warm.march)
+  const amount = Math.abs(a.warm.march)
+  for (const foot of [-1,1]) {
+    const rise = Math.max(0,foot * a.warm.march)
+    leg(c,a,foot,-foot * .44 * rise,10 * rise)
+  }
+  path(c,'M-19 9 C-27 36 -21 43 0 42 C21 43 27 36 19 9',a.coat,a.line,a.model.edge)
+  if (amount < .001) return
+  c.save()
+  c.globalAlpha *= smooth(amount / .54)
+  c.translate(side * (12 + amount * 4.4), 42.5 - amount * 11)
+  c.rotate(-side * amount * .36)
+  oval(c,0,0,7.1,7.4,a.skin,a.line)
+  if (amount > .08) oval(c,0,2,4.6,3.6 * smooth((amount-.08)/.6),a.white ? a.model.edge : a.model.cheek)
+  c.restore()
+}
+
 function body(c, a) {
   const {model, line, white, costume, snow, leader, coat, stand, nap, fall, dance, photo, coach,
     kick, wave, paired, step, rain} = a
@@ -138,7 +215,9 @@ function body(c, a) {
     arm(c,a,1,.56+step*.83)
   }
   const stride = kick + (a.flight ? .36 * wave : dance ? .48 * wave : 0)
-  if (planted) {
+  if (a.warm) {
+    warmStance(c,a)
+  } else if (planted) {
     if (white) path(c,model.feet,model.edge,0)
     // Join the open upper torso to the lower head without an outline across the neck.
     path(c,white ? 'M-20 20 L-22.1 9 H22.1 L20 20 Z' : 'M-21.5 24 L-24.4 9 H24.4 L20.8 24 Z',coat,0)
@@ -168,7 +247,7 @@ function body(c, a) {
   }
   if (a.back) oval(c,0,30,7,6,model.edge)
   if (leader) flag(c,a.phase)
-  if (resting) return
+  if (resting || a.warm) return
   const left=a.hop ? .7+1.52*a.hop.arc : a.flight ? 1.65+wave*.24 : paired ? 1.57 : dance ? 1.42+wave*.74 : photo ? 1.88+wave*.26 : nap ? -.4
     : fall ? 2.13 : coach ? 1.24+wave*.1 : .53-step*.91
   const right=a.hop ? .7+1.52*a.hop.arc : a.flight ? 1.65-wave*.24 : leader||rain ? 1.42 : paired ? 1.58 : dance ? 1.5-wave*.74 : nap ? -.35
@@ -238,6 +317,7 @@ function face(c,a) {
 function head(c,a) {
   const {model,white,skin,line,costume,snow,rain,photo,coach,nap,dance,fall,chase,wave,step} = a
   c.save()
+  if (a.warm) c.translate(a.warm.side * 3.4 - a.warm.march * 2.7,0)
   c.translate(0, nap ? 0 : -a.bounce*.16)
   if (a.acting) {
     // Rotate about the neck, so a nod moves the ears, chin and eyes together.
@@ -245,8 +325,8 @@ function head(c,a) {
     c.rotate(a.acting.tilt??0)
     c.translate(0,-12)
   }
-  c.rotate(photo ? wave*.065 : dance ? wave*.17 : coach ? wave*.026 : fall ? -.27 : step*.036)
-  if (rain) umbrella(c,white)
+  c.rotate(photo ? wave*.065 : dance ? wave*.17 : coach && !a.warm ? wave*.026 : fall ? -.27 : step*.036)
+  if (rain) umbrella(c,white,a.warm)
   if (costume) {
     path(c,'M-39 -18 L-53 -22 L-42 -32 L-47 -42 L-29 -43 L-31 -56 L-13 -51 L-6 -63 L7 -51 L22 -55 L28 -41 Z','#ffbd53')
     path(c,'M-10 18 C-61 17 -52 -58 0 -54 C54 -56 58 19 15 18',hood,2.7)
@@ -284,21 +364,24 @@ function head(c,a) {
     c.restore()
   }
   if (coach && a.whistle) {
-    c.translate(43+wave*2,-6)
+    // Keep the whistle accents inside the gap between the start-line labels.
+    c.translate(a.warm ? 42.5+wave : 43+wave*2,-6)
+    if (a.warm) c.scale(.68,.79)
     path(c,'M0 -1 L11 -14 L16 -8 L2 1 Z M3 5 L19 3 L19 10 L3 8 Z','#ffdf22',1.9)
   } else if (chase) {
     path(c,'M-30 -23 C-47 -4 -23 -4 -30 -23 Z','#68d5ff',1.7)
   }
   c.restore()
 }
-// Runners share the stride clock. Draw each distinct running pose only once
-// per frame, retaining the original individual blink timing and direction.
+// Draw each shared stride or warm-up pose once per frame, retaining the
+// original individual blink timing and direction.
 export function teamPainter() {
   const tiles=new Map()
   return (ctx,x,y,size,opts)=>{
-    if (opts.pose!=='run' || opts.leader || size>36 || !Number.isFinite(opts.strideTime))
+    const warming=opts.warmup && opts.pose==='stand'
+    if ((!warming && opts.pose!=='run') || opts.leader || size>36 || !Number.isFinite(opts.strideTime))
       return drawBear(ctx,x,y,size,opts)
-    const key=Number(opts.white)+2*Number(opts.paired)+4*Number(blinking(opts.time,opts.white))
+    const key=Number(!!opts.white)+2*Number(!!opts.paired)+4*Number(blinking(opts.time,opts.white))+(warming?8:0)
     let slot=tiles.get(key)
     if (!slot) {
       const tile=document.createElement('canvas')
@@ -336,11 +419,12 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   const fall = pose === 'slip'
   const photo = pose === 'photo'
   const stand = pose === 'stand'
+  const warm = opts.warmup && (stand || coach) ? warmPose(opts.strideTime ?? time) : null
   const moving = pose === 'run' || chase
   const phase = chase ? time * tau * 2.55 : (opts.strideTime ?? time) * Math.PI / STEP_SECONDS
   const step = moving ? Math.sin(phase) : 0
   const wave = Math.sin(time * (nap ? 3 : flight ? 11 : dance ? 8.5 : 4.7))
-  const bounce = moving ? step * step * 3.7 : dance ? wave * wave * 8.8 : wave * .6
+  const bounce = warm ? 0 : moving ? step * step * 3.7 : dance ? wave * wave * 8.8 : wave * .6
   const p = clamp(progress)
   const lean = fall ? smooth(p / .25) * smooth((1 - p) / .28) : 0
   const rain = weather === 'rain' && !nap && !fall && !flight
@@ -349,11 +433,11 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   const skin = model.skin
   const small = clamp((105 - size) / 72)
   const line = 1.56 + small * .88
-  const acting = opts.acting
+  const acting = warm ?? opts.acting
   const turn = acting?.gazeX ?? (chase ? 4 : moving ? 2.9 : 0)
-  const whistle = Math.cos(time * 3.7) > .03
+  const whistle = Math.cos(time * 3.7) > .03 && (!warm || warm.stretch < .3 && Math.abs(warm.side)<.2)
   const coat = costume ? hood : snow ? (white ? '#fd818a' : '#71baf2') : skin
-  const a = {model, line, small, turn, whistle, time, phase, step, wave, bounce, acting, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
+  const a = {model, line, small, turn, whistle, time, phase, step, wave, bounce, acting, warm, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
     costume, paired: paired && moving, leader: leader && !nap && !fall,
     rain, snow, behind: moving && !paired && !rain && !leader,
     coach, photo, chase, stand, dance, fall, nap, flight, yaw, back:flight && Math.cos(yaw)<0}
@@ -377,5 +461,9 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   if (flight) c.scale(1-.18*Math.sin(yaw)**2,1)
   body(c, a)
   head(c, a)
+  if (warm) {
+    warmArm(c,a,1)
+    warmArm(c,a,-1)
+  }
   c.restore()
 }

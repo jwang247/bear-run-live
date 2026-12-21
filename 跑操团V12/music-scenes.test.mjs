@@ -6,7 +6,7 @@ import {RunAudio} from './gameplay/sound.mjs';
 import {previewAudio} from './gameplay/preview-audio.mjs';
 import {clipStart} from './gameplay/background.mjs';
 import {STEP_SECONDS,ROUND,PHOTO,RUN_RATE} from './gameplay/game.mjs';
-import {LobbyGame} from './lobby.mjs';
+import {LobbyGame,WARMUP} from './lobby.mjs';
 import {Dialogue} from './dialogue.mjs';
 
 // Offline Web Audio fixture. Every play/stop is recorded; no HTTP server,
@@ -40,7 +40,7 @@ function fixture(t){
     t.after(()=>{if(before)Object.defineProperty(globalThis,key,before);else delete globalThis[key]});
   }
   replace('fetch',async (url,init)=>{
-    assert.ok(/^\/(audio\/|dialogue\.wav|commentary\.wav\?seq=)/.test(url),url);
+    assert.ok(/^\/(audio\/|commentary\.wav\?seq=)/.test(url),url);
     requests.push(url);return options.response(url,init);
   });
   replace('AudioContext',class extends Clock{constructor(){super();states.push(this)}});
@@ -59,25 +59,24 @@ test('原版《跑步曲》文件、起拍点、速率与默认菜单',async()=>
   assert.ok((await stat(new URL('../yierbubu-live/public/audio/running.mp3',import.meta.url))).size>1000000);
 });
 
-test('正式混音 · 三种客厅新曲与四个场地原曲互斥，合照停歌，回客厅复位',async t=>{
+test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌，回到起跑线复位',async t=>{
   const {requests}=fixture(t);
-  const ctx=new Clock(),audio=new RunAudio(ctx),g=new LobbyGame({demo:false});
+  const ctx=new Clock(),audio=new RunAudio(ctx),g=new LobbyGame({preview:true,
+    random:(()=>{const picks=[0,.1,0,.5,.4,.2,.99,.6];return ()=>picks.shift()??0})()});
   assert.deepEqual(await audio.load({recording:true}),[]);
-  audio.dialogue=new Dialogue(audio,null);
+  audio.dialogue=new Dialogue(audio);
   const original=()=>ctx.started.filter(n=>n.buffer.url===song);
   const synth=()=>ctx.started.filter(n=>n.next?.next===audio.bed);
   for(const [i,venue] of ['tulip','xmas','beach','snow'].entries()){
-    const kind=['balloon','hide','pillow','balloon'][i];
-    g.activities.start(g.lobby,0,kind);
     audio.update(snap(g));
     assert.equal(audio.mode,'lobby');
     assert.ok(audio.dialogue.liveWindow);
     assert.equal(audio.bg.track.paused,true);
     const notes=synth().filter(n=>n.stopped==null);
-    assert.ok(notes.some(n=>n.buffer===audio.bank[kind==='hide'?'pluck':'keys']));
+    assert.ok(notes.some(n=>n.buffer===audio.bank.keys));
     const count=synth().length;
-    g.voteVenue('tester',venue);
-    g.tick(180);ctx.currentTime+=180;
+    g.tick(WARMUP);ctx.currentTime+=WARMUP;
+    assert.equal(g.phase,'race');
     audio.update(snap(g));audio.update(snap(g));
     assert.equal(g.venue,venue);
     assert.equal(audio.mode,'run');
@@ -94,7 +93,7 @@ test('正式混音 · 三种客厅新曲与四个场地原曲互斥，合照停�
     g.tick(PHOTO);ctx.currentTime+=PHOTO;
   }
   assert.equal(requests.filter(u=>u===song).length,1);
-  audio.jump(true);audio.update(snap(g));g.tick(180);audio.update(snap(g));
+  audio.jump(true);audio.update(snap(g));g.tick(g.lobby.remaining);audio.update(snap(g));
   assert.equal(original().at(-1).offset,0);
   audio.dispose();assert.ok(original().every(n=>n.disconnected));
 });
@@ -109,13 +108,13 @@ test('本机试听 · 媒体播放器和正式混音使用同一原曲，并且�
     pause(){this.paused=true}
   });
   replace('AudioContext',class extends Clock{createMediaElementSource(){return link()}});
-  const g=new LobbyGame({demo:false});
+  const g=new LobbyGame({preview:true});
   preview.update(snap(g));assert.equal(requests.length,0);
   await button.click();
   assert.deepEqual(events,[true]);
   assert.equal(requests.filter(u=>u===song).length,1);
   const [track]=tracks;assert.equal(track.paused,true);
-  g.tick(180);preview.update(snap(g));preview.update(snap(g));
+  g.tick(g.lobby.remaining);preview.update(snap(g));preview.update(snap(g));
   assert.equal(track.paused,false);assert.equal(track.plays,1);
   assert.ok(Math.abs(track.currentTime-clipStart)<.2);
   assert.equal(track.playbackRate,RUN_RATE);
@@ -127,7 +126,7 @@ test('本机试听 · 媒体播放器和正式混音使用同一原曲，并且�
 
 test('试听动态语音 · 只播当前序号，一次取音失败后重试，纯字幕不取音，关闭停止',async t=>{
   const {preview,button,states,events,requests,options}=fixture(t);
-  const g=new LobbyGame({demo:false}),base=options.response;
+  const g=new LobbyGame({preview:true}),base=options.response;
   let attempts=0;
   options.response=async url=>url.includes('seq=1')&&++attempts===1?{ok:false}:base(url);
   preview.update(snap(g));await button.click();
@@ -140,7 +139,7 @@ test('试听动态语音 · 只播当前序号，一次取音失败后重试，�
   ctx.currentTime+=.1;assert.equal(preview.caption().text,line.text);
   preview.update(snap(g,{...reply(2),hasAudio:false}));await flush();
   assert.ok(!requests.some(u=>u.includes('seq=2')));
-  g.tick(180);ctx.currentTime+=180;preview.update(snap(g));
+  g.tick(g.lobby.remaining);ctx.currentTime+=180;preview.update(snap(g));
   assert.ok(ctx.started.some(n=>n.buffer.url===song));
   ctx.currentTime+=1.3;g.tick(1.3);preview.update(snap(g,reply(3,false)));await flush();
   assert.equal(spoken().length,2);
@@ -148,23 +147,118 @@ test('试听动态语音 · 只播当前序号，一次取音失败后重试，�
   assert.deepEqual(events,[true,false]);assert.equal(preview.caption(),null);
 });
 
-test('旧语音即使完成解码也不能跨序号、小游戏、轮次或试听开关播放',async t=>{
+test('旧语音即使完成解码也不能跨序号、开跑、轮次或试听开关播放',async t=>{
   const {preview,states,button}=fixture(t);
-  const g=new LobbyGame({demo:false});
+  const g=new LobbyGame({preview:true});
   preview.update(snap(g));await button.click();
   const ctx=states[0],decoder=ctx.decodeAudioData.bind(ctx);
   let finish;
   ctx.decodeAudioData=url=>url.includes('commentary')?new Promise(resolve=>{finish=()=>resolve(decoder(url))}):decoder(url);
   for(let seq=1;seq<=4;seq++){
     finish=null;
-    const line=reply(seq);
+    const line=reply(seq,!!g.lobby);
     preview.update(snap(g,line));await flush();
     assert.equal(typeof finish,'function');
     if(seq===1)preview.update(snap(g,{...reply(55),hasAudio:false}));
-    if(seq===2){g.activities.start(g.lobby);preview.update(snap(g,line))}
-    if(seq===3){g.tick(180);g.tick(ROUND+PHOTO);preview.update(snap(g,line))}
+    if(seq===2){g.tick(g.lobby.remaining);preview.update(snap(g,line))}
+    if(seq===3){g.tick(ROUND+PHOTO);preview.update(snap(g,line))}
     if(seq===4)await button.click();
     finish();await flush();
     assert.equal(ctx.started.some(n=>n.buffer.url?.includes('commentary')),false);
   }
+});
+
+test('试听断线立即停歌和语音，首个就绪帧恢复授权，不补播旧回复',async t=>{
+  const {preview,button,states,events,requests}=fixture(t),g=new LobbyGame({preview:true});
+  g.tick(g.lobby.remaining);
+  preview.update(snap(g));
+  await button.click();
+  const [ctx]=states,line=reply(10,false);
+  const tracks=()=>ctx.started.filter(n=>n.buffer.url===song);
+  const speech=()=>ctx.started.filter(n=>n.buffer.url?.startsWith('/commentary.wav'));
+  preview.update(snap(g,line));await flush();
+  ctx.currentTime+=.1;
+  assert.equal(preview.caption().text,line.text);
+  assert.equal(tracks().length,1);assert.equal(speech().length,1);
+  preview.interrupt();preview.interrupt();
+  assert.ok(tracks()[0].disconnected && tracks()[0].stopped<=ctx.currentTime);
+  assert.ok(speech()[0].stopped<=ctx.currentTime+.03);
+  assert.equal(preview.caption(),null);
+  assert.equal(ctx.state,'running');
+  for(const patch of [{source:{preview:true,connected:false}},{paused:true},{host:{ready:false}}]){
+    preview.update({...snap(g,reply(11,false)),...patch});
+  }
+  await flush();
+  assert.deepEqual(events,[true]);
+  assert.equal(tracks().length,1);
+  assert.ok(!requests.includes('/commentary.wav?seq=11'));
+  g.tick(.25);ctx.currentTime+=.15;
+  for(let i=0;i<4;i++)preview.update(snap(g,line));
+  await flush();
+  assert.deepEqual(events,[true,true]);
+  assert.equal(states.length,1);
+  assert.equal(tracks().length,2);
+  assert.equal(tracks()[1].stopped,undefined);
+  assert.equal(requests.filter(url=>url===song).length,1);
+  assert.equal(requests.filter(url=>url==='/commentary.wav?seq=10').length,1);
+  assert.equal(speech().length,1);
+  preview.update(snap(g,reply(12,false)));await flush();
+  assert.equal(speech().length,2);
+  assert.equal(speech()[1].buffer.url,'/commentary.wav?seq=12');
+});
+
+test('解码中断后恢复候跑伴奏，迟到的语音不会跨连接播放',async t=>{
+  const {preview,button,states,requests}=fixture(t),g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const [ctx]=states,notes=ctx.started.slice(),line=reply(30);
+  assert.ok(notes.length);
+  const decode=ctx.decodeAudioData.bind(ctx);
+  let finish;
+  ctx.decodeAudioData=url=>new Promise(resolve=>{finish=()=>resolve(decode(url))});
+  preview.update(snap(g,line));await flush();
+  assert.equal(typeof finish,'function');
+  preview.interrupt();
+  assert.ok(notes.every(n=>n.stopped<=ctx.currentTime));
+  g.tick(.1);ctx.currentTime+=.1;
+  preview.update(snap(g,line));finish();await flush();
+  assert.ok(ctx.started.length>notes.length);
+  assert.equal(requests.filter(url=>url==='/commentary.wav?seq=30').length,1);
+  assert.ok(!ctx.started.some(n=>n.buffer.url?.includes('commentary')));
+  assert.equal(preview.caption(),null);
+});
+
+for(const reason of ['手动关闭','切换正式模式','退出页面'])test('断线期间'+reason+'会彻底释放试听，重新连接不自动播放',async t=>{
+  const {preview,button,states,events,requests}=fixture(t),g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const [ctx]=states;
+  preview.interrupt();
+  if(reason==='手动关闭')await button.click();
+  else if(reason==='切换正式模式')preview.update({...snap(g),source:{preview:false,connected:true}});
+  else preview.stop();
+  assert.equal(ctx.state,'closed');
+  const count=ctx.started.length;
+  preview.update(snap(g,reply(40)));await flush();
+  assert.equal(ctx.started.length,count);
+  assert.ok(!requests.includes('/commentary.wav?seq=40'));
+  assert.equal(states.length,1);
+  assert.deepEqual(events,[true,false]);
+});
+
+test('试听 · 迟到的音频说完再停，同场新序号忙时直接丢弃',async t=>{
+  const {preview,button,states,requests}=fixture(t);
+  const g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const ctx=states[0];
+  preview.update(snap(g,{...reply(1),duet:true}));await flush();
+  const first=ctx.started.find(n=>n.buffer.url?.includes('seq=1'));
+  ctx.currentTime+=.2;
+  preview.update(snap(g,null));
+  preview.update(snap(g,reply(2)));await flush();
+  assert.equal(first.stopped,undefined);
+  assert.ok(preview.caption()?.duet);
+  ctx.currentTime+=1;
+  preview.update(snap(g,reply(2)));await flush();
+  assert.ok(!requests.some(u=>u.includes('seq=2')));
+  preview.update(snap(g,reply(3)));await flush();
+  assert.ok(requests.some(u=>u.includes('seq=3')));
 });

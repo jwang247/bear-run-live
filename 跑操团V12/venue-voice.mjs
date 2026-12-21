@@ -1,5 +1,5 @@
 import {venues} from './gameplay/venues.mjs';
-import {ROUND,PHOTO,LAP} from './gameplay/game.mjs';
+import {ROUND,PHOTO,LAP,WARMUP} from './gameplay/game.mjs';
 
 // Only fixed scene descriptions and topic flags are passed to the model.
 // The vote result, clocks, counters and chosen lines always stay local.
@@ -115,64 +115,26 @@ export function venueOptions(key,topic,phase){
 }
 
 // A single middle-of-race aside, local only. An unknown shape stays silent.
-export function shapeOptions(shape){
-  if(shape==='oval')return [
-    '这条椭圆跑道，两头的弯儿圆圆的。',
-    '椭圆跑道像不像一面横着的小镜子？',
-    '跑过直道再拐个大弯，就是这条椭圆跑道啦。',
-    '顺着小熊的脚步看，能描出一个椭圆呢。',
-  ];
-  if(shape==='square')return [
-    '这条方形跑道，四个角都磨圆啦。',
-    '圆角方跑道，拐四个弯就回到原处。',
-    '看跑道的四个圆角，像不像一块方饼干？',
-    '方方的跑道配上圆圆的弯，真好认！',
-  ];
-  return [];
-}
-
-// Only announce the aggregate settled by the game. A changed vote is not
-// another voter, a tie isn't a majority, and a random draw has no voters.
-export function openingLines(key,result){
-  if(!isVenue(key))return [];
-  const place=places.get(key);
-  const neutral=['小熊准备好啦，这场在'+place+'跑！',place+'见，先把步子迈稳！'];
-  if(result?.venue===key && result.reason==='random' && result.total===0 && result.count===0)
-    return ['这次随机抽到的是'+place+'！','抽签结果出来啦，去'+place+'！'];
-  if(result?.venue!==key || !Number.isSafeInteger(result.count) || !Number.isSafeInteger(result.total) ||
-     result.count<=0 || result.total<result.count || result.count>9999)return neutral;
-  if(result.reason==='tie' && result.total>=result.count*2)
-    return ['最高票打平啦，这回轮到'+place+'！','票数并列第一，按顺序来到了'+place+'。'];
-  if(result.reason==='vote')return [
-    place+'拿到'+result.count+'票，这场就在这里跑！',
-    '客厅投票选出了'+place+'，出发啦！',
-    '这一轮，大家把跑道选在了'+place+'！',
-  ];
-  return neutral;
-}
-
-// Fixed, factual answers to questions whose V8 wording assumed two
-// consecutive races. Nothing here advertises the private lobby timer.
 export function venueFacts(fact){
   switch(fact){
     case 'duration':return [
-      '每场跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒，再回客厅选场地。',
-      '跑满'+ROUND/60+'分钟拍合照，照片留'+PHOTO+'秒，之后回客厅。',
-      '先跑'+ROUND/60+'分钟，再合影'+PHOTO+'秒，接着回客厅集合。',
+      '每场跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒，再回起跑线。',
+      '跑满'+ROUND/60+'分钟拍合照，照片留'+PHOTO+'秒，之后回到起跑线。',
+      '先跑'+ROUND/60+'分钟，再合影'+PHOTO+'秒，接着回起跑线集合。',
     ];
     case 'like':return [
-      '客厅这轮新增两千赞就出发，点赞不占队伍名额。',
-      '在客厅，新增两千赞可以提前出发。点赞不会入队。',
-      '跑操时的赞不算下轮进度，回客厅再重新计数。',
+      '点赞不会入队，小熊热身结束就开跑。',
+      '点赞是给小熊加油，热身'+WARMUP+'秒就出发。',
+      '不用凑点赞数，热身结束自动开跑。',
     ];
     case 'freePlay':return [
-      '客厅可以选场地，跑操时能投天气票，也能发「小熊跳一下」。',
+      '弹幕不能入队，跑操时能投天气票，也能发「小熊跳一下」。',
       '不入队也能玩，跑操时发「小熊跳一下」就行。',
-      '在客厅发场地名投票，在跑道上还能选天气。',
+      '跑操时发「下雪」可以投天气票，没入队也能投。',
     ];
     case 'napHelp':return [
-      '打盹是客厅里的小动作，跑操时小熊会跟着队伍跑。',
-      '小熊在客厅能歇歇脚，跑道上没有打盹环节。',
+      '小熊在操场上跟着队伍跑，没有打盹环节。',
+      '跑累了可以发「累了」，让自己的小熊喝口水。',
     ];
     case 'haltHelp':return [
       '这场没有全体立正，跑完会停下来合影。',
@@ -190,21 +152,13 @@ export function venueFacts(fact){
   }
 }
 
-// Survey the actual race clock, never wall-clock timers. Late starts and
-// reconnects skip missed remarks rather than trying to catch up.
-const slots=[[6,23],[56,78],[119,144],[182,209],[249,273]];
+// Remember only recent topic tags on this course, never audience text.
 export class VenueMemory {
   sync(game){
     if(this.round===game.round && this.venue===game.venue)return;
     this.round=game.round;
     this.venue=game.venue;
-    this.lastAudience=-Infinity;
     this.spoken=[];
-    this.used=new Set();
-  }
-  audience(game){
-    this.sync(game);
-    this.lastAudience=game.elapsed;
   }
   note(game,topic){
     this.sync(game);
@@ -214,13 +168,5 @@ export class VenueMemory {
   repeated(game,topic){
     this.sync(game);
     return this.spoken.some(item=>item.topic===topic && game.elapsed-item.at<90);
-  }
-  takeSlot(game){
-    this.sync(game);
-    if(!isVenue(game.venue)||game.elapsed-this.lastAudience<14)return -1;
-    const i=slots.findIndex(([start,end])=>game.elapsed>=start && game.elapsed<end);
-    if(i<0 || this.used.has(i))return -1;
-    this.used.add(i);
-    return i;
   }
 }

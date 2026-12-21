@@ -17,7 +17,7 @@ async function testVoice() {
   try {
     let previous;
     for (const speaker of ['一二', '布布']) {
-      const encoded = await voice.render(speaker, '你好，欢迎来熊熊客厅！');
+      const encoded = await voice.render(speaker, '你好，欢迎来操场跑步！');
       assert.ok(encoded, speaker + ' 合成失败，请检查本机 Python、语音模型和依赖是否还原完整');
       const wav = Buffer.from(encoded, 'base64');
       checkWave(wav, speaker);
@@ -77,11 +77,10 @@ async function testStage() {
     await read(port, '/stage.flv', 'application/json', 403);
     const home = (await read(port, '/', 'text/html')).toString();
     assert.match(home, /<canvas\b[^>]*width="1080"[^>]*height="1920"/);
-    for (const name of ['phone-stage', 'paint', 'room', 'venues', 'dialogue-lines', 'smooth-clock']) {
+    assert.equal(status.director.input,'preview');
+    assert.equal(status.director.ready,true);
+    for (const name of ['phone-stage','host-desk','host-display', 'paint', 'venues', 'dialogue', 'sound', 'smooth-clock']) {
       await read(port, '/' + name + '.mjs', 'text/javascript');
-    }
-    for (const path of ['/dialogue.wav', '/audio/yi.wav', '/audio/er.wav']) {
-      checkWave(await read(port, path, 'audio/wav'), path);
     }
     const music = await read(port, '/audio/running.mp3', 'audio/mpeg');
     assert.ok(music.length > 1024 && (music.toString('ascii', 0, 3) === 'ID3' ||

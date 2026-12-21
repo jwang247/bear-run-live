@@ -3,9 +3,9 @@ import {Dialogue} from '../dialogue.mjs';
 
 // The preview has an opt-in local destination, no recorder and no second clock.
 // Only fetch a spoken line while its exact scene and sequence are still visible.
-const scene=s=>s.round+':'+(s.lobby?'lobby:'+s.lobby.activity?.serial:
+const scene=s=>s.round+':'+(s.lobby?'start':
   s.photoUntil>s.now?'photo':s.phase??'race');
-export function previewAudio(button,onListening=()=>{}) {
+export function previewAudio(button,onListening=()=>{},meter=null) {
   let latest=null,session=null;
   function label(text,pressed=false,title=''){
     button.textContent=text;
@@ -16,6 +16,7 @@ export function previewAudio(button,onListening=()=>{}) {
     const old=session;
     session=null;
     label('开启试听');
+    if(meter){meter.value=0;meter.hidden=true;}
     if(!old)return;
     old.line?.request?.abort();
     old.abort.abort();
@@ -28,17 +29,34 @@ export function previewAudio(button,onListening=()=>{}) {
     latest=null;
     silence();
   }
+  // A transport gap mutes immediately but does not revoke a user gesture.
+  // Retain the context, loaded song and sequence watermark, never a stale line.
+  function interrupt(){
+    if(latest&&!latest.paused)latest={...latest,paused:true};
+    if(!session||session.interrupted)return;
+    session.interrupted=true;
+    session.line?.request?.abort();
+    session.line=null;
+    session.audio?.stop();
+    if(meter)meter.value=0;
+    label('关闭试听',true,'等待试玩恢复，已暂停声音');
+  }
+  function started(trial){
+    trial.interrupted=false;
+    label('关闭试听',true,trial.audio.bg?'仅本机播放，音量 22%':'原曲未能播放，跑操暂用合成伴奏');
+    // The server releases its local voice when the last viewer disconnects.
+    onListening(true);
+  }
   function current(trial,entry){
-    return session===trial && trial.line===entry && trial.ready && !button.hidden &&
+    return session===trial && !trial.interrupted && trial.line===entry && trial.ready && !button.hidden &&
       latest?.source?.preview && latest.source.connected && !latest.paused &&
       latest.commentary?.seq===entry.seq && latest.commentary.hasAudio && scene(latest)===entry.scene;
   }
   function offer(trial,entry){
     if(!entry.buffer||entry.offered||!current(trial,entry))return;
-    const audio=trial.audio,dialogue=audio.dialogue;
-    // A prerecorded count can end between snapshots. Keep the decoded clip
-    // until the count ends, but never carry it into a later sentence or scene.
-    if(dialogue.liveBusy||trial.ctx.currentTime<audio.voiceUntil+.08)return;
+    // Keep a decoded reply only while its original scene and sequence are current.
+    const dialogue=trial.audio.dialogue;
+    if(dialogue.liveBusy)return;
     entry.offered=dialogue.offerLive({...latest.commentary,buffer:entry.buffer});
   }
   async function receive(trial,entry){
@@ -67,13 +85,15 @@ export function previewAudio(button,onListening=()=>{}) {
     const line=s.commentary;
     if(trial.line&&!current(trial,trial.line)){
       trial.line.request?.abort();
-      if(trial.line.offered)trial.audio.dialogue.cancelLive();
+      // Changing sequence never interrupts audio already playing in this scene.
+      if(trial.line.offered && trial.line.scene!==scene(s))trial.audio.dialogue.cancelLive();
       trial.line=null;
     }
     if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused)return;
     if(!trial.line){
       if(line.seq<=trial.lastSeq)return;
       trial.lastSeq=line.seq;
+      if(trial.audio.dialogue.liveBusy)return;
       trial.line={seq:line.seq,scene:scene(s),tries:0,retryAt:0};
     }
     const entry=trial.line;
@@ -83,8 +103,10 @@ export function previewAudio(button,onListening=()=>{}) {
   function update(s){
     if(!s?.source?.preview){stop();return}
     latest=s;
+    if(!s.source.connected||s.paused||!s.host?.ready){interrupt();return}
     const a=session?.audio;
     if(!a||!session.ready)return;
+    if(session.interrupted)started(session);
     if(session.venue!==s.venue||session.round!==s.round){
       a.stop();
       a.jump(false);
@@ -93,6 +115,12 @@ export function previewAudio(button,onListening=()=>{}) {
     }
     a.update(s);
     speech(session,s);
+    if(session.analyser){
+      session.analyser.getFloatTimeDomainData(session.samples);
+      let peak=0;
+      for(const n of session.samples)peak=Math.max(peak,Math.abs(n));
+      meter.value=Math.min(1,peak*8);
+    }
   }
   async function toggle(){
     if(session){silence();return}
@@ -105,34 +133,31 @@ export function previewAudio(button,onListening=()=>{}) {
       const master=trial.master=ctx.createGain();
       master.gain.value=.22;
       master.connect(ctx.destination);
+      if(meter&&ctx.createAnalyser){
+        const node=trial.analyser=ctx.createAnalyser();
+        node.fftSize=1024;
+        trial.samples=new Float32Array(node.fftSize);
+        master.connect(node);
+        meter.hidden=false;
+      }
       await ctx.resume();
       if(session!==trial)return;
       const audio=trial.audio=new RunAudio(ctx,master);
       // A Blob-backed player avoids retaining 13 minutes of stereo PCM while
       // auditioning. Use the recorder's decoder if media elements are absent.
       const recording=typeof Audio!=='function'||typeof ctx.createMediaElementSource!=='function';
-      async function clip(url){
-        const response=await fetch(url,{signal:trial.abort.signal,mode:'same-origin',redirect:'error'});
-        if(!response.ok)throw new Error('missing clip');
-        return ctx.decodeAudioData(await response.arrayBuffer());
-      }
-      const [lines,missing]=await Promise.all([
-        clip('/dialogue.wav'),
-        audio.load({recording,signal:trial.abort.signal}),
-      ]);
+      await audio.load({recording,signal:trial.abort.signal});
       if(session!==trial)return;
       if(!latest?.source?.preview||button.hidden){stop();return}
-      if(missing.some(key=>key!=='music'))throw new Error('missing voice');
-      audio.dialogue=new Dialogue(audio,lines);
-      const musicError=()=>{if(session===trial)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
-      audio.onMusicError=musicError;
+      audio.dialogue=new Dialogue(audio);
+      audio.onMusicError=()=>{if(session===trial&&!trial.interrupted)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
       trial.ready=true;
       trial.venue=latest.venue;
       trial.round=latest.round;
+      // The feed might already have recovered while the song was loading.
+      trial.interrupted=false;
       update(latest);
-      label('关闭试听',true,'仅本机播放，客厅轻音乐和跑操原曲自动切换，音量 22%');
-      if(!audio.bg)musicError();
-      onListening(true);
+      if(!trial.interrupted)started(trial);
     }catch{
       if(trial&&session!==trial)return;
       silence();
@@ -148,5 +173,5 @@ export function previewAudio(button,onListening=()=>{}) {
       .observe(button,{attributes:true,attributeFilter:['hidden']});
   }
   globalThis.addEventListener?.('pagehide',stop);
-  return {update,stop,caption:()=>session?.audio?.dialogue?.caption()??null};
+  return {update,interrupt,stop,caption:()=>session?.audio?.dialogue?.caption()??null};
 }

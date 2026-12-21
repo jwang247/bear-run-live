@@ -1,0 +1,100 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseRow,tracker} from './panel-events.mjs';
+import {giftRule,gifts} from './gameplay/gifts.mjs';
+
+const row=(parts,images=[])=>({area:'gift',structured:true,parts,images});
+const chat={conversation:true,singleChat:true};
+const expected=(gift,count=1)=>({type:'gift',name:'小叶',gift,count});
+
+test('专用礼物区的普通礼物保留名称和数量，开通聊天不会把模仿礼物的评论当成赠送',()=>{
+  for(const [parts,label,count] of [
+    [['小叶','送出','人气票','x1'],'人气票',1],
+    [['小叶','送出 保时捷','×12'],'保时捷',12],
+    [['等级 8','小叶','送出了','粉丝团灯牌'],'粉丝团灯牌',1],
+    [['小叶 赠送了 嘉年华 ×2'],'嘉年华',2],
+    [['小叶','送出','3个','纸飞机'],'纸飞机',3],
+    [['小叶','投喂了','一份','抖音1号'],'抖音1号',1],
+    [['小叶','送出','浪漫花园','连击','X','17'],'浪漫花园',17],
+    [['小叶','送出','玫瑰花园','Ｘ３'],'玫瑰花园',3],
+    [['小叶','送出','Hello Kitty','×9'],'Hello Kitty',9],
+    [['小叶','送给主播','礼物：跑车','×9999'],'跑车',9999],
+    [['小叶','嘉年华','x2'],'嘉年华',2],
+  ]){
+    assert.equal(giftRule(label),undefined);
+    const input=row(parts);
+    assert.deepEqual(parseRow(input,chat),expected(label,count),parts.join(' '));
+    assert.notEqual(parseRow({...input,area:'chat'},chat)?.type,'gift');
+  }
+  assert.deepEqual(parseRow({area:'gift',parts:['小叶送出纸飞机×3']}),expected('纸飞机',3));
+  assert.equal(parseRow({area:'gift',parts:['小叶','纸飞机','×3']}),undefined);
+  assert.equal(parseRow({area:'other',parts:['小叶送出纸飞机×3']}),undefined);
+});
+
+test('独立礼物文字与图片一致时只记一次，图标占位、异名图片和混合行不猜测',()=>{
+  for(const icon of ['gift-icon','礼物图片','纸飞机','纸飞机图标','礼物图标：纸飞机']){
+    assert.deepEqual(parseRow(row(['小叶','送出','纸飞机',icon,'x2'],[3])),expected('纸飞机',2));
+  }
+  for(const entry of [
+    row(['小叶','送出','gift-icon','x1'],[2]),
+    row(['小叶','送出','礼物图标','x3'],[2]),
+    row(['小叶','送出','[图片]','x1']),
+    row(['小叶','送出','礼物图标：纸飞机','x1']),
+    row(['小叶','送出','纸飞机','嘉年华','x1'],[3]),
+    row(['小叶','送出','礼物图片','纸飞机']),
+    row(['小叶','送出','墨镜','玫瑰','x2']),
+    row(['小叶','送出','墨镜玫瑰']),
+    row(['小叶','送出','Thuglife墨镜']),
+    row(['小叶','送出','嘉年华','纸飞机']),
+    row(['小叶','送出','嘉年华','小雨','送出','雪花']),
+    row(['小叶：送出嘉年华×1']),
+    row(['小叶','我送出了','嘉年华','x2']),
+    row(['小叶','送出','系统通知']),
+    row(['小叶','送出','关注了主播']),
+    row(['小叶','送出','未识别礼物']),
+    row(['小叶','送出','未知数量']),
+    row(['小叶','送出','礼物未知']),
+    row(['小叶','送出','待识别']),
+    row(['小叶','送出','加载中']),
+    row(['小叶','嘉年华']),
+    row(['送出','嘉年华','x2']),
+  ])assert.equal(parseRow(entry),undefined,entry.parts.join(' '));
+});
+
+test('不完整、矛盾或过大的数量不能变成礼物名或按单件入队',()=>{
+  for(const body of ['飞机x','飞机×','飞机x?','飞机x未知','飞机x-1','飞机×0','飞机x1.5','飞机x10000',
+    '飞机xN','飞机x一','飞机10个','飞机连击','飞机连击×未知','0个飞机','2个飞机×3','飞机×1×2','墨镜x未知','Thuglife×0']){
+    assert.equal(parseRow(row(['小叶','送出',body])),undefined,body);
+  }
+  for(const amount of ['?','3','x','-1','x0','x10000','x未知','连击?']){
+    assert.equal(parseRow(row(['小叶','送出','飞机',amount])),undefined,amount);
+  }
+});
+
+test('原十二种特效、别名、拆分和无动词菜单格式继续按原规则解析',()=>{
+  for(const {gift} of gifts){
+    assert.deepEqual(parseRow(row(['小叶',gift])),expected(gift));
+    assert.deepEqual(parseRow(row(['小叶','送出',...gift,'×8'])),expected(gift,8));
+  }
+  assert.deepEqual(parseRow(row(['小叶','送出','Thug','life','墨镜图标','x6'],[4])),expected('墨镜',6));
+  assert.deepEqual(parseRow(row(['小叶','送出','一副墨镜'])),expected('墨镜'));
+  assert.deepEqual(parseRow(row(['小叶','赠送','抖音音符','×2'])),expected('抖音',2));
+  assert.deepEqual(parseRow(row(['小叶','送出','爱你哟'])),expected('爱你呦'));
+});
+
+for(const identified of [false,true])test((identified?'带节点标识':'无节点标识')+'的普通礼物，历史基线、累计连送和断线后都不重放',()=>{
+  const scan=tracker({seed:'synthetic',...chat});
+  const receipt=n=>({...row(['小叶','送出','嘉年华','×'+n]),...(identified?{ref:'-811.0'}:{})});
+  assert.deepEqual(scan.tick([receipt(2)],10),[]);
+  const [increment]=scan.tick([receipt(5)],20);
+  assert.equal(increment.gift,'嘉年华');
+  assert.equal(increment.count,3);
+  assert.deepEqual(scan.tick([receipt(5)],30),[]);
+  scan.reset();
+  assert.deepEqual(scan.tick([receipt(5)],40),[]);
+  const [next]=scan.tick([receipt(6)],50);
+  assert.equal(next.count,1);
+  assert.notEqual(next.id,increment.id);
+  assert.equal(next.uid,increment.uid);
+  assert.equal(scan.health.dispatched,2);
+});

@@ -1,0 +1,136 @@
+// Audience UI uses only public game state. Never echo incoming comment text
+// or infer successful delivery from the reader's connection badge.
+import {box,text,oval} from './field.mjs';
+import {venueFor} from './venues.mjs';
+import {LIMIT,ROUND} from './game.mjs';
+import {drawName,fitName} from './nametags.mjs';
+
+const green='#155743',ink='#4c341f',paper='#fffdf3',red='#9f3046';
+const paused={waiting:'互动准备中',paused:'互动暂停中',closed:'本场互动已结束',
+  output:'画面同步暂停',offline:'互动连接中断'};
+export const atStart=s=>!!s.lobby;
+export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
+const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
+const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
+const spectating='仅观赛 · 未开放入队';
+const acceptsGifts=s=>ready(s)&&s.host.gifts===true&&!s.host.reviewGifts;
+const canJoin=s=>acceptsGifts(s) && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s);
+export const giftsActive=s=>canJoin(s) && s.giftWindow!=='mixed';
+function reminder(s){
+  if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
+  if(noSeats(s))return '下场已满，暂勿送礼';
+  if(!acceptsGifts(s))return '未开启礼物，暂勿送礼';
+  if(nextOnly(s))return '';
+  if(s.players.length>=LIMIT)return '本场已满，暂勿送礼';
+  if(s.giftWindow==='mixed')return '时长不足的特效排下场';
+  return '';
+}
+export function hostStatus(s){
+  if(s.host?.ready && !s.source?.connected)return paused.offline;
+  if(!ready(s))return paused[s.host?.reason]??'互动暂停中';
+  return '弹幕互动';
+}
+
+export function hostMast(c,s,clock){
+  if(!s.source)return;
+  const live=ready(s),photo=!!s.album && s.photoUntil>s.now;
+  // Leave the right-hand platform badge and the outer 54 units clear.
+  box(c,61,134,332,33,13,'#fffcef','#fff8e2',1.2,2);
+  box(c,61,134,86,33,12,green,'#fff8e2',1.2);
+  text(c,s.source.preview?'离线试玩':'北京时间',104,142,10.5,75,'#ffe9a8');
+  text(c,clock,104,157,15.5,75,paper,900);
+  const title=photo?'毕业合影':venueFor(s.venue).name+' · '+(s.trackShape==='square'?'方块':'椭圆');
+  text(c,title,217,150.5,photo?16:14.5,128,ink,900);
+  box(c,289,140,1,21,.5,'#d8c8aa');
+  const status=hostStatus(s);
+  if(live)oval(c,304,150.5,3.5,3.5,'#369a65');
+  text(c,status,live?347:341,150.5,live?14:13,live?72:90,live?green:red,900);
+}
+
+function receipt(c,item,x,y,width,height,size){
+  const color=item.kind==='warn'||item.kind==='gift'?red:green;
+  const layout=fitName(c,item.text,width,size,2,height);
+  // Keep closing punctuation with its sentence. fitName memoizes layouts,
+  // so leave them untouched even when another player has the same label.
+  const [first,last]=layout.lines;
+  const trailing=last?.match(/^[，。、！？）」～]+/u)?.[0];
+  if(trailing && trailing.length<last.length){
+    drawName(c,{...layout,lines:[first+trailing,last.slice(trailing.length)]},x,y,color);
+  }else drawName(c,layout,x,y,color);
+}
+
+export function signUp(s){
+  if(!ready(s))return '暂勿送礼';
+  if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
+  if(!acceptsGifts(s))return spectating;
+  if(noSeats(s))return '下场名额已满';
+  if(nextOnly(s))return '本场入队已结束';
+  if(s.players.length>=LIMIT)return '本场已满，等下一场';
+  return '任意礼物都可以加入跑操哦！';
+}
+
+const defaultHints=[
+  ['发「找我」','点亮自己的小熊吧～'],
+  ['发「小熊跳一下」','随机一只小熊跳起来～'],
+  ['双击屏幕点赞','和大家一起玩吧！'],
+];
+export const hintIndex=t=>Math.floor(t/5)%defaultHints.length;
+
+function drawHint(c,t){
+  const [title,hint]=defaultHints[hintIndex(t)];
+  box(c,153,327,234,51,19,paper,green,1.8,2);
+  text(c,title,270,342,19,217,green,900);
+  text(c,hint,270,364,19,217,red,900);
+}
+
+export const activityCue=s=>ready(s)&&!s.host.poll&&!s.host.reviewGifts?s.activity:null;
+export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
+// The roster is always on the infield. Only its status changes. A live
+// vote uses the bottom strip so gift details remain at fixed coordinates.
+export function giftHeading(s){
+  if(!ready(s))return '礼物玩法 · 暂勿送礼';
+  return reminder(s)||(s.source.preview?'礼物玩法 · 离线试玩':'礼物玩法');
+}
+
+export function hostBanners(c,s,t){
+  drawHint(c,t);
+  if(!ready(s))return;
+  const chips=atStart(s)?[[193,'起跑线'],[347,'热身中']]:
+    s.host.poll?[[193,'投票中'],[347,s.host.pollSeconds?'剩 '+s.host.pollSeconds+' 秒':'可改票']]:[[193,'当前步速'],[347,speeds[s.host.pace]??speeds.normal]];
+  for(const [x,label] of chips){
+    box(c,x-38,400,76,27,12,'#fffbedf7',green,1.4,1.5);
+    text(c,label,x,413.5,16,69,green,900);
+  }
+}
+
+export function photoResult(c,s,t){
+  const live=ready(s),item=s.host?.feedback;
+  // A voiced reply owns rows 749–791. Keep the queue receipt visible
+  // directly below it rather than covering either message.
+  const y=s.photoCaption?825:771;
+  box(c,50,y-27,440,55,18,live?'#e1f2c8':'#fff1df');
+  if(!live){
+    text(c,hostStatus(s)+' · 暂勿送礼',270,y,18,418,red);
+    return;
+  }
+  const finish=s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！';
+  const warning=s.host.reviewGifts||noSeats(s);
+  const status=warning?reminder(s):!acceptsGifts(s)?spectating:'';
+  if(item?.text)receipt(c,item,270,y,414,46,19);
+  else text(c,finish,270,y,22,416,green,900);
+  const countdown=Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回起跑线';
+  text(c,status?countdown+' · '+status:countdown,270,s.photoCaption?864:828,18,410,warning?red:green,800);
+}
+
+// A cup, straw and two glints sit beside the participating bear.
+export function waterCup(c,x,y,t,size){
+  c.save();c.translate(x,y+1.8*Math.sin(t*4));c.scale(size,size);
+  c.rotate(-.1);
+  box(c,-10,-10,20,24,5,'#effeff','#285467',1.8,2);
+  box(c,-8,-3,16,15,3,'#66cfe1');
+  c.strokeStyle='#96394b';c.lineWidth=3;c.lineCap='round';
+  c.beginPath();c.moveTo(1,7);c.lineTo(1,-17);c.lineTo(9,-21);c.stroke();
+  box(c,-12,-12,24,4,2,'#fbb057','#754430',1.2);
+  oval(c,-5,2,1.6,3,'white');oval(c,6,7,1.2,1.2,'white');
+  c.restore();
+}

@@ -1,0 +1,187 @@
+import {venueFor} from './venues.mjs';
+import {LIMIT,ROUND,WARMUP,PHOTO} from './game.mjs';
+const el=id=>document.getElementById(id);
+const failures={
+  review:'请先在伴侣核对未读清的礼物，再确认处理。请勿让观众重复赠送。',
+  capacity:'本场或下场已满，或即将合影，暂时不能开启礼物反馈。请先核对名额和排队情况。',
+  stale:'场次刚刚发生变化，请按当前场次操作。',
+  paused:'请先恢复互动。',offline:'消息还没有接通，请检查直播伴侣的评论和礼物面板。',output:'请先启动本机视频源，确认输出正常。',
+  no_reader:'读取器不可用，请检查本机面板和读取权限。',input:'请核对测试昵称和口令。',unsupported_command:'没有匹配的口令。',
+  unknown:'当前环节暂不支持这个操作。',closed:'本机活动已结束，重新启动程序可开新场。',invalid_identity:'请核对观众昵称。',
+  action_rejected:'这次操作未执行。请看回执，别重复赠礼。',unsupported:'未执行，请检查互动回执。'
+};
+const reasons={waiting:'等待连接',ready:'互动已启用',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断'};
+const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
+export function hostDesk(refresh){
+  const panel=el('hostPanel');
+  let frame,info,preview=false,busy=false,prior=-1,reading=false,topic='';
+  async function post(value){
+    const r=await fetch('/host',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(value),signal:AbortSignal.timeout(5000)});
+    return r.json();
+  }
+  async function act(action,value,name){
+    if(!frame||busy)return;
+    busy=true;
+    el('hostMessage').textContent='';
+    update();
+    try{
+      const r=await post({action,value,name,phase:frame.phase,round:frame.round});
+      if(!r.ok)el('hostMessage').textContent=failures[r.reason]||failures.unsupported;
+      else if(action==='record' && r.ignored==='silent')el('hostText').value='';
+      else if(r.ignored==='chat_busy')el('hostMessage').textContent='上一句还在处理中，这条没有排队。';
+      else if(r.ignored)el('hostMessage').textContent='这次未重复执行，请看本局反馈。';
+      else if(action==='record'){
+        el('hostText').value='';
+        el('hostMessage').textContent=r.intent==='singleChat'?'单句聊天已接收，正在准备回复，请稍后查看互动回执。':'已处理，具体结果请看互动回执。';
+      }else if(action==='input')el('hostMessage').textContent='已启动面板读取，请检查连接状态。';
+      else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
+    }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
+    finally{busy=false;await refresh();update();}
+  }
+  function drawLog(seq){
+    if(reading||seq===prior)return;
+    reading=true;
+    post({action:'log'}).then(data=>{
+      if(!data.ok)return;
+      const items=data.items;
+      el('hostList').replaceChildren(...items.map(item=>{
+        const li=document.createElement('li');
+        li.dataset.kind=item.kind;li.textContent=item.text;
+        return li;
+      }));
+      prior=seq;
+    }).catch(()=>{}).finally(()=>{reading=false;});
+  }
+  function update(){
+    if(!frame?.host||!info?.director||document.documentElement.hasAttribute('data-window'))return;
+    const h=frame.host, d=info.director, a=info.interaction, live=h.ready, closed=h.reason==='closed';
+    const lobby=!!frame.lobby, count=frame.players.length;
+    const simulated=info.preview;
+    const chat=!simulated&&(frame.singleChat??(info.commentary?.mode==='chat'));
+    el('openReply').hidden=simulated||closed;
+    el('openReply').textContent=chat?'单句聊天已开启 · 解说设置':'互动解说与单句聊天设置';
+    panel.hidden=false;
+    panel.dataset.live=String(live);
+    if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
+    el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
+    el('hostState').textContent=reasons[h.reason]||'准备中';
+    const safe=el('safetyHint');
+    safe.hidden=simulated||closed;
+    const noClient=!info.windowMode&&info.ready&&info.activeClients===0;
+    const stopped=!live&&h.reason!=='waiting';
+    safe.dataset.alert=String(stopped||noClient);
+    safe.textContent=stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
+      noClient?'视频流暂无接收端，请核对伴侣预览和手机画面。':
+      '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。';
+    const attention=d.notices;
+    el('attention').hidden=closed||!(attention?.check||attention?.unclear);
+    el('attentionText').textContent=[
+      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
+      attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
+    ].filter(Boolean).join(' ');
+    const routine='热身 '+WARMUP+' 秒 · 跑操 '+ROUND/60+' 分钟 · 合影 '+PHOTO+' 秒';
+    el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
+      !live&&!d.output?'请先启动本机画面，再连接互动消息。':
+      !live&&!d.available?'请检查互动面板和读取权限。':
+      live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':routine;
+    el('inputSelect').hidden=simulated||closed||d.input==='external';
+    el('connectPanel').hidden=d.input!=='idle';
+    el('connectPanel').disabled=busy;
+    el('inputExplain').textContent=d.input==='idle'?'未读取直播伴侣，连接后仅处理新消息。':
+      d.available?'本机面板已连接':'面板未接通，请检查授权与面板是否展开。';
+    for(const button of panel.querySelectorAll('[data-host]'))button.disabled=busy||closed;
+    panel.querySelector('[data-host="dismiss"]').disabled=!live||busy;
+    el('hostOpen').hidden=live||closed;
+    el('hostOpen').disabled=busy||!d.output||!d.available;
+    el('hostOpen').textContent=h.reason==='waiting'?'启动自动跑操':'恢复互动';
+    el('hostPause').hidden=!live;
+    el('testSignal').hidden=!simulated;
+    el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
+    el('endHost').hidden=simulated;
+    el('hostGifts').hidden=simulated||!live;
+    el('hostGifts').disabled=busy||(!h.gifts&&(h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
+    el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
+    toggle('hostGifts',h.gifts);
+    const seconds=Math.max(0,Math.ceil(ROUND-frame.elapsed));
+    const clock=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'热身 '+Math.ceil(frame.lobby.remaining)+' 秒':frame.phase==='race'?'跑操 '+clock:'合影中');
+    el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
+    el('pollStats').hidden=!h.poll;
+    if(h.poll)el('pollStats').textContent='慢走 '+h.poll.slow+' 票 · 常速 '+h.poll.normal+' 票 · 加速 '+h.poll.fast+' 票 · '+h.pollSeconds+' 秒后自动结算';
+    el('routeVote').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
+      '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
+    el('trialEntry').hidden=!simulated||closed;
+    for(const b of el('trialEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
+    if(simulated&&!preview)el('hostName').value='试玩小熊';
+    preview=simulated;
+    const seeking=frame.activity?.kind==='seek';
+    const preset=h.poll?'poll':seeking?'seek':frame.phase;
+    el('guideToggle').disabled=busy||!live;
+    el('guideToggle').textContent='安静时闲聊 · '+(h.guide?'开':'关');
+    el('guideToggle').setAttribute('aria-pressed',String(h.guide));
+    el('guideStatus').textContent=!live?'场次未运行':frame.phase==='photo'?'合影后自动开始下一轮':
+      h.poll?'票数最高的步速生效，平票或无人投票时保持原速。':h.reviewGifts?'有礼物未读清，暂缓闲聊。':
+      frame.activity?[frame.activity.title,frame.activity.hint].join('　'):
+      h.guide?'一二和布布会在安静时聊天。忙时跳过新口播，游戏动作照常。':'双熊闲聊已关，发「找找」仍可出题。';
+    if(simulated&&topic!==preset){
+      topic=preset;
+      const words=h.poll?['慢走','常速','加速','我在']:seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳','布布加油']:frame.phase==='race'?['我在','累了','跳','找找','一二加油','还有几圈']:['我在','我排第几','本轮口令'];
+      el('hostPresets').replaceChildren(...words.map(word=>{
+        const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
+        b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
+      }));
+    }
+    const alert=d.disconnects?' · 断联 '+d.disconnects+' 次':'';
+    const elapsed=a?.lastHandledMs;
+    const c=info.commentary;
+    el('hostMetrics').textContent='已受理评论 '+(a?.comments||0)+' · 礼物事件 '+(a?.gifts||0)+alert+
+      (c&&(chat||c.chatAccepted||c.chatSkipped)?'\n单句受理 '+c.chatAccepted+' · 本机发布 '+c.chats+' · 生成中 '+c.chatWaiting+' · 撤下 '+c.chatWithdrawn+
+        ' · 未受理（含重复） '+c.chatSkipped+
+        (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
+      (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
+      (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请查看排队记录。':'')+
+      (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
+      (a?.ignored?'\n忽略或暂未回应 '+a.ignored+' 条，请结合伴侣核对':'')+
+      (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+
+      '\n'+(Number.isFinite(elapsed)?'上次受理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚未受理互动')+' · 本机显示回执 '+(d.receipts||0)+
+      (d.grouped?' · '+d.grouped+' 条合并提示':'')+
+      (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
+      (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
+      (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
+    el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
+    drawLog(closed?-2:Math.max(d.seq,h.feedback?.seq??0));
+  }
+  el('trialEntry').onsubmit=e=>{
+    e.preventDefault();void act('record',el('hostText').value,el('hostName').value.trim());
+  };
+  el('connectPanel').onclick=()=>{
+    const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
+    if(confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice))void act('input','panel');
+  };
+  for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
+    const key=b.dataset.host;
+    if(key==='dismiss')return void act(key,info.director.notices.version);
+    if(key==='close'&&!confirm((frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
+      '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
+    if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
+    void act(key,key==='testSignal'?!info.director.available:['gifts','guide'].includes(key)?!frame.host[key]:undefined);
+  };
+  // Always retain the newest state for commands. Only repaint the desk when
+  // a displayed value changes, not on every fractional stride or gesture.
+  let lastView;
+  function onFrame(s){
+    frame=s;
+    const h=s.host;
+    if(!h)return;
+    const view=[s.round,s.phase,s.venue,s.trackShape,s.singleChat,s.players.length,
+      Math.ceil(s.lobby?.remaining??(ROUND-s.elapsed)),Math.floor(s.distance),s.jumpsThisRound,
+      s.nextSeats,s.nextFull,s.waiting,s.giftWindow,h.ready,h.reason,h.reviewGifts,h.gifts,
+      h.guide,h.feedback?.seq,h.pollSeconds,h.poll?.slow,h.poll?.normal,h.poll?.fast,
+      s.activity?.kind,s.activity?.title,s.activity?.hint].join('|');
+    if(view===lastView)return;
+    lastView=view;
+    update();
+  }
+  return {frame:onFrame,status(x){info=x;update();}};
+}

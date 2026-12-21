@@ -12,19 +12,23 @@ import {connectReader} from '../跑操团V12/start.mjs';
 import {RunAudio} from '../跑操团V12/gameplay/sound.mjs';
 
 const mac=process.platform==='darwin';
-async function setup(t){
-  const stage=createStage({localPanel:true,readLikes:async()=>null});
+async function setup(t,options={localPanel:true}){
+  const stage=createStage(options);
   t.after(()=>stage.stop());
   stage.server.listen(0,'127.0.0.1');
   await once(stage.server,'listening');
   return {stage,origin:'http://127.0.0.1:'+stage.server.address().port};
 }
 
-test('Mac defaults to local speech. Preview controls and foreign writes cannot drive the stage',async t=>{
+test('正式台默认选择单句聊天，未连接不启用，外部写入不能控制舞台',async t=>{
   const {origin}=await setup(t);
   const html=await fetch(origin).then(r=>r.text());
   assert.equal(html.includes('data-mac>'),mac);
-  assert.equal(html.includes('value="local" selected'),mac);
+  assert.match(html,/value="chat" selected/);
+  const info=await fetch(origin+'/status').then(r=>r.json());
+  assert.equal(info.replyPreference,'chat');
+  assert.equal(info.commentary.mode,'off');
+  assert.equal(info.commentary.used,0);
   assert.match(html,/screenVideo.srcObject=recorder.stream/);
   for(const path of ['/event','/source','/frame','/room']){
     const res=await fetch(origin+path,{method:'POST',headers:{origin:'https://example.invalid'},body:'{}'});
@@ -33,8 +37,20 @@ test('Mac defaults to local speech. Preview controls and foreign writes cannot d
   assert.equal((await fetch(origin+'/.mac-runtime/python3')).status,404);
 });
 
+test('离线试玩只用本机解说',async t=>{
+  const {origin}=await setup(t,{preview:true});
+  const html=await fetch(origin).then(r=>r.text());
+  assert.match(html,/value="local" selected/);
+  const info=await fetch(origin+'/status').then(r=>r.json());
+  assert.equal(info.commentary.mode,'local');
+  assert.equal(info.commentary.used,0);
+});
+
 test('Reader drops old gifts, chat imitations, permissions loss and reconnect replay',async t=>{
   const {stage}=await setup(t);
+  // Exercise the parser directly, with no real reader, desk or output.
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
   const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const finish=connectReader(stage.interactions,()=>fake);
   const send=(rows=[],connected=true)=>fake.stdout.write(JSON.stringify({connected,rows,reason:'permission'})+'\n');
@@ -57,15 +73,22 @@ test('Reader drops old gifts, chat imitations, permissions loss and reconnect re
   }finally{finish()}
 });
 
-test('Mac standby music does not unlock offline interaction effects',()=>{
+test('Mac 起跑线在连接和本机场次都就绪后才播放伴奏，断线不会播放互动音效',()=>{
   const calls=[];
-  const audio={ctx:{currentTime:0},stop(){},play(group){calls.push(group)},roomEffects(){assert.fail()}};
-  const state={source:{connected:false},lobby:{time:0,receipt:{at:0}},round:1};
+  const audio=Object.assign(Object.create(RunAudio.prototype),{
+    ctx:{currentTime:0},stop(){},play(group){calls.push(group)}
+  });
+  const state={source:{connected:false},host:{ready:true},lobby:{time:0,hop:null},round:1};
   RunAudio.prototype.update.call(audio,state);
   assert.deepEqual(calls,[]);
-  audio.standbyMusic=true;
+  state.source.connected=true;
   RunAudio.prototype.update.call(audio,state);
   assert.ok(calls.length>0 && calls.every(x=>x==='music'));
+  calls.length=0;
+  state.source.connected=false;
+  state.lobby.hop={at:0};
+  RunAudio.prototype.update.call(audio,state);
+  assert.deepEqual(calls,[]);
 });
 
 test('Mac encoder muxes video and sound into a decodable loopback FLV',{skip:!mac,timeout:30000},async t=>{
@@ -105,17 +128,73 @@ test('Native window requires the local reader and excludes previews and mirror s
     assert.throws(()=>createStage({...mode,windowMode:true}));
 });
 
-test('Mac studio window shares the real stage, no dual encoder, always local speech', {skip:!mac}, async t=>{
-  const stage=createStage({localPanel:true,windowMode:true,readLikes:async()=>null,
-    commentaryOptions:{voice:{warm(){},close(){}},api:{used:0,reply(){assert.fail()}}}});
-  stage.server.listen(0,'127.0.0.1');
-  await once(stage.server,'listening');
+test('画面停更后，面板在线或下一次窗口上报均不能恢复礼物与互动', {skip:!mac}, async t=>{
+  let now=0,panel;
+  const stage=createStage({localPanel:true,windowMode:true,outputClock:()=>now,
+    readerFactory(r){panel=r;return ()=>{};},
+    commentaryOptions:{voice:{close(){},warm(){},render:async()=>null},api:{used:0}}});
+  stage.server.listen(0,'127.0.0.1');await once(stage.server,'listening');
   const origin='http://127.0.0.1:'+stage.server.address().port;
+  const studio=await fetch(origin+'/events');
+  const player=await fetch(origin+'/events',{headers:{'user-agent':'BearStage/1'}});
+  t.after(async()=>{await Promise.all([studio.body.cancel(),player.body.cancel()]);await stage.stop();});
+  const post=(path,obj)=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json',
+    'user-agent':path==='/window-meter'?'BearStage/1':'Host'},body:JSON.stringify(obj)});
+  const meter=async()=>assert.equal((await post('/window-meter',{fps:45,peak:.3,gap:3,accepted:0,spoken:0})).status,204);
+  const command=async(action,value)=>assert.equal((await post('/host',{action,value,phase:'lobby',round:1})).status,200,action);
+  const status=()=>fetch(origin+'/status').then(r=>r.json());
+  await command('input','panel');panel.heartbeatUpdate({connected:true});
+  await meter();await command('open');await command('gifts',true);
+  now=1199;
+  assert.equal((await status()).director.gifts,true);
+  assert.equal((await status()).commentary.mode,'chat');
+  now=1200;
+  const stale=await status();
+  assert.equal(stale.windowReady,false);
+  assert.equal(stale.director.reason,'output');
+  assert.equal(stale.director.available,true);
+  assert.equal(stale.director.gifts,false);
+  assert.equal(stale.commentary.mode,'off');
+  assert.equal(stage.interactions.game.snapshot().paused,true);
+  await meter();
+  assert.equal((await status()).director.ready,false);
+  assert.equal((await status()).commentary.mode,'off');
+  await command('open');
+  assert.equal((await status()).director.gifts,false);
+  await command('gifts',true);
+  // No status query in the gap. The first returning packet must check it.
+  now+=1500;
+  await meter();
+  const recovered=await status();
+  assert.equal(recovered.windowReady,true);
+  assert.equal(recovered.director.ready,false);
+  assert.equal(recovered.director.gifts,false);
+  assert.equal(recovered.director.reason,'output');
+  assert.equal(panel.event({type:'gift',name:'小雨',gift:'小心心',id:1}).status,409);
+  assert.equal(stage.interactions.summary().hearts.received,0);
+});
+
+test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保留关闭选择', {skip:!mac}, async t=>{
+  let panel;
+  const requests=[],clips=[];
+  const {origin}=await setup(t,{localPanel:true,windowMode:true,
+    readerFactory(r){panel=r;return ()=>{};},
+    commentaryOptions:{
+      voice:{close(){},async render(speaker,text){
+        clips.push([speaker,text]);
+        return Buffer.alloc(44+48000*2).toString('base64');
+      }},
+      api:{get used(){return requests.length;},async chat(message){
+        requests.push(message);
+        return {source:'deepseek',text:'像一只红色小熊掌！'};
+      }}
+    }});
   const headers={origin,'user-agent':'BearStage/1','Content-Type':'application/json'};
   const post=(obj,options=headers)=>fetch(origin+'/window-meter',{headers:options,method:'POST',body:JSON.stringify(obj)});
   const meter={fps:45,peak:.31,gap:9,accepted:0,spoken:0,reply:'ai'};
-  const stream=await fetch(origin+'/events');
-  t.after(async()=>{await stream.body.cancel();await stage.stop()});
+  let stream=await fetch(origin+'/events');
+  const output=await fetch(origin+'/events',{headers});
+  t.after(()=>Promise.all([stream.body.cancel(),output.body.cancel()]));
   const player=await fetch(origin+'/window.html',{headers}).then(r=>r.text());
   assert.match(player,/<html lang="zh" data-mac data-window>/);
   assert.equal((await fetch(origin+'/window.html')).status,404);
@@ -128,16 +207,62 @@ test('Mac studio window shares the real stage, no dual encoder, always local spe
   const info=await fetch(origin+'/status').then(r=>r.json());
   assert.equal(info.windowReady,true);
   assert.equal(info.source.connected,false);
-  assert.equal(info.commentary.mode,'local');
+  assert.equal(info.replyPreference,'chat');
+  assert.equal(info.commentary.mode,'off');
   assert.equal(info.commentary.used,0);
   assert.equal(info.encoder,null);
   assert.equal(info.peak,.31);
+  const choose=(mode,extra={})=>fetch(origin+'/window-reply',{method:'POST',
+    headers:{origin,'Content-Type':'application/json',...extra},body:JSON.stringify({mode})});
+  assert.equal((await choose('chat',{'user-agent':'BearStage/1'})).status,403);
+  assert.equal((await choose('chat',{origin:'https://example.invalid'})).status,403);
+  assert.equal((await choose('ai')).status,400);
+  const status=()=>fetch(origin+'/status').then(r=>r.json());
+  const command=async(action,value)=>assert.equal((await fetch(origin+'/host',{method:'POST',
+    headers:{origin,'content-type':'application/json'},body:JSON.stringify({action,value,phase:'lobby',round:1})})).status,200);
+  await command('input','panel');
+  panel.heartbeatUpdate({connected:true});
+  assert.equal((await status()).commentary.mode,'off');
+  await command('open');
+  assert.equal((await post({...meter,reply:'local'})).status,204);
+  const opted=await status();
+  assert.equal(opted.commentary.mode,'chat');
+  assert.equal(opted.commentary.used,0);
+  await command('gifts',true);
+  const incoming=(id,text)=>panel.event({id,type:'chat',name:'测试小熊',text}).body;
+  assert.equal(incoming(1,'布布今天我捡到一片枫叶').intent,'singleChat');
+  assert.equal(incoming(2,'我们一起去看大海吧').ignored,'chat_busy');
+  const started=await status();
+  assert.equal(started.commentary.voiced,1);
+  assert.equal(started.commentary.pending,0);
+  assert.equal(incoming(3,'我家小猫还在睡觉').ignored,'chat_busy');
+  assert.ok(panel.event({type:'gift',name:'测试小熊',gift:'小心心',id:4}).body.ok);
+  assert.equal((await status()).hearts.received,1);
+  assert.deepEqual(requests,['布布今天我捡到一片枫叶']);
+  assert.deepEqual(clips,[['布布','像一只红色小熊掌！']]);
+  assert.deepEqual(await (await choose('local')).json(),{ok:true,mode:'local'});
+  assert.equal((await status()).commentary.mode,'local');
+  assert.deepEqual(await (await choose('chat')).json(),{ok:true,mode:'chat'});
+  assert.equal((await status()).commentary.mode,'chat');
+  assert.deepEqual(await (await choose('off')).json(),{ok:true,mode:'off'});
+  await stream.body.cancel();
+  await new Promise(resolve=>setTimeout(resolve,50));
+  stream=await fetch(origin+'/events');
+  assert.match(await fetch(origin).then(r=>r.text()),/value="off" selected/);
+  assert.equal((await post(meter)).status,204);
+  await command('open');
+  const reloaded=await status();
+  assert.equal(reloaded.replyPreference,'off');
+  assert.equal(reloaded.commentary.mode,'off');
+  assert.equal(reloaded.commentary.used,1);
   await new Promise(resolve=>setTimeout(resolve,1550));
   assert.equal((await fetch(origin+'/status').then(r=>r.json())).windowReady,false);
 });
 
 test('Mac receipts after image removal skip history, count new hearts once and only credit combo increments',async t=>{
   const {stage}=await setup(t);
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
   const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const finish=connectReader(stage.interactions,()=>fake);
   const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');
@@ -174,6 +299,8 @@ test('Mac Vision reads a wrapped heart count, skips history and never replays a 
     assert.deepEqual(row.parts.slice(1),['送出','小心心','x1']);
   }
   const {stage}=await setup(t);
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
   const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const finish=connectReader(stage.interactions,()=>fake);
   const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');

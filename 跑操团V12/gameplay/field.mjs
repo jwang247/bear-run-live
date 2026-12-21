@@ -148,8 +148,11 @@ const roster = [
   ["桂花乌龙茶","下楼晒被子","球衣07","追云去","半朵棉花糖"],
   ["煎个荷包蛋","六月吹过风","慢慢走吧","阿圆呀","等个大晴天"],
 ];
-function companionRow(round, extra, players) {
-  const group=roster[(round-1)%roster.length];
+// Every system character in the live show identifies itself even if the
+// legend is obscured by the phone's live controls. Keep nicknames offline.
+const companionLabels=companions.map((_,i)=>'陪跑'+(i+1)+'号');
+function companionRow(round, extra, players, labelSystem) {
+  const group=labelSystem?companionLabels:roster[(round-1)%roster.length];
   return companions.map(([lane, offset],i)=>{
     let name=group[i],suffix=1;
     // Never rename a viewer when a character happens to share their name.
@@ -180,7 +183,7 @@ export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=
     if(!carried.has(p.id) && paired)r+=1.18;
   }
   const offset=(paired?Math.max(start,r-1.18):start)-gap;
-  const escorts=source?companionRow(round,offset,players):[];
+  const escorts=source?companionRow(round,offset,players,!source.preview):[];
   const tail=escorts.length?escorts.at(-1).row:gap+offset;
   const rides=active.filter(e=>e.kind==='emperor'||e.kind==='tycoon'||e.kind==='hug')
     .sort((a,b)=>a.at-b.at || a.id-b.id);
@@ -209,7 +212,7 @@ export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=
     return {row:base+(index===-1?p.row/1.25:index)*spacing,lane:p.lane};
   }
   const team=players.filter(p=>!carried.has(p.id)).map(p=>({...p,...slot(p),
-    mate:pairLinks.get(p.id) || (special.has(p.id)||special.has(p.mate)?0:p.mate)}));
+    mate:pairLinks.get(p.id) || 0}));
   return {team:[...frontBears.filter(p=>!carried.has(p.id)),...escorts,...team],slot};
 }
 

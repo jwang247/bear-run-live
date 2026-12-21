@@ -1,0 +1,9 @@
+// Visual beats in seconds, shared by the game and the silent desk animation.
+export const coachTiming={
+  heart:{seconds:.95,hits:[.19]},
+  gift:{seconds:.9,hits:[.16,.39]},
+  cheer:{seconds:1.55},
+  chat:{seconds:.78,hits:[.24,.39,.54]},
+  reply:{seconds:1.5,hits:[.24,.39,.54,.69,.84,1.09]},
+  drink:{seconds:2.6}
+};

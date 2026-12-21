@@ -19,6 +19,9 @@ export class FlvRelay {
   #bytesIn = 0;
   #tags = 0;
   #error = null;
+  #videoTimestamp = null;
+
+  get videoTimestamp() { return this.#videoTimestamp; }
 
   push(buffer) {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('Expected an FLV Buffer');
@@ -82,6 +85,7 @@ export class FlvRelay {
     this.#pending = empty;
     this.#header = this.#metadata = this.#videoConfig = this.#audioConfig = undefined;
     this.#hasVideo = false;
+    this.#videoTimestamp = null;
     this.#clearGop();
     this.#bytesIn = this.#tags = 0;
     this.#error = null;
@@ -113,6 +117,14 @@ export class FlvRelay {
     const audioData = audio && (!aac || (payloadSize >= 2 && tag[12] === 1));
     const videoData = video && (!avc || (payloadSize >= 2 && tag[12] === 1));
     const keyframe = videoData && (tag[11] >>> 4) === 1 && (!avc || this.#videoConfig);
+
+    // H.264 configuration, audio and replaying an old tag cannot prove
+    // video is advancing. FLV stores its high timestamp byte separately.
+    if (videoData && avc && payloadSize > 5 && this.#videoConfig && (keyframe || this.#gop.length)) {
+      const stamp = tag.readUIntBE(4, 3) + tag[7] * 0x1000000;
+      const delta = (stamp - this.#videoTimestamp) >>> 0;
+      if (this.#videoTimestamp === null || (delta > 0 && delta < 0x80000000)) this.#videoTimestamp = stamp;
+    }
 
     if (type === 18 && tag.length <= maxConfigBytes) this.#metadata = tag;
     if (avcConfig && tag.length <= maxConfigBytes) {
