@@ -74,6 +74,15 @@ const defaultHints=[
   ['发「小熊跳一下」','随机一只小熊跳起来～'],
   ['双击屏幕点赞','和大家一起玩吧！'],
 ];
+export const hintIndex=t=>Math.floor(t/5)%defaultHints.length;
+
+function drawHint(c,t){
+  const [title,hint]=defaultHints[hintIndex(t)];
+  box(c,153,327,234,51,19,paper,green,1.8,2);
+  text(c,title,270,342,19,217,green,900);
+  text(c,hint,270,364,19,217,red,900);
+}
+
 export const activityCue=s=>ready(s)&&!s.host.poll&&!s.host.reviewGifts?s.activity:null;
 export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
 // The roster is always on the infield. Only its status changes. A live
@@ -84,37 +93,8 @@ export function giftHeading(s){
 }
 
 export function hostBanners(c,s,t){
-  const live=ready(s);
-  const item=s.host?.feedback;
-  const cue=activityCue(s);
-  box(c,153,327,234,51,19,item&&live?'#fff1bd':paper,live?green:'#b25b40',1.8,2);
-  if(!live){
-    text(c,hostStatus(s),270,342,18,217,red);
-    text(c,'暂勿送礼',270,364,16,215,ink);
-    return;
-  }
-  if(item?.kind==='coach' && item.decision){
-    const {slow,normal,fast,total,choice,tied}=item.decision;
-    text(c,total?'慢 '+slow+' · 常 '+normal+' · 快 '+fast:'本轮无人投票',270,342,17,214,ink);
-    const result=!total?'维持原速':tied?'平票 · 维持原速':'共 '+total+' 票 · '+choice;
-    text(c,result,270,364,18,214,green,900);
-  }else if(item?.text){
-    receipt(c,item,270,352,218,43,18);
-  }else if(s.host.poll){
-    text(c,'下一段怎么跑？',270,342,18.5,214,green,900);
-    text(c,'票多生效 · 平票维持原速',270,364,16.5,214,ink);
-  }else if(cue?.title&&cue.hint){
-    text(c,cue.title,270,342,18,217,green,900);
-    text(c,cue.hint,270,364,16.8,217,red,900);
-  }else if(canJoin(s)){
-    const [title,hint]=defaultHints[Math.floor(t/5)%defaultHints.length];
-    text(c,title,270,342,19,217,green,900);
-    text(c,hint,270,364,19,217,red,900);
-  }else{
-    text(c,signUp(s),270,342,19.2,217,red,900);
-    const hint=atStart(s)?'热身结束自动开跑':'弹幕可换天气';
-    text(c,hint,270,364,16.8,215,green);
-  }
+  drawHint(c,t);
+  if(!ready(s))return;
   const chips=atStart(s)?[[193,'起跑线'],[347,'热身中']]:
     s.host.poll?[[193,'投票中'],[347,s.host.pollSeconds?'剩 '+s.host.pollSeconds+' 秒':'可改票']]:[[193,'当前步速'],[347,speeds[s.host.pace]??speeds.normal]];
   for(const [x,label] of chips){

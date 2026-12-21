@@ -1,6 +1,6 @@
 import {giftImages} from './gifts.mjs';
 import {coachDesk} from './coach.mjs';
-import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,speeds,photoResult,waterCup,activityCue} from './host-display.mjs';
+import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,hintIndex,speeds,photoResult,waterCup,activityCue} from './host-display.mjs';
 import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
@@ -468,10 +468,12 @@ export function renderer(canvas) {
     }
     return courses.get(id);
   }
-  let photoImage,lastPhoto,card,cardKey;
-  // The connected menu is static between hints or incoming actions. Keep
-  // a small transparent crop separate from the weather and the moving coach.
-  function drawMenu(s,t) {
+  let photoImage,lastPhoto,card,cardKey,hintStart;
+  function drawMenu(s) {
+    // Keep the three hints rotating even when the simulation clock is paused.
+    const now=performance.now();
+    hintStart??=now;
+    const t=(now-hintStart)/1000;
     if (!s.source?.connected || !gifts.every(g=>icons[g.icon].naturalWidth)) {
       cardKey=undefined;
       return menu(c,s,t);
@@ -483,9 +485,8 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const h=s.host;
-    const key=[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.pace,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
-      !!h?.poll,h?.pollSeconds,h?.feedback?.seq,h?.feedback?.text,s.activity?.title,s.activity?.hint,
-      Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|');
+    const key=[hintIndex(t),atStart(s),ready(s),h?.pace,!!h?.poll,h?.pollSeconds,
+      giftsActive(s),giftHeading(s)].join('|');
     if (key!==cardKey) {
       card.clearRect(140,318,260,398);
       menu(card,s,t);
@@ -499,6 +500,7 @@ export function renderer(canvas) {
     if(s.round!==lastRound || t<lastTime) { slots.clear();cardKey=undefined; }
     lastRound=s.round;lastTime=t;
     if(s.photoUntil>s.now && s.album) {
+      hintStart=undefined;
       if(lastPhoto!==s.album.round) {photoImage=portrait(s.album);lastPhoto=s.album.round;}
       paintAlbum(c,photoImage);
       paintShade(c,'photo');
@@ -521,7 +523,7 @@ export function renderer(canvas) {
     const waiting=atStart(s);
     const travel=waiting?0:s.distance+Math.max(0,t-s.now)/LAP*(s.host?.paceFactor??1);
     c.save();playSpace(c);
-    drawMenu(s,t);
+    drawMenu(s);
     if(waiting)drawTeam(c,startingLine(s),t,PACER_ROW/20,slots,paintRunner);
     else drawTeam(c,s,t,s.front+travel-s.distance,slots,paintRunner);
     c.restore();
