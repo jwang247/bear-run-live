@@ -70,13 +70,19 @@ export class HostSession {
       this.notices.check=this.notices.chat=this.notices.unclear=0;
     }else if(action==='mic' && typeof value==='boolean'){
       this.mic=value;
-      if(value)g.coach.speaking();
+      if(value){g.coach.speaking();g.activities.reset();}
+    }else if(action==='seek'){
+      if(!g.activities.hostQuestion(g))return no('stale');
+    }else if(action==='guide'&&typeof value==='boolean'){
+      g.activities.enabled=value;
+      g.activities.reset();
     }else if(action==='gifts' && !this.manual && typeof value==='boolean'){
       this.gifts=value;
     }else if(action==='depart'){
       if(!g.lobby)return no('stale');
       return g.depart('host');
     }else if(action==='poll' && g.phase==='race' && !this.poll){
+      g.activities.reset();
       this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
     }else if(action==='pace' && g.phase==='race' && Object.hasOwn(pace,value)){
       const poll=this.poll;
@@ -105,6 +111,7 @@ export class HostSession {
     this.resetDisplay();
   }
   resetDisplay(){
+    this.game.activities.reset();
     this.game.coach.reset();
     this.poll=null;
     this.skipped+=this.queue.length+(this.batch?.count??0);
@@ -167,6 +174,6 @@ export class HostSession {
     const {ready,manual,mic,gifts,pace,reason,current}=this;
     const poll=this.poll?{...this.poll.result}:null;
     return {ready,manual,mic,caution:this.caution,gifts:ready && !manual && gifts,reviewGifts:this.notices.unclear>0,
-      pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
+      guide:this.game.activities.enabled,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
   }
 }

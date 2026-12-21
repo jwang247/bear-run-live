@@ -135,7 +135,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
     const previousPace=h.pace,closingPoll=!!h.poll;
     const result=h.control(action,value);
-    if(result.ok && !result.ignored && (['depart','poll'].includes(action) ||
+    if(result.ok && !result.ignored && (['depart','poll','seek'].includes(action) ||
         (action==='pace'&&(previousPace!==h.pace||closingPoll))))acted();
     return result;
   }

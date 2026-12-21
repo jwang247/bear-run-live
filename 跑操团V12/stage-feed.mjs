@@ -457,8 +457,14 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       director.guard();
       const active=activeStage();
       // A transport recovery alone must never resume a hosted round.
-      if(active)team.tick(Math.min(.25,(current-previous)/1000));
+      const dt=Math.min(.25,(current-previous)/1000);
+      if(active)team.tick(dt);
       narrator.tick();
+      if(active){
+        const quiet=!narrator.current&&!narrator.prepared&&!narrator.job&&!narrator.pending.length;
+        team.activities.advance(team,dt,quiet);
+        narrator.guide();
+      }
       previous = current;
       // Snapshot the exact instant advanced by the game, never a stale tick
       // from a second, independently drifting interval.

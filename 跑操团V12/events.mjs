@@ -133,12 +133,23 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       interaction[value.type==='gift'?'gifts':'comments']++;
       lastHandledAt=clock();
       if(value.type==='chat')game.coach.react('chat');
-    }else if(!['duplicate','unchanged_combo','chat_off','silent'].includes(ignored))interaction.ignored++;
+    }else if(!['duplicate','unchanged_combo','silent'].includes(ignored))interaction.ignored++;
+    if(ok&&!['duplicate','unchanged_combo','silent'].includes(ignored) && result.body.intent!=='play')game.activities.heard();
     return result;
   }
 
   function hostedReply(command,text,special) {
     const {uid,name}=command;
+    if(special?.action==='play'||text==='一二'||text==='布布'){
+      const message=game.activities.respond(game,special?.cheer?special.cheer+'加油':text);
+      if(message){
+        feedback(game,command,message);
+        if(!game.photo&&!game.host.mic&&!game.host.caution&&!game.host.notices.unclear){
+          notify({fact:'freePlay',roomAnswer:message,short:true});
+        }
+        return success({intent:'play'});
+      }
+    }
     if(special?.action==='retired'){
       feedback(game,command,game.photo?'正在合影。':'操场上可以发「我在」查队。','help');
       return success({ignored:'retired_command'});
@@ -164,10 +175,24 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         (conversationKey || (!special && !intent))){
       const message=singleMessage(text);
       if(message){
-        const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line));
+        const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line),uid);
         if(accepted===true)return success({intent:'singleChat'});
-        if(accepted===false)return success({ignored:'chat_busy'});
-        if(!special && !intent && !game.host.manual)return success({ignored:'chat_off'});
+        if(accepted===false){
+          // An occupied voice queue must not silence an on-topic local
+          // response. A repeated cloud request still remains suppressed.
+          if(conversationKey){
+            const line=nextTalk(game,conversationKey);
+            if(line){
+              feedback(game,command,line);
+              return success({intent:conversationKey});
+            }
+          }
+          return success({ignored:'chat_busy'});
+        }
+        if(!special && !intent && !game.host.manual){
+          game.host.attention('chat');
+          return success({ignored:'chat_off'});
+        }
       }
     }
     if(!special && !intent)return fail(422,'unsupported_command');
@@ -294,7 +319,11 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
     }
     const effect=conversation && command.type==='gift' && giftRule(command.gift);
-    if (effect) {
+    if(conversation && command.type==='gift' && !effect){
+      // The local voice can welcome a runner without exposing or
+      // guessing the label of a non-menu gift.
+      notify({topic:'arrive'},{ordinary:true,name,uid,count:command.count,queued,returning});
+    }else if (effect) {
       const {topic}=effect;
       // Only the local narrator sees the nickname and the opaque dedup key.
       // Keep the model-facing topic an enum, even for repeated gifts.

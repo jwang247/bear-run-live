@@ -31,7 +31,7 @@ function locate(g,uid){
   const next=reservation(g,uid);
   if(next && (g.photo||!player))return next;
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，未查到你的席位':'合影中，未查到你的下一场席位';
-  if(!player)return '未查到你的队员或排队记录';
+  if(!player)return '未查到你的队员或排队记录，发「跳」也能玩';
   player.highlight=g.now+5;
   if(g.lobby){
     g.lobby.locateId=player.id;
@@ -73,7 +73,7 @@ const starting=room=>'小熊正在热身，'+Math.ceil(room.remaining)+'秒后�
 function commands(g){
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'正在合影，发「我在」查下一场席位。';
   if(g.host.poll)return '发「慢走」「常速」或「加速」，可改票。';
-  return '发「我在」查队，发「累了」补水。';
+  return g.players.length?'发「我在」查队，发「累了」补水。':'发「跳」让熊起跳，发「找找」找图标。';
 }
 
 function giftUnavailable(g){
@@ -115,7 +115,7 @@ function help(g,intent,uid) {
       return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
         ?'弹幕不能排队，实收的任意礼物排到下一场。'
         :'弹幕不能入队，实际收到任意礼物就能加入跑操。');
-    case 'freePlay':return '弹幕不能入队，跑操时可以免费投天气票。';
+    case 'freePlay':return photo?commands(g):'弹幕不能入队，发「跳」或「找找」都能免费玩。';
     case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
       if(mutedGift)return '礼物互动未开启，先别重复送，找主持核实。';
@@ -124,7 +124,7 @@ function help(g,intent,uid) {
     case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'下一场已有'+g.waitingList().size+'位排队。');
     case 'duration':return '跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
     case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
-    case 'count':return '本场'+count+'位观众，最多'+LIMIT+'人。';
+    case 'count':return '本场'+count+'位观众入队，最多'+LIMIT+'人。';
     case 'lapCount':return room?starting(room):photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
     case 'lapDuration':return '教练可以调节步速，每圈用时会变。';
     case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
@@ -139,7 +139,12 @@ function help(g,intent,uid) {
     case 'repeatHeart':return '已入队再收小心心只打卡，不重复入队。';
     case 'holdYi':return '「天鹅之梦」牵一二，下一位可接棒。';
     case 'holdBu':return '「送你花花」牵布布，下一位可接棒。';
-    case 'previousRace':return g.previousRace?'上场有'+g.previousRace.count+'名队员，跑完'+g.previousRace.laps+'圈。':'首场合影后才能回顾哦。';
+    case 'previousRace':{
+      const p=g.previousRace;
+      if(!p)return '首场合影后才能回顾哦。';
+      const activity=p.jumps?'，跳了'+p.jumps+'次':p.weatherPicks?'，换了'+p.weatherPicks+'次天气':'';
+      return '上场有'+p.count+'名队员，跑完'+p.laps+'圈'+activity+'。';
+    }
     case 'reset':return '合影后重新组队，发「我在」查队。';
     default:return localLine(intent,state);
   }
@@ -165,7 +170,10 @@ export function answer(g,cmd,action,intent,notify){
       if(room)room.drinkUntil=room.time+4;
       else{
         const p=g.ids.get(uid)??g.players[Math.floor(Math.random()*g.players.length)];
-        if(!p)return reply('还没有观众入队，暂时无法递水。');
+        if(!p){
+          g.coachDrinkUntil=g.now+4;
+          return reply('给布布递杯水，歇一歇吧！','chat');
+        }
         p.drinkUntil=g.now+4;
         p.highlight=g.now+4;
       }
@@ -179,6 +187,8 @@ export function answer(g,cmd,action,intent,notify){
       '提问时已跑'+Math.floor(g.elapsed)+'秒，还剩'+Math.ceil(ROUND-g.elapsed)+'秒。');
     case 'timeLeft':intent='time';break;
     case 'commands':return reply(commands(g));
+    case 'seekHelp':return reply(g.photo?commands(g):'发「找找」，看图标跟着谁，答一二或布布。','help','freePlay');
+    case 'weatherHelp':return reply(g.photo?commands(g):'不用入队，跑操时三人选同种天气就切换。','help','weather');
     case 'course':return reply('这场是'+(g.trackShape==='oval'?'椭圆':'方形')+'跑道。');
     case 'outfit':return reply(g.photo?'小熊在跑道下雪时会换上冬装。':g.weather==='snow'?'下雪啦，一二穿粉衣，布布穿蓝衣。':
       g.weather==='rain'?'下雨啦，小熊会撑伞跑。':'晴天跑操，小熊穿日常装。');
@@ -187,7 +197,8 @@ export function answer(g,cmd,action,intent,notify){
     case 'kindWords':return reply('隔空抱抱，今天也辛苦啦！','chat');
     case 'talk':return reply('你喜欢晴天跑步，还是听小雨声？','chat');
     case 'photoHelp':return reply(g.photo?commands(g):'本场已入队的小熊，跑完一起合影。','help','photoHelp');
-    case 'signup':case 'howTo':intent='join';break;
+    case 'howTo':return reply(g.host.caution?'即将暂停，暂勿送礼。':g.photo?commands(g):'发「跳」或「找找」就能玩，弹幕不能入队。','help',g.host.caution?null:'freePlay');
+    case 'signup':intent='join';break;
     case 'freePlay':intent='freePlay';break;
     case 'giftHelp':return reply(giftAdvice(g,uid,action),'help','freePlay');
     case 'waterHelp':intent='water';break;

@@ -1,5 +1,5 @@
 import {venueFor} from './venues.mjs';
-import {LIMIT} from './game.mjs';
+import {LIMIT,ROUND} from './game.mjs';
 const el=id=>document.getElementById(id);
 const failures={
   review:'请先在伴侣核对未读清的礼物，再确认处理。请勿让观众重复赠送。',
@@ -81,7 +81,7 @@ export function hostDesk(refresh){
     el('attention').hidden=closed||!(attention?.check||attention?.chat||attention?.unclear);
     el('attentionText').textContent=[
       attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
-      attention?.chat?'有 '+attention.chat+' 条闲聊未接入单句回复，请查看伴侣原评论并现场回应。':'',
+      attention?.chat?'有 '+attention.chat+' 条闲聊需要主持人接话，请查看伴侣原评论并现场回应。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
     el('hostHint').textContent=closed?'本机已停止互动。请确认直播伴侣已下播。':
@@ -141,10 +141,19 @@ export function hostDesk(refresh){
       '仅代录真实弹幕，不能代录礼物。普通聊天可在互动解说设置中开启。';
     if(simulated&&!preview)el('hostName').value='试玩小熊';
     preview=simulated;
-    const preset=h.poll?'poll':frame.phase;
+    const seeking=frame.activity?.kind==='seek';
+    const preset=h.poll?'poll':seeking?'seek':frame.phase;
+    el('guideToggle').disabled=busy||!live;
+    el('guideToggle').textContent='安静时带操 · '+(h.guide?'开':'关');
+    el('guideToggle').setAttribute('aria-pressed',String(h.guide));
+    const play=live&&!h.mic&&!h.poll&&!h.caution&&!h.reviewGifts&&frame.phase!=='photo';
+    el('poseQuestion').disabled=!play||busy||seeking||!!h.feedback||(lobby?frame.lobby.remaining:ROUND-frame.elapsed)<15;
+    el('guideStatus').textContent=!play?'带操已让位，当前由主持人控场。':
+      frame.activity?[frame.activity.title,frame.activity.hint].join('　'):
+      h.guide&&attention?.check?'先核对礼物反馈，确认后恢复自动带操。':h.guide?'空闲时小熊出题或带操，真实消息优先。发「找找」也能开题。':'自动带操已关，仍可出题或发送「找找」。';
     if(topic!==preset){
       topic=preset;
-      const words=h.poll?['慢走','常速','加速','我在']:lobby?['怎么加入','我在','你好','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['我在','我排第几','本轮口令'];
+      const words=h.poll?['慢走','常速','加速','我在']:seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳','布布加油']:frame.phase==='race'?['我在','累了','跳','找找','一二加油','还有几圈']:['我在','我排第几','本轮口令'];
       el('hostPresets').replaceChildren(...words.map(word=>{
         const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
         b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
@@ -160,6 +169,7 @@ export function hostDesk(refresh){
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
       (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请向观众说明。':'')+
       (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
+      (a?.ignored?'\n忽略或暂未回应 '+a.ignored+' 条，请结合伴侣核对':'')+
       (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+
       '\n'+(Number.isFinite(elapsed)?'上次受理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚未受理互动')+' · 本机显示回执 '+(d.receipts||0)+
       (d.grouped?' · '+d.grouped+' 条合并提示':'')+
@@ -184,7 +194,7 @@ export function hostDesk(refresh){
     if(key==='close'&&!confirm((frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
       '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
     if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
-    void act(key,key==='testSignal'?!info.director.available:['mic','gifts'].includes(key)?!frame.host[key]:b.dataset.pick);
+    void act(key,key==='testSignal'?!info.director.available:['mic','gifts','guide'].includes(key)?!frame.host[key]:b.dataset.pick);
   };
   return {frame(s){frame=s;update();},status(x){info=x;update();}};
 }

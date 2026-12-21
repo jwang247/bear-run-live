@@ -17,7 +17,7 @@ const counters=new Set(['time','count','lapCount','jumpCount']);
 const durableGifts=new Set(['小心心','墨镜','闪耀星辰']);
 const sky={skySnow:'snow',skySun:'sun',skyRain:'rain'};
 const phase=g=>g.elapsed<12?'start':g.elapsed>=ROUND-14?'end':'running';
-const secondsLeft=g=>Math.max(0,ROUND-g.elapsed);
+const secondsLeft=g=>Math.max(0,g.lobby?.remaining??(ROUND-g.elapsed));
 export class Commentary {
   constructor({game,connected,now=Date.now,api=new Companion(),voice=new LocalVoice()}){
     Object.assign(this,{game,connected,now,api,voice});
@@ -60,6 +60,8 @@ export class Commentary {
   }
   valid(token){
     const g=this.game;
+    if(token.guide && (token.guide!==g.activities.active || !token.guide.voice ||
+       g.host.caution||g.host.notices.unclear||g.host.poll||g.host.current))return false;
     return !token.expired && this.mode!=='off' && !this.blocked() &&
       !g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
       g.round===token.round &&
@@ -112,7 +114,7 @@ export class Commentary {
           p.publish(line.text);
         }else if(!p.gift && !line.fact && !p.captionOnly)this.variety.note(line.text);
         if(!p.gift && isConversationTopic(p.topic))this.memory.note(g,p.topic);
-        this.current={round:p.round,room:p.room,venue:p.venue,sky:p.sky,tag:p.tag,line,bytes:p.bytes,until:now+line.seconds*1000+420};
+        this.current={round:p.round,room:p.room,venue:p.venue,sky:p.sky,tag:p.tag,line,bytes:p.bytes,guide:p.guide,until:now+line.seconds*1000+420};
         // Animate only on publication. Expired jobs, gift thanks and ambient
         // scene narration never look like a chat response.
         if(!p.gift && (p.single || (line.kind==='ai' && p.topic!=='scene')))g.coach?.react('reply');
@@ -154,7 +156,7 @@ export class Commentary {
   }
   // Only an explicitly selected chat desk offers viewer text. Keep a tiny
   // live queue, discard late answers, and never include a prior exchange.
-  single(message,key,publish){
+  single(message,key,publish,uid=''){
     if(this.mode!=='chat'||!this.game.trackOnly)return;
     const g=this.game,now=this.now();
     const discard=(handoff=false)=>{
@@ -164,8 +166,8 @@ export class Commentary {
       return false;
     };
     if(!message||singleMessage(message)!==message||typeof publish!=='function'||
-       this.blocked()||g.photo||secondsLeft(g)<2)return discard(true);
-    const tag=g.round+':chat:'+createHash('sha256').update(message).digest('hex');
+       this.blocked()||g.photo||secondsLeft(g)<(g.lobby?4:2))return discard(true);
+    const tag=g.round+':chat:'+createHash('sha256').update(JSON.stringify([uid,message])).digest('hex');
     for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
     if(this.recent.has(tag)||this.job?.tag===tag||this.prepared?.tag===tag||
        this.current?.tag===tag||this.pending.some(j=>j.tag===tag))return discard();
@@ -176,6 +178,17 @@ export class Commentary {
       since:now,until:now+14500});
     this.tick();
     return true;
+  }
+  // A game instruction never consumes a chat slot or goes to the cloud.
+  // The exact active card must still be visible when its audio arrives.
+  guide(){
+    const g=this.game,a=g.activities?.active;
+    if(!a?.voice||a.offered||a.age>1||!speechText(a.voice)||this.mode==='off'||
+       this.blocked()||g.host.current||g.host.caution||g.host.poll||g.host.notices.unclear||
+       this.current||this.job||this.prepared||this.pending.length)return;
+    a.offered=true;
+    this.start({guide:a,round:g.round,room:!!g.lobby,tag:'activity',
+      since:this.now(),until:this.now()+4300});
   }
   cue(input,gift){
     const {topic,fact}=input??{},g=this.game;
@@ -199,7 +212,7 @@ export class Commentary {
     // but require different responses. Suppress only identical fixed lines.
     const tag=gift ? [round,reserved?'reservation':g.lobby||queued?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
       : round+(g.lobby?':room:':':cue:')+(roomAnswer||fact||topic||trackLine);
-    const lifetime=gift?.greet?8500:gift ? 22000+(queued?(PHOTO+2)*1000:0) : useful && !sky[topic]?22000:10500;
+    const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:gift ? 22000+(queued?(PHOTO+2)*1000:0) : useful && !sky[topic]?22000:10500;
     const job={round,room:!!g.lobby,queued,tag,topic,fact,roomAnswer,venue:queued||g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
       trackLine,focus,reserved,since:now,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
@@ -256,7 +269,9 @@ export class Commentary {
     const immediate=!gift && !roomAnswer && counters.has(fact);
     let captionOnly=false;
     let answer;
-    if(job.single){
+    if(job.guide){
+      answer={text:job.guide.voice,source:'local'};
+    }else if(job.single){
       const message=job.message;
       delete job.message;
       job.cancel=new AbortController();
@@ -270,9 +285,15 @@ export class Commentary {
         answer=reply;
       }else{
         this.stats.reason=reply?.reason??(reply?.error?'rate':'invalid');
-        const local=oneSentence(nextTalk(g,job.key))||'小熊这次没听明白呀。';
+        const local=oneSentence(nextTalk(g,job.key))||nextTalk(g,'askHost');
+        if(!job.key)g.host.attention('chat');
         answer={text:local,source:'local'};
       }
+    }else if(gift?.ordinary){
+      const {display,voice}=publicName(gift.name);
+      const line=job.reserved?'下一场已为你留位。':gift.returning?'跑操打卡成功！':
+        ['欢迎加入跑操！','小熊已经入队啦！','找到你的小熊了吗？'][this.variety.index('ordinary',3)];
+      answer={text:display+'，'+line,spoken:voice+'，'+line,source:'local'};
     }else if(job.reserved){
       const {display,voice}=publicName(gift.name);
       const line=who=>(job.units?'':who+'，')+gift.gift+'已排到下一场。';
@@ -310,7 +331,7 @@ export class Commentary {
     // Keep its immediate visual response, and try the wider topic library.
     const repeat=job.trackLine && answer.source==='local' && this.variety.seen(answer.text);
     if(repeat && !topic){this.stats.discarded++;return;}
-    if(!gift && !job.single && !immediate && !roomAnswer && (!job.trackLine || repeat) && answer.source==='local'){
+    if(!gift && !job.single && !job.guide && !immediate && !roomAnswer && (!job.trackLine || repeat) && answer.source==='local'){
       const relevant=fact ? rules : venueOptions(g.venue,topic,phase(g));
       let options=[...relevant,answer.text,...replyOptions({topic,fact},context())];
       if(rules.length || (personalized && topic==='scene'))options=relevant;

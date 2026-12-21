@@ -1,6 +1,6 @@
 import {giftImages} from './gifts.mjs';
 import {coachDesk} from './coach.mjs';
-import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,speeds,photoResult,waterCup} from './host-display.mjs';
+import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,speeds,photoResult,waterCup,activityCue} from './host-display.mjs';
 import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
@@ -68,7 +68,8 @@ export function header(c,s,progress,time) {
     text(c,live?'距离开跑':'倒计时暂停',416.5,185,13,96,'#ffe99e',900);
     text(c,clock(seconds),416.5,205,24,98,'#fffdf4',900);
     text(c,'第 '+s.round+' 场',93,206,13.6,57,forest);
-    text(c,giftsActive(s)?'原地热身中 · 到点自动开跑':signUp(s),237,206,14.5,219,'#9f3046',900);
+    const warmHint=Math.floor(s.lobby.time/6)%2?'发「跳」或「找找」就能玩':'原地热身中 · 到点自动开跑';
+    text(c,giftsActive(s)?warmHint:signUp(s),237,206,14.5,219,'#9f3046',900);
     return;
   }
   box(c,386,181,84,23,11,v.ink);
@@ -141,6 +142,53 @@ function skyIcon(c,key,x,y) {
       if(!sun){c.moveTo(-2.5,5);c.lineTo(0,7);c.lineTo(2.5,5);}
       c.stroke();c.rotate(TAU/rays);
     }
+  }
+  c.restore();
+}
+
+// A moving picture clue, distinct from the purple stars on system name tags.
+// Stay inside the phone scoreboard, ballot and infield, even during a jump.
+const clues={star:'#9a5106',heart:'#c43862',sun:'#d56b08',flower:'#8a3cac'};
+function drawClue(c,cue,anchor,obstacles){
+  if(!anchor||!cue||!Object.hasOwn(clues,cue.mark))return;
+  const {mark,age}=cue,ink=clues[mark],beat=Math.sin((age||0)*6);
+  const {x,y,dir}=anchor;
+  for(const x of [193,347])obstacles.push({x,y:413.5,w:76,h:27,weight:12});
+  let best,penalty=Infinity;
+  for(const [dx,dy] of [[dir*41,0],[-dir*41,0],[0,-26],[dir*28,-24],[-dir*28,-24]]){
+    const cx=clamp(x+dx,18,W-18),cy=clamp(y+dy,161,870);
+    let cost=Math.abs(cx-x-dx)+Math.abs(cy-y-dy);
+    for(const o of obstacles){
+      const w=15+o.w/2-Math.abs(o.x-cx),h=16+o.h/2-Math.abs(o.y-cy);
+      if(w>0&&h>0)cost+=w*h*(o.weight??1);
+    }
+    if(cost<penalty){best={x:cx,y:cy,w:30,h:32,weight:18};penalty=cost;}
+    if(!cost)break;
+  }
+  obstacles.push(best);
+  c.save();c.translate(best.x,best.y+beat*1.8);
+  oval(c,0,0,16+beat,16+beat,'#fff49d88');
+  oval(c,0,0,13.5,13.5,ink);
+  oval(c,0,0,12,12,'#fffdf4');
+  c.lineJoin='round';c.lineWidth=1.4;c.strokeStyle=ink;
+  if(mark==='sun')skyIcon(c,'sun',0,0);
+  else if(mark==='flower'){
+    for(let i=0;i<5;i++){
+      oval(c,0,-6,3.5,4.5,'#cd75ef');c.stroke();c.rotate(TAU/5);
+    }
+    oval(c,0,0,3.8,3.8,'#ffd751');c.stroke();
+  }else{
+    c.beginPath();
+    if(mark==='heart'){
+      c.moveTo(0,9);c.bezierCurveTo(-19,-4,-6,-13,0,-6);
+      c.bezierCurveTo(6,-13,19,-4,0,9);
+    }else{
+      for(let i=0;i<10;i++){
+        const a=i*TAU/10,r=i%2?5:10.8;
+        c.lineTo(r*Math.sin(a),-r*Math.cos(a));
+      }
+    }
+    c.closePath();c.fillStyle=mark==='star'?'#ffcc29':'#ff678c';c.fill();c.stroke();
   }
   c.restore();
 }
@@ -290,7 +338,7 @@ export function cast(s,front,t,slots,order) {
   return result;
 }
 
-function drawTeam(c,s,t,front,slots,paintRunner) {
+export function drawTeam(c,s,t,front,slots,paintRunner) {
   const warmup=atStart(s)&&ready(s);
   const order=runningOrder(s);
   const group=cast(s,front,t,slots,order);
@@ -307,7 +355,9 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   const crowded=group.filter(a=>a.vortex).length>5;
   ground(c,midX,teacherY,63);
   drawBear(c,midX,teacherY,63,{pose:'coach',time:t,dir:1,warmup});
-  if(warmup&&s.lobby.drinkUntil>t)waterCup(c,midX+20,teacherY+11,t,1.12);
+  if(ready(s)&&(atStart(s)?s.lobby.drinkUntil:s.coachDrinkUntil)>t)waterCup(c,midX+20,teacherY+11,t,1.12);
+  const cue=activityCue(s);
+  let anchor;
   for(const a of group)if(!atStart(s)&&a.p.mate && a.p.pacer){
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
@@ -321,6 +371,8 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     const {p,x,y,size,dir,pose,progress,high,isLeader}=a;
     if(a.feature){
       drawFeature(c,a,t);
+      if(a.feature==='hug'&&cue?.target<0&&s.effects.some(e=>e.id===p.id&&e.kind==='hug'&&
+          e.partner===cue.target&&e.at<=t&&t<e.until))anchor={x:x+dir*12,y:y-25,dir};
       obstacles.push({x,y,w:a.half*2,h:a.h*2,weight:6});
       tags.push({id:p.id,name:a.partner?p.name+' ♥ '+a.partner.name:p.name,
         x,top:y-a.h-2,bottom:y+a.h+2,high:true,leader:false});
@@ -347,6 +399,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
       const beside=atStart(s)&&a.hop;
       const cy=beside?Math.max(158,top-10):top-10;
       const cx=clamp(beside?x+50:x,28,W-28);
+      if(cue?.target===p.id)anchor={x:cx,y:cy,dir};
       obstacles.push({x:cx,y:cy,w:50,h:18});
       box(c,cx-25,cy-9,50,18,8,p.white?'#fff0f2':'#ffedb6',p.white?'#ce5465':'#ab5b22',1.2,1.5);
       paw(c,cx-15,cy,11,p.white?'#c44158':'#9d4d18');
@@ -356,6 +409,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     }
   }
   drawJets(c,jets,t);
+  drawClue(c,cue,anchor,obstacles);
   drawBadges(c,tags,obstacles);
 }
 
@@ -367,10 +421,13 @@ export function portrait(album) {
   box(c,23,52,494,856,30,'#fffdf4df','#fff',5,9);
   text(c,(album.venue?venueFor(album.venue).name:'一二布布')+' · 毕业合照',270,117,34,410,forest,900);
   const recap=Number.isInteger(album.laps) ?
-    '第 '+round+' 场  ·  '+players.length+' 位队员  ·  跑完 '+album.laps+' 圈'+
-      (album.jumps?'  ·  跳跃 '+album.jumps+' 次':album.weatherPicks?'  ·  选天气 '+album.weatherPicks+' 次':'') :
+    '第 '+round+' 场  ·  '+players.length+' 位队员  ·  跑完 '+album.laps+' 圈' :
     '第 '+round+' 场    /    '+players.length+' 位小伙伴';
-  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,162,19,420,'#718056');
+  const stats=[];
+  if(Number.isInteger(album.jumps)&&album.jumps>0)stats.push('跳跃 '+album.jumps+' 次');
+  if(Number.isInteger(album.weatherPicks)&&album.weatherPicks>0)stats.push('选天气 '+album.weatherPicks+' 次');
+  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,stats.length?154:162,19,420,'#718056');
+  if(stats.length)text(c,stats.join('  ·  '),270,180,17,420,forest,900);
   // Give a first-time or small team a proper close-up without inserting
   // extra runners into the real participants' graduation picture.
   const small=players.length<=4;
@@ -427,7 +484,8 @@ export function renderer(canvas) {
     }
     const h=s.host;
     const key=[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
-      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|');
+      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,s.activity?.title,s.activity?.hint,
+      Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|');
     if (key!==cardKey) {
       card.clearRect(140,318,260,398);
       menu(card,s,t);

@@ -1,4 +1,5 @@
 import {HostSession} from './host.mjs';
+import {TrackActivity} from './track-activity.mjs';
 import {CoachEvents} from './coach-events.mjs';
 import {Game,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
@@ -17,10 +18,13 @@ export class LobbyGame extends Game {
     this.trackOnly=true;
     this.host=new HostSession(this);
     this.coach=new CoachEvents(this);
+    this.activities=new TrackActivity();
     this.random=random;
     this.prepareTrack();
   }
   prepareTrack(){
+    this.coachDrinkUntil=0;
+    this.activities.reset();
     this.venue=nextVenue(this.venue,this.random);
     this.trackShape=this.random()<.5?'oval':'square';
     this.weatherMode='auto';
@@ -96,6 +100,7 @@ export class LobbyGame extends Game {
   }
   snapshot(){
     return {...super.snapshot(),...this.roomInfo(),hosted:true,host:this.host.snapshot(),coach:this.coach.snapshot(),
+      activity:this.activities.view(this),coachDrinkUntil:this.coachDrinkUntil,
       lobby:this.lobby?{...this.lobby}:null};
   }
 }

@@ -82,7 +82,12 @@ test('普通礼物只入队或打卡，不替换已登记的动作，不冒充�
   assert.equal(gift('纸飞机','小雨',{comboId:'a',count:2}).ignored,'unchanged_combo');
   assert.equal(gift('纸飞机','小雨',{comboId:'a',count:3}).action.count,1);
   assert.match(latest(),/跑操打卡/);
-  assert.equal(cues.length,before);
+  assert.ok(cues.length>before);
+  for(const {cue,local} of cues.slice(before)){
+    assert.deepEqual(cue,{topic:'arrive'});
+    assert.equal(local.ordinary,true);
+    assert.equal(local.gift,undefined);
+  }
   assert.equal(api.summary().hearts.received,0);
   assert.ok(gift('墨镜').ok);
   const registered=structuredClone(g.effects);
@@ -197,7 +202,7 @@ test('候跑直接显示操场；旧活动、点赞和选场不再改变状态�
   assert.equal(g.lobby.hello,undefined);
   assert.equal(cues.length,1);
   assert.equal(cues[0].local.greet,true);
-  chat('本轮口令');assert.match(latest(),/我在.*累了/);
+  chat('本轮口令');assert.match(latest(),/跳.*找找/);
   chat('一二一');assert.ok(g.lobby.hop);
   assert.equal(chat('小熊跳一下').ignored,'jump_busy');assert.match(latest(),/落地/);
   chat('累了');assert.ok(g.lobby.drinkUntil>g.lobby.time);

@@ -6,6 +6,9 @@ const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
 const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
 const metadata=/^(?:\d{1,2}:\d{2}(?::\d{2})?|(?:粉丝团|粉丝|等级|Lv\.?|LV\.?)\s*\d{1,3}|房管|管理员|主播|铁粉|粉丝牌|直播间管理员)$/u;
+// Some clients expose activity notices as a sender followed by a status.
+// Only discard exact, unpunctuated notices. A real question stays in chat.
+const activityNotice=/^(?:(?:给主播|为主播)?(?:点?赞了(?:主播)?|点了(?:\d{1,8})?个?赞)|加入了(?:主播的?)?粉丝团|点亮了(?:粉丝团)?灯牌|进入了?直播间|关注了主播)$/u;
 function panelName(value) {
   const name=cleanNickname(value);
   return name && !ignored.test(name) && !/[:：\r\n]/u.test(name)?name:'';
@@ -150,6 +153,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
     }
     name=panelName(name); text=cleanChatText(text);
     if(!name || silentComment(text))return;
+    if(!colon && activityNotice.test(text.replace(/\s+/gu,'')))return;
     // A gift notice split across the name and comment is never a command.
     // A genuine question about a missed gift may only become a fixed reply.
     if(conversation && giftLine.test(comment) && classify(text)!=='missing'){
@@ -221,8 +225,14 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         // Same-second row ordinals shift as comments scroll. Never turn an old
         // chat command into a fresh event just because a preceding row vanished.
         const stableChat=action.type==='chat' && (conversation || action.text===JUMP_TEXT);
+        // The Mac reader may expose a standalone wall clock but no row
+        // key. A real timestamp can disambiguate two identical commands.
+        // Never infer a timestamp from our scan time or from a gift.
+        const visible=stableChat&&row.structured===true&&row.parts.length>=3&&
+          /^(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d$/u.test(clean(row.parts[0]));
         const rowKey=stableChat && typeof row.key==='string'
-          ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1') : row.key;
+          ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1')
+          : visible?'time:'+clean(row.parts[0]):row.key;
         const key=hash([row.area,ref ? 'node:'+ref : rowKey||('similar-'+nth),fingerprint].join('|'));
         const item={key,ref,action,fingerprint,fallback:!ref&&!row.key,stamp:row.key};
         items.push(item);

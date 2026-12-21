@@ -10,7 +10,7 @@ import {runningOrder} from './gameplay/field.mjs';
 globalThis.Image=class {};
 globalThis.Path2D=class {};
 after(()=>{delete globalThis.Path2D});
-const {liveNotice,menu,forecast,cast,header,startingLine}=await import('./gameplay/paint.mjs');
+const {liveNotice,menu,forecast,cast,header,startingLine,portrait,drawTeam}=await import('./gameplay/paint.mjs');
 delete globalThis.Image;
 
 function state(){
@@ -350,4 +350,83 @@ test('正式画面直接标明五只陪跑熊的身份，昵称碰撞只改系�
   assert.equal(labels(preview).length,5);
   assert.notDeepEqual(labels(preview),names);
   assert.notDeepEqual(labels(preview),labels({...preview,round:2}));
+});
+
+const seek={kind:'seek',title:'找一找，谁带着小星星？',hint:'发「一二」或「布布」',target:-1,mark:'star',age:1};
+test('互动复用气泡，礼物回执、投票、警告优先，固定礼物表和原有入队说明不丢失',()=>{
+  const s=state();
+  s.host.gifts=true;
+  const slots=fixedList(board(s));
+  for(const show of [meter,board]){
+    const active={...s,activity:seek};
+    assert.ok(show(active).text.includes(seek.title+seek.hint));
+    assert.deepEqual(fixedList(show(active)),slots);
+    assert.match(show(s).text,/任意礼物都可以加入跑操哦！/);
+    for(const [flags,priority] of [[{feedback:{text:'小树入队啦',kind:'gift'}},'小树入队啦'],
+      [{poll:{}},'下一段怎么跑'],[{caution:true},'即将暂停'],[{reviewGifts:true},'礼物核对中'],[{ready:false},'暂勿送礼']]){
+      const frame=show({...active,host:{...s.host,...flags}});
+      assert.ok(frame.text.includes(priority));
+      assert.ok(!frame.text.includes(seek.title));
+      assert.deepEqual(fixedList(frame),slots);
+    }
+  }
+  for(const gifts of [true,false]){
+    const solo={...race(s),players:[],host:{...s.host,gifts}};
+    const loop=[0,5,10,15].map(t=>capture(c=>menu(c,solo,t)).text).join('');
+    assert.match(loop,/发「跳」/);
+    assert.doesNotMatch(loop,/查位置|我在/);
+  }
+});
+
+test('无人入队的热身与开跑都可递水，寻物图标跟随两只领队，长屏不裁切',()=>{
+  const s={...state(),players:[],activity:seek,coachDrinkUntil:44};
+  s.lobby.drinkUntil=4;
+  const trace=(frame,front=PACER_ROW/20)=>{
+    let position,clue,cup=false;
+    const waiting=!!frame.lobby;
+    capture(c=>{
+      c.translate=(x,y)=>{position={x,y}};
+      c.fill=()=>{
+        if(c.fillStyle==='#fff49d88')clue=position;
+        if(c.fillStyle==='#66cfe1')cup=true;
+      };
+      drawTeam(c,waiting?startingLine(frame):frame,waiting?frame.lobby.time:frame.now,front,new Map(),()=>{});
+    });
+    return {clue,cup};
+  };
+  for(const frame of [s,race(s)]){
+    const a=trace(frame);
+    const b=trace({...frame,activity:{...seek,target:-2}});
+    assert.ok(a.cup&&b.cup);
+    assert.ok(a.clue.y<b.clue.y);
+    assert.deepEqual(trace({...frame,paused:true}),{clue:undefined,cup:false});
+    assert.equal(trace({...frame,activity:null}).clue,undefined);
+  }
+  const live={...race(s),now:45};
+  assert.equal(trace(live).cup,false);
+  const crop=phoneCrop(9,20);
+  for(const trackShape of ['square','oval'])for(const target of [-1,-2]){
+    for(let i=0;i<48;i++){
+      const activity={...seek,target,mark:['star','heart','sun','flower'][i%4],age:i*.2};
+      const {x,y}=trace({...live,trackShape,activity},i/48).clue;
+      assert.ok(phone.x+phone.scale*(x-17)>=crop.left && phone.x+phone.scale*(x+17)<=crop.right);
+      assert.ok(phone.y+phone.scale*(y-17)>222 && phone.y+phone.scale*(y+17)<810);
+    }
+  }
+  const carried={...live,players:[{id:1,name:'小树',row:0,lane:0}],effects:[{kind:'hug',partner:-1,id:1,at:41,until:49}]};
+  assert.ok(trace(carried).clue);
+});
+
+test('合影展示真实跳跃和选天气次数，零人入队也可见，无数据不填造',t=>{
+  const original=globalThis.document;
+  t.after(()=>{if(original)globalThis.document=original;else delete globalThis.document;});
+  const page=album=>capture(c=>{
+    globalThis.document={createElement:()=>({getContext:()=>c})};
+    portrait({round:1,laps:10,players:[],...album});
+  });
+  const active=page({jumps:5,weatherPicks:2});
+  assert.match(active.text,/观众入队 0 人.*系统陪跑.*跳跃 5 次.*选天气 2 次/);
+  assert.match(page({players:[{name:'小树'}],jumps:7,weatherPicks:1}).text,/跳跃 7 次.*选天气 1 次/);
+  assert.doesNotMatch(page({}).text,/跳跃|选天气/);
+  inFrame(active,photoCam);
 });

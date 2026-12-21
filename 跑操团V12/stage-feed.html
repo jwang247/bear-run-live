@@ -124,7 +124,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.7</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.8</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -161,6 +161,11 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <button class="accent" id="hostDepart" data-host="depart">提前开跑</button>
     <button class="accent" id="hostPoll" data-host="poll" hidden>发起步速投票</button>
     <small id="pollStats" hidden></small>
+    <div class="row2" id="guideRow">
+      <button id="guideToggle" data-host="guide" aria-pressed="true">安静时带操 · 开</button>
+      <button id="poseQuestion" data-host="seek">主持人出题</button>
+    </div>
+    <small id="guideStatus"></small>
     <div class="choices" id="paceActions" hidden>
       <button data-host="pace" data-pick="slow">慢走</button>
       <button data-host="pace" data-pick="normal">常速</button>
@@ -212,7 +217,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </div>
 <button id="listen" hidden>开启试听</button>
 <meter id="previewLevel" aria-label="本机试听电平" min="0" max="1" value="0" hidden></meter>
-<small id="listenTip" hidden>本机试听操场音乐和互动语音。开启后试试打招呼或模拟送礼。</small>
+<small id="listenTip" hidden>本机试听音乐和互动语音。试试发「找找」或「布布加油」。</small>
 <div id="localLine" hidden></div>
 <button id="start" disabled hidden>启动本机视频源</button><button id="standby" hidden>预备接替视频源</button><output id="status">正在连接游戏</output>
 <div id="macDesk" class="music" hidden>
@@ -245,7 +250,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   <label>配乐音量 <input id="volume" type="range" min="0" max="100" value="67"><span id="level">67%</span></label>
   <label>对白音量 <input id="dialogueVolume" type="range" min="0" max="100" value="88"><span id="dialogueLevel">88%</span></label>
   <small id="dialogueStatus">一二和布布 · 实时回应</small>
-  <small id="playing">实时解说由观众互动触发</small>
+  <small id="playing">互动解说与带操提示</small>
 </div>
 <p id="source">正在读取消息状态</p><small id="heartStats"></small><p id="relay"></p><p id="onAirInfo">直播伴侣使用此视频源时，请保持页面打开。</p></section>
 <script type="module">
@@ -501,7 +506,7 @@ function musicStatus(){
   if(sound.dialogue){
     const cue=sound.dialogue.caption();
     dialogueStatus.textContent=state?.host?.mic?'主播讲话中 · 小熊已让声':!sound.dialogue.level?'对白已静音':cue ? cue.speaker+' · '+cue.text:
-      state?.lobby?(replyMode()==='off'?'互动解说已关闭':'等待操场互动'):'解说仅回应观众动作和提问';
+      state?.lobby?(replyMode()==='off'?'互动解说已关闭':'等待操场互动'):'跑操中 · 观众互动优先';
   }
   if(state?.lobby)playing.textContent='起跑线伴奏 · 起跑后切换到'+(sound.bg?'原版《跑步曲》':'备用合成伴奏');
   else if (!sound.bg) playing.textContent='《跑步曲》加载或播放失败，已切换到合成伴奏';
@@ -880,7 +885,7 @@ function stop(message) {
   sound?.dispose();
   sound=null;
   dialogueStatus.textContent='一二和布布 · 实时回应';
-  playing.textContent='实时解说由观众互动触发';
+  playing.textContent='互动解说与带操提示';
   ctx?.close().catch(()=>{});
   ctx=null;
   const stoppedId=sourceId;

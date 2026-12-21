@@ -74,6 +74,8 @@ export function signUp(s,photo=false){
 }
 
 const quickHints=['队员发「我在」查位置','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
+const spectatorHints=['发「跳」让小熊起跳','发「累了」给布布递水','发「找找」找图标','发「一二加油」点亮爱心'];
+export const activityCue=s=>ready(s)&&!s.host.poll&&!s.host.caution&&!s.host.reviewGifts?s.activity:null;
 export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
 // The roster is always on the infield. Only its status changes. A live
 // vote uses the bottom strip so gift details remain at fixed coordinates.
@@ -85,6 +87,7 @@ export function giftHeading(s){
 export function hostBanners(c,s,t){
   const live=ready(s);
   const item=s.host?.feedback;
+  const cue=activityCue(s);
   box(c,153,327,234,51,19,item&&live?'#fff1bd':paper,live?green:'#b25b40',1.8,2);
   if(!live){
     text(c,hostStatus(s),270,342,18,217,red);
@@ -100,12 +103,16 @@ export function hostBanners(c,s,t){
   }else if(s.host.poll){
     text(c,'下一段怎么跑？',270,342,18.5,214,green,900);
     text(c,'弹幕投票 · 教练决定',270,364,16.5,214,ink);
+  }else if(cue?.title&&cue.hint){
+    text(c,cue.title,270,342,18,217,green,900);
+    text(c,cue.hint,270,364,16.8,217,red,900);
   }else if(atStart(s)&&giftsActive(s)){
     text(c,'任意礼物都可以',270,342,19,217,green,900);
     text(c,'加入跑操哦！',270,364,20,217,red,900);
   }else{
     text(c,signUp(s),270,342,giftsActive(s)?16.5:19.2,217,red,900);
     const hint=atStart(s)?'热身结束自动开跑':
+      !s.players.length&&!s.host.caution&&!s.host.reviewGifts&&!nextOnly(s)&&!noSeats(s)?spectatorHints[Math.floor(t/5)%spectatorHints.length]:
       giftsActive(s)?quickHints[Math.floor(t/5)%quickHints.length]:
       '弹幕可换天气';
     text(c,hint,270,364,16.8,215,green);
