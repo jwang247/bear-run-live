@@ -128,7 +128,7 @@ export class Dialogue {
   update(s,at){
     const lobby=this.audio.mode==='lobby';
     if(!this.level || this.audio.voiceMuted || s.paused || !s.source?.connected ||
-       !s.host?.ready || s.host.mic || (!lobby && this.audio.mode!=='run')){
+       !s.host?.ready || (!lobby && this.audio.mode!=='run')){
       this.reset();
       return;
     }

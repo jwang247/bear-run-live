@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {setImmediate as flush} from 'node:timers/promises';
 import {createInteractions} from './events.mjs';
 import {Commentary} from './commentary.mjs';
-import {createDirector,unattendedMs} from './director.mjs';
+import {createDirector} from './director.mjs';
 import {speechText} from './companion.mjs';
 import {tracker,parseRow} from './panel-events.mjs';
 import {seeded} from './gameplay/field.mjs';
@@ -47,7 +47,7 @@ test('无人输入连续三轮，带操音频按场景轮换，不虚构观众�
   await wait(3*(WARMUP+ROUND+PHOTO));
   assert.equal(g.round,4);
   t.diagnostic('三轮零输入带操 '+lines.length+' 条，不同用语 '+new Set(lines).size+' 条');
-  assert.ok(lines.length>30);
+  assert.ok(lines.length>=18); // At least six prompts per round on average, including a 15s voting window.
   assert.equal(new Set(lines.slice(0,12)).size,12);
   for(let i=0;i<lines.length;i++){
     assert.ok(speechText(lines[i]),lines[i]);
@@ -57,7 +57,9 @@ test('无人输入连续三轮，带操音频按场景轮换，不虚构观众�
   assert.equal(calls(),0);
   assert.equal(io.summary().interaction.comments+io.summary().interaction.gifts,0);
   assert.equal(io.summary().interaction.lastHandledMs,null);
-  assert.equal(host.seq+host.receipts+g.players.length+g.pending.length,0);
+  assert.equal(g.players.length+g.pending.length,0);
+  assert.equal(host.seq,3);
+  assert.ok(host.recent.every(item=>item.kind==='coach' && item.decision.total===0));
   assert.equal(g.jumpsThisRound+g.weatherPicks,0);
   assert.deepEqual(io.votes(),{sun:0,snow:0,rain:0});
 });
@@ -80,12 +82,13 @@ test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，�
   assert.equal(g.snapshot().activity.target,-1);
   assert.equal(g.snapshot().activity.mark,'heart');
   await wait(5);
-  assert.ok(host.control('seek').ok);
+  await wait(WARMUP-g.lobby.time);
+  assert.equal(send('找找').intent,'play');
   const total=host.seq;
   await wait(12);
   assert.ok(g.activities.active.reveal);
   assert.equal(host.seq,total);
-  await wait(4);host.control('depart');
+  await wait(4);
   assert.equal(g.snapshot().activity,null);
   send('累了');
   assert.ok(g.snapshot().coachDrinkUntil>g.now);
@@ -93,21 +96,21 @@ test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，�
   assert.equal(calls(),0);
 });
 
-test('安静时带操可关，开麦、投票、核对、合影、掉线、主持期限优先，带操不续期',async t=>{
+test('安静时带操可关，投票、暂停、未读清的礼物、合影、掉线优先',async t=>{
   const {g,host,command,wait,director,lines}=setup(t,{preview:false});
   assert.ok(command('open').ok);
   assert.ok(command('guide',false).ok);
   await wait(20);assert.equal(lines.length,0);
   assert.ok(command('guide',true).ok);
-  await wait(80);assert.ok(lines.length>=2);
-  await wait(unattendedMs/1000-100);
-  assert.equal(host.reason,'unattended');
+  host.attention('check');
+  await wait(70);assert.ok(lines.length>=2);
+  assert.ok(host.poll);
   assert.equal(g.snapshot().activity,null);
   const paused=lines.length;
+  await wait(15);assert.equal(host.poll,null);
+  assert.ok(command('pause').ok);
   await wait(40);assert.equal(lines.length,paused);
   assert.ok(command('open').ok);
-  command('mic',true);await wait(24);command('mic',false);
-  command('poll');await wait(22);command('pace','normal');
   host.attention('unclear');await wait(20);
   assert.equal(lines.length,paused);
   command('dismiss',host.notices.version);
@@ -125,7 +128,7 @@ test('真实聊天插队，尚未合成完的带操不能迟到补播',async t=>
     if(first){first=false;return held.promise;}
     return Buffer.alloc(48044).toString('base64');
   }});
-  assert.ok(g.activities.hostQuestion(g));
+  g.activities.delay=0;
   await wait(.5);
   assert.ok(speaker.job?.guide);
   assert.ok(send('喜欢吃西瓜吗').ok);

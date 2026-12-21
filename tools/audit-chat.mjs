@@ -8,6 +8,7 @@ const load=file=>import(new URL(file+'.mjs',dir));
 const {createInteractions}=await load('events'),{parseRow}=await load('panel-events');
 const {Companion}=await load('companion'),{Commentary}=await load('commentary');
 const {seeded}=await load('gameplay/field');
+const {WARMUP,ROUND,PHOTO}=await load('gameplay/game');
 const actions=['怎么加入','我在','我累了','小熊跳一下','还有几圈','有多少人','还剩多久','怎么换性别','谁是领队','怎么牵手','报名','什么跑道'];
 const notices=['你好','布布你好','哈喽','早上好','晚上好','你好呀','+小心心','+墨镜','+玫瑰','+抖音','+棒棒糖','+送你花花'];
 const talk=['小熊真可爱','加油呀','刚下班好累','布布好萌','冲呀','我今天加班了','一二好可爱','加油加油','我下班啦','小熊好可爱','好棒','打工人来啦'];
@@ -30,7 +31,9 @@ async function run(list,race,interval,mode='ai'){
  voice:{render:async()=>wav,close(){}}});voice.setMode(mode);
  io.heartbeatUpdate({connected:true});game.host.open();game.host.control('gifts',true);
  game.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
- if(race)assert.equal(game.host.control('depart').ok,true);
+ if(race)game.tick(WARMUP);
+ assert.equal(game.phase,race?'race':'lobby');
+ const start=ms;
  async function wait(dt){
    for(let i=0;i<dt*4;i++){
      ms+=250;io.heartbeatUpdate({connected:true});game.tick(.25);voice.tick();await settle();
@@ -49,8 +52,14 @@ async function run(list,race,interval,mode='ai'){
  }
  await wait(24);
  assert.equal(requests.length,api.used);
- assert.equal(game.phase,race?'race':'lobby');
- const summary={n:list.length,parsed:rows.filter(r=>r.parsed).length,receipts:generated,uniqueReceipts:new Set(rows.map(r=>r.reply).filter(Boolean)).size,
+ // The slow fixture spans more than one round. Verify each clock against
+ // the elapsed time instead of assuming the warm-up or race never ends.
+ const duration=WARMUP+ROUND+PHOTO;
+ const elapsed=(race?WARMUP:0)+(ms-start)/1000;
+ const pos=elapsed%duration;
+ assert.equal(game.round,1+Math.floor(elapsed/duration));
+ assert.equal(game.phase,pos<WARMUP?'lobby':pos<WARMUP+ROUND?'race':'photo');
+ const summary={endRound:game.round,endPhase:game.phase,n:list.length,parsed:rows.filter(r=>r.parsed).length,receipts:generated,uniqueReceipts:new Set(rows.map(r=>r.reply).filter(Boolean)).size,
   topics:attempts.length,wouldSend:api.used,lines:played.length,hasAudio:played.filter(l=>l.audio).length,skip:voice.info().discarded};
  const c=voice.info();
  Object.assign(summary,{accepted:io.summary().interaction.comments+io.summary().interaction.gifts,

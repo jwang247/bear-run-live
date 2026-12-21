@@ -1,7 +1,7 @@
-// View-only gestures. Keep no viewer identity, message, gift count or wall
-// clock here. The director's host activity timer is deliberately independent.
+// Only event gestures need a snapshot. The cartoon mouse loop is local to
+// the canvas and never produces game events or resets the drink timer.
 import {coachTiming} from './gameplay/coach-cues.mjs';
-const priority={drink:0,pointer:1,chat:2,reply:3,heart:4,gift:4,cheer:5};
+const priority={drink:0,chat:1,reply:2,heart:3,gift:3,cheer:4};
 const idleSeconds=20;
 
 export class CoachEvents {
@@ -13,7 +13,6 @@ export class CoachEvents {
   reset(){
     this.current=null;
     this.pending=null;
-    this.pointer=null;
     this.idle=0;
   }
   get ready(){
@@ -22,17 +21,6 @@ export class CoachEvents {
   }
   start(kind,age=0){
     this.current={kind,seq:++this.seq,age};
-  }
-  point(x,y){
-    if(!this.ready || !Number.isFinite(x) || !Number.isFinite(y) ||
-       x<0 || x>1 || y<0 || y>1 || (x===this.pointer?.x && y===this.pointer?.y))return false;
-    const kind=this.current?.kind;
-    if(kind && priority[kind]>priority.pointer)return false;
-    this.pointer={x,y};
-    this.idle=0;
-    // Moving across the desk updates the target, not the animation clock.
-    if(kind!=='pointer')this.start('pointer');
-    return true;
   }
   react(kind){
     if(!this.ready || !Object.hasOwn(priority,kind) || priority[kind]<priority.chat)return;
@@ -45,14 +33,9 @@ export class CoachEvents {
       this.pending=kind;
     }
   }
-  speaking(){
-    this.idle=0;
-    if(this.current?.kind==='drink')this.current=null;
-  }
   tick(dt){
     if(!this.ready)return;
-    if(this.game.host.mic)this.speaking();
-    else this.idle+=dt;
+    this.idle+=dt;
     if(this.current){
       this.current.age+=dt;
       const over=this.current.age-coachTiming[this.current.kind].seconds;
@@ -70,6 +53,6 @@ export class CoachEvents {
   }
   snapshot(){
     if(!this.ready || !this.current)return null;
-    return this.current.kind==='pointer'?{...this.current,pointer:{...this.pointer}}:{...this.current};
+    return {...this.current};
   }
 }

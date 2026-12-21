@@ -426,7 +426,7 @@ export function portrait(album) {
   const stats=[];
   if(Number.isInteger(album.jumps)&&album.jumps>0)stats.push('跳跃 '+album.jumps+' 次');
   if(Number.isInteger(album.weatherPicks)&&album.weatherPicks>0)stats.push('选天气 '+album.weatherPicks+' 次');
-  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,stats.length?154:162,19,420,'#718056');
+  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人':recap,270,stats.length?154:162,19,420,'#718056');
   if(stats.length)text(c,stats.join('  ·  '),270,180,17,420,forest,900);
   // Give a first-time or small team a proper close-up without inserting
   // extra runners into the real participants' graduation picture.
@@ -483,8 +483,8 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const h=s.host;
-    const key=[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
-      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,s.activity?.title,s.activity?.hint,
+    const key=[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.pace,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
+      !!h?.poll,h?.pollSeconds,h?.feedback?.seq,h?.feedback?.text,s.activity?.title,s.activity?.hint,
       Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|');
     if (key!==cardKey) {
       card.clearRect(140,318,260,398);

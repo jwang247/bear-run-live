@@ -8,7 +8,7 @@ import {replyOptions} from './reply-options.mjs';
 import {Variety} from './variety.mjs';
 import {approvedTalk,nextTalk} from './track-talk.mjs';
 import {VenueMemory,isVenue,venueFacts,venueOptions} from './venue-voice.mjs';
-import {ROUND,PHOTO} from './gameplay/game.mjs';
+import {ROUND} from './gameplay/game.mjs';
 
 // One voice at a time. Prepare the next line near the end of the current
 // clip, and use its actual duration to find a gap in the running count.
@@ -56,12 +56,12 @@ export class Commentary {
   close(){this.setMode('off');this.voice.close();}
   blocked(){
     const g=this.game;
-    return g.paused || g.host?.mic || !this.connected();
+    return g.paused || !this.connected();
   }
   valid(token){
     const g=this.game;
     if(token.guide && (token.guide!==g.activities.active || !token.guide.voice ||
-       g.host.caution||g.host.notices.unclear||g.host.poll||g.host.current))return false;
+       g.host.notices.unclear||g.host.poll||g.host.current))return false;
     return !token.expired && this.mode!=='off' && !this.blocked() &&
       !g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
       g.round===token.round &&
@@ -84,14 +84,9 @@ export class Commentary {
       this.prepared=null;
       this.stats.discarded++;
     }
-    // Only explicitly accepted next-race gifts may survive a photo.
     for(let i=this.pending.length-1;i>=0;i--){
       const j=this.pending[i];
-      // Portrait arrivals belong to the next scene. Resolve the scene
-      // only after the next course exists.
-      if(j.queued && j.round===g.round){j.room=!!g.lobby;j.queued=false;}
-      if(now>=j.until || j.round<g.round || (j.round===g.round &&
-         (g.photo || !!j.room!==!!g.lobby || (j.sky && j.sky!==g.weather)))){
+      if(now>=j.until || j.round!==g.round || g.photo || !!j.room!==!!g.lobby || (j.sky && j.sky!==g.weather)){
         this.pending.splice(i,1);
         this.stats.discarded++;
       }
@@ -125,8 +120,7 @@ export class Commentary {
     if(this.job || this.prepared || g.photo ||
        (this.current && this.current.until-now>4800) || secondsLeft(g)<1.5)return;
     if(!this.pending.length)return;
-    const runnable=j=>j.round===g.round;
-    const waiting=this.pending.filter(runnable);
+    const waiting=this.pending;
     const gift=waiting.find(j=>j.gift && !j.gift.greet) ?? waiting.find(j=>j.gift);
     const question=waiting.find(j=>!j.gift);
     const next=question && (this.consecutiveGifts>=2 || question.fact==='missing' ||
@@ -159,20 +153,19 @@ export class Commentary {
   single(message,key,publish,uid=''){
     if(this.mode!=='chat'||!this.game.trackOnly)return;
     const g=this.game,now=this.now();
-    const discard=(handoff=false)=>{
+    const discard=()=>{
       this.stats.discarded++;
       this.stats.chatSkipped++;
-      if(handoff)g.host?.attention('chat');
       return false;
     };
     if(!message||singleMessage(message)!==message||typeof publish!=='function'||
-       this.blocked()||g.photo||secondsLeft(g)<(g.lobby?4:2))return discard(true);
+       this.blocked()||g.photo||secondsLeft(g)<(g.lobby?4:2))return discard();
     const tag=g.round+':chat:'+createHash('sha256').update(JSON.stringify([uid,message])).digest('hex');
     for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
     if(this.recent.has(tag)||this.job?.tag===tag||this.prepared?.tag===tag||
        this.current?.tag===tag||this.pending.some(j=>j.tag===tag))return discard();
     const occupied=this.prepared||this.job;
-    if(this.pending.filter(j=>!j.gift).length+Number(!!occupied&&!occupied.gift)>=3)return discard(true);
+    if(this.pending.filter(j=>!j.gift).length+Number(!!occupied&&!occupied.gift)>=3)return discard();
     this.stats.chatAccepted++;
     this.pending.push({single:true,message,key,publish,tag,round:g.round,room:!!g.lobby,
       since:now,until:now+14500});
@@ -184,7 +177,7 @@ export class Commentary {
   guide(){
     const g=this.game,a=g.activities?.active;
     if(!a?.voice||a.offered||a.age>1||!speechText(a.voice)||this.mode==='off'||
-       this.blocked()||g.host.current||g.host.caution||g.host.poll||g.host.notices.unclear||
+       this.blocked()||g.host.current||g.host.poll||g.host.notices.unclear||
        this.current||this.job||this.prepared||this.pending.length)return;
     a.offered=true;
     this.start({guide:a,round:g.round,room:!!g.lobby,tag:'activity',
@@ -202,26 +195,24 @@ export class Commentary {
     if(roomAnswer && (!speechText(roomAnswer) || /\d{5}/.test(roomAnswer)))return false;
     if(this.mode==='off' || (!localChat && (fact ? !isFactIntent(fact) : !Object.hasOwn(topics,topic))))return false;
     const discard=()=>{this.stats.discarded++;return false;};
-    // A long effect can be reserved before the finish. Announce the
-    // reservation now, not as an effect currently happening on the track.
-    const reserved=!!(gift?.queued && !g.lobby && !g.photo && secondsLeft(g)>=6);
-    const now=this.now(),queued=!!gift?.queued&&!reserved,round=g.round+Number(queued);
-    if((g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || (!queued && (g.photo || secondsLeft(g)<1.5)))return discard();
+    if(gift?.queued)return false;
+    const now=this.now(),round=g.round;
+    if((g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || g.photo || secondsLeft(g)<1.5)return discard();
     const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic)) || !!sky[topic];
     // Asking how to sign up and actually signing up share the same intent
     // but require different responses. Suppress only identical fixed lines.
-    const tag=gift ? [round,reserved?'reservation':g.lobby||queued?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
+    const tag=gift ? [round,g.lobby?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
       : round+(g.lobby?':room:':':cue:')+(roomAnswer||fact||topic||trackLine);
-    const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:gift ? 22000+(queued?(PHOTO+2)*1000:0) : useful && !sky[topic]?22000:10500;
-    const job={round,room:!!g.lobby,queued,tag,topic,fact,roomAnswer,venue:queued||g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
-      trackLine,focus,reserved,since:now,until:now+lifetime};
+    const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || (useful && !sky[topic]))?22000:10500;
+    const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
+      trackLine,focus,since:now,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Event IDs and cumulative gift counts have already been deduplicated
     // by events.mjs. Don't lose a subsequent gift from the same viewer.
     // Only group pending speech for the same gift in the same scene.
     if(gift && !gift.greet && giftRule(gift.gift)){
       const batch=this.pending.find(j=>j.round===round && j.room===job.room &&
-        j.queued===queued && j.reserved===reserved && !j.gift?.greet && j.gift?.gift===gift.gift);
+        !j.gift?.greet && j.gift?.gift===gift.gift);
       if(batch){
         batch.units=(batch.units??batch.gift.count??1)+(gift.count??1);
         this.stats.merged++;
@@ -285,19 +276,14 @@ export class Commentary {
         answer=reply;
       }else{
         this.stats.reason=reply?.reason??(reply?.error?'rate':'invalid');
-        const local=oneSentence(nextTalk(g,job.key))||nextTalk(g,'askHost');
-        if(!job.key)g.host.attention('chat');
+        const local=oneSentence(nextTalk(g,job.key))||nextTalk(g,'unmatched');
         answer={text:local,source:'local'};
       }
     }else if(gift?.ordinary){
       const {display,voice}=publicName(gift.name);
-      const line=job.reserved?'下一场已为你留位。':gift.returning?'跑操打卡成功！':
+      const line=gift.returning?'跑操打卡成功！':
         ['欢迎加入跑操！','小熊已经入队啦！','找到你的小熊了吗？'][this.variety.index('ordinary',3)];
       answer={text:display+'，'+line,spoken:voice+'，'+line,source:'local'};
-    }else if(job.reserved){
-      const {display,voice}=publicName(gift.name);
-      const line=who=>(job.units?'':who+'，')+gift.gift+'已排到下一场。';
-      answer={text:line(display),spoken:line(voice),source:'local'};
     }else if(job.units){
       const n=job.units<=9999 ? job.units+(gift.gift==='小心心'?'颗':'份') : '';
       const text='收到'+n+gift.gift+'，谢谢支持！';
@@ -310,7 +296,7 @@ export class Commentary {
     }else if(gift){
       // In a burst keep the sender and gift, but leave the effect to the
       // animation so a waiting question can be heard before the next count.
-      const past=gift.queued || (!!this.current && this.pending.length>0) || (!durableGifts.has(gift.gift) &&
+      const past=(!!this.current && this.pending.length>0) || (!durableGifts.has(gift.gift) &&
         (this.now()-job.since>2500 || this.voiceGap<4 || !!this.current));
       const effectKey=gift.gift==='小心心' && gift.returning ? '打卡' : gift.gift;
       const variant=past?0:this.variety.index('effect/'+effectKey,GIFT_VARIANTS);

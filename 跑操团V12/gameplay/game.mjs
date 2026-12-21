@@ -1,7 +1,7 @@
 import {giftRule,receivedGift,positions} from './gifts.mjs';
 
 // One shared clock for the control desk, the capture window and the photo.
-export const ROUND = 300, PHOTO = 8, LAP = 29, LIMIT = 51;
+export const WARMUP = 30, ROUND = 180, PHOTO = 8, LAP = 29, LIMIT = 51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const PACER_ROW = 1.46;
 export const RUN_RATE = .949; // Recording speed relative to the full music track.
@@ -222,7 +222,6 @@ export class Game {
         return {...fail(message),queued:true,returning};
       }
       this.pending.push({type:'gift',uid,name,gift,count});
-      if(!this.photo)this.note(name+' · 下一场出发！','pop',2);
       return {...ok('拍照结束后生效'),queued:true,returning};
     }
     const member=this.ids.get(uid);

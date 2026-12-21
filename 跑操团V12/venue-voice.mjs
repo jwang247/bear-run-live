@@ -1,5 +1,5 @@
 import {venues} from './gameplay/venues.mjs';
-import {ROUND,PHOTO,LAP} from './gameplay/game.mjs';
+import {ROUND,PHOTO,LAP,WARMUP} from './gameplay/game.mjs';
 
 // Only fixed scene descriptions and topic flags are passed to the model.
 // The vote result, clocks, counters and chosen lines always stay local.
@@ -124,7 +124,7 @@ export function venueFacts(fact){
     ];
     case 'like':return [
       '点赞不会入队，小熊热身结束就开跑。',
-      '点赞是给小熊加油，热身一分钟就出发。',
+      '点赞是给小熊加油，热身'+WARMUP+'秒就出发。',
       '不用凑点赞数，热身结束自动开跑。',
     ];
     case 'freePlay':return [

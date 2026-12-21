@@ -8,12 +8,12 @@ const counters=['count','total','waiting','hearts','glasses','room','reader','vo
   'commentary','lastAction','allowChatJoin','carryPlayers'];
 const flags=(value,...keys)=>keys.every(key=>typeof value?.[key]==='boolean');
 const validStage=s=>s?.app==='yierbubu-message-stage' && s.release===releaseId && s.preview===false && !s.mirror &&
-  flags(s.director,'ready','available','output','mic','gifts') && flags(s.source,'connected') && !s.source.preview &&
-  ['manual','external','panel'].includes(s.director.input) &&
+  flags(s.director,'ready','available','output','gifts') && flags(s.source,'connected') && !s.source.preview &&
+  ['idle','external','panel'].includes(s.director.input) &&
   s.ready===true && Number.isInteger(s.encoder) && s.encoder>0 &&
   Number.isFinite(s.ageMs) && s.ageMs>=0 && s.ageMs<1800;
-const activeStage=s=>s.director.ready && s.director.output && s.director.available && s.source.connected && s.ageMs<outputTimeoutMs;
-const validFrame=f=>f && f.hosted===true && flags(f.host,'ready','manual','mic','gifts') && flags(f,'paused') &&
+const activeStage=s=>s.director.input!=='idle' && s.director.ready && s.director.output && s.director.available && s.source.connected && s.ageMs<outputTimeoutMs;
+const validFrame=f=>f && f.hosted===true && flags(f.host,'ready','gifts') && flags(f,'paused') &&
   f.demo===false && f.source && !f.source.preview &&
   typeof f.source.connected==='boolean' && Array.isArray(f.players) &&
   Number.isFinite(f.now) && Number.isSafeInteger(f.round) &&
@@ -37,7 +37,6 @@ export function createMirror(request=fetch,now=()=>performance.now()){
   const read=(path,signal)=>request(origin+path,{method:'GET',redirect:'error',
     signal:AbortSignal.any([lifetime.signal,signal])});
   const fresh=()=>Boolean(confirmed && health && stream && now()-arrivedAt<outputTimeoutMs && now()-checkedAt<2500);
-  const muted=()=>latest.host.mic||health.director.mic;
   const lost=()=>({connected:false,reason:'mirror_offline',ageMs:null});
   function disconnect(){
     confirmed=false;
@@ -66,8 +65,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
           latest=snapshot;
           arrivedAt=now();
           if(!active)awaitHealth=true;
-          confirmed=active && !awaitHealth && now()-checkedAt<2500 &&
-            snapshot.host.manual===(health.director.input==='manual');
+          confirmed=active && !awaitHealth && now()-checkedAt<2500;
         }
         if(pending.length>2_000_000)return;
       }
@@ -109,11 +107,10 @@ export function createMirror(request=fetch,now=()=>performance.now()){
     if(!latest)return null;
     const h=latest.host;
     if(!fresh())return {...latest,paused:true,source:lost(),coach:null,commentary:null,liveReplies:false,
-      host:{...h,ready:false,reason:!h.ready&&h.reason?h.reason:'offline',gifts:false,mic:false,
-        feedback:null,poll:null,caution:false}};
-    const gifts=h.gifts && !h.manual && health.director.gifts;
-    if(!muted() && gifts===h.gifts)return latest;
-    return {...latest,host:{...h,gifts,mic:muted()},...(muted()?{commentary:null,liveReplies:false}:{})};
+      host:{...h,ready:false,reason:!h.ready&&h.reason?h.reason:'offline',gifts:false,
+        feedback:null,poll:null,pollSeconds:0}};
+    const gifts=h.gifts && health.director.gifts;
+    return gifts===h.gifts?latest:{...latest,host:{...h,gifts}};
   }
   function status(){
     const result={};
@@ -123,7 +120,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
       mirroredAgeMs:Number.isFinite(arrivedAt)?Math.max(0,Math.round(now()-arrivedAt)):null};
   }
   async function audio(seq){
-    const current=()=>fresh() && !muted() && latest.commentary?.hasAudio &&
+    const current=()=>fresh() && latest.commentary?.hasAudio &&
       String(latest.commentary.seq)===seq;
     if(!/^[0-9]{1,16}$/.test(seq)||!current())return null;
     try{

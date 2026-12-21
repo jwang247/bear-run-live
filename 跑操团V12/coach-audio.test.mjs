@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RunAudio,defaults} from './gameplay/sound.mjs';
+import {RunAudio} from './gameplay/sound.mjs';
+import {coachTiming} from './gameplay/coach-cues.mjs';
 
 // Record actual sample buffers, routing and Web Audio start/stop times.
 // No audio device, music download, model or running stage is required.
@@ -21,88 +22,39 @@ function player(t,preview=false,waiting=false){
   };
   const audio=new RunAudio(ctx);
   t.after(()=>audio.dispose());
-  const names=['mouse','keycap','straw'];
-  const taps=()=>starts.filter(n=>names.some(k=>n.buffer===audio.bank[k]));
   function frame(time,coach,patch={}){
     ctx.currentTime=time;
     audio.update({round:1,now:waiting?0:time,lobby:waiting?{time}:null,photoUntil:0,
       source:{connected:true,preview},host:{ready:true},feed:[],effects:[],coach,...patch});
   }
-  return {audio,taps,frame,starts};
+  return {audio,frame,starts};
 }
 
 for(const preview of [false,true])for(const waiting of [false,true]){
-  test((preview?'试听':'正式')+' · '+(waiting?'起跑线':'跑道')+'动作按游戏时间发声，重复帧不重复播放',t=>{
-    const {audio,frame,taps}=player(t,preview,waiting);
-    let seq=0;
-    for(const [kind,key,times] of [
-      ['heart','mouse',[.19]],['gift','mouse',[.16,.39]],['chat','keycap',[.24,.39,.54]],
-      ['reply','keycap',[.24,.39,.54,.69,.84,1.09]],['drink','straw',[.91]],['cheer',null,[]],['pointer',null,[]]
-    ]){
-      const before=taps().length,base=seq*1.6;
-      seq++;
-      for(let i=0;i<16;i++){
-        const age=i/10;
-        frame(base+age,{kind,seq,age});
-        frame(base+age,{kind,seq,age});
+  test((preview?'试听':'正式')+' · '+(waiting?'热身':'跑步')+'全部熊爪动作静音，背景音乐、脚步和主游戏效果音保持原样',t=>{
+    function simulate(withCoach){
+      const {audio,frame,starts}=player(t,preview,waiting);
+      for(const key of ['mouse','keycap','straw'])assert.ok(!Object.hasOwn(audio.bank,key));
+      const names=new Map(Object.entries(audio.bank).map(([name,buffer])=>[buffer,name]));
+      let seq=0,time=0;
+      for(const [kind,{seconds}] of Object.entries(coachTiming)){
+        seq++;
+        for(let i=0;i<seconds*10;i++){
+          const age=i/10;
+          const coach=withCoach?{kind,seq,age}:null;
+          const patch=waiting?{lobby:{time,hop:time>.1?{at:.1}:null}}:
+            {feed:[{seq,sound:'heart',until:time+1}]};
+          frame(time,coach,patch);
+          frame(time,coach,patch);
+          time+=.1;
+        }
       }
-      const notes=taps().slice(before);
-      assert.deepEqual(notes.map(n=>Math.round((n.at-base)*1000)),times.map(x=>x*1000),kind);
-      for(const source of notes){
-        assert.equal(source.buffer,audio.bank[key]);
-        assert.equal(source.next.next,audio.channels.effects);
-        const data=source.buffer.getChannelData(0);
-        const peak=data.reduce((max,v)=>Math.max(max,Math.abs(v)),0)*source.next.gain.value*defaults.effects/100;
-        assert.ok(peak>.003&&peak<.115,kind+' peak '+peak);
-      }
-      if(kind==='reply')assert.ok(notes.at(-1).playbackRate.value<notes[0].playbackRate.value);
-      if(kind==='drink')assert.ok(notes[0].buffer.duration<=.59);
+      const effects=starts.filter(n=>n.next.next===audio.channels.effects);
+      assert.ok(effects.length>0 && effects.every(n=>n.buffer===audio.bank.mallet));
+      assert.ok(starts.some(n=>n.next.next===audio.bed));
+      assert.equal(starts.some(n=>n.next.next===audio.channels.steps),!waiting);
+      return starts.map(n=>[names.get(n.buffer),n.at,n.playbackRate.value,n.next.gain.value]);
     }
+    assert.deepEqual(simulate(true),simulate(false));
   });
 }
-
-test('失联、暂停、主持人讲话、合影立即停吸管声，恢复不补播旧序号',t=>{
-  const {frame,taps}=player(t);
-  let seq=0;
-  for(const patch of [{source:{connected:false}},{host:{ready:false}},{paused:true},{host:{ready:true,mic:true}},{photoUntil:99}]){
-    const base=seq++,drink={kind:'drink',seq,age:.83};
-    frame(base,drink);
-    const sip=taps().at(-1);
-    assert.equal(taps().length,seq);
-    frame(base+.13,{...drink,age:.96},patch);
-    assert.ok(sip.stopped<=base+.152);
-    frame(base+.2,drink);
-    assert.equal(taps().length,seq);
-  }
-});
-
-test('后续动作接替、取消、效果音静音均撤回待播按键，保留背景和脚步',t=>{
-  const {audio,frame,taps,starts}=player(t);
-  const reply={kind:'reply',seq:1,age:.15};
-  frame(0,reply);
-  frame(.04,{kind:'cheer',seq:2,age:0});
-  assert.ok(taps()[0].stopped<taps()[0].at);
-  frame(.1,reply);
-  assert.equal(taps().length,1);
-  frame(.2,{...reply,seq:3});
-  frame(.22,null);
-  assert.ok(taps()[1].stopped<taps()[1].at);
-  frame(.3,{...reply,seq:4});
-  audio.mix({effects:0});
-  assert.ok(taps()[2].stopped<taps()[2].at);
-  frame(.4,{...reply,seq:5});
-  audio.mix({effects:defaults.effects});
-  frame(.5,{...reply,seq:5,age:.30});
-  frame(.6,{...reply,seq:6,sound:false});
-  assert.equal(taps().length,3);
-  assert.ok(starts.filter(n=>!taps().includes(n)).every(n=>n.stopped===undefined));
-  frame(.7,{...reply,seq:7});
-  assert.equal(taps().length,4);
-});
-
-test('跳过失效的按键，迟到的首帧和旧帧不会把打字声挤成一串',t=>{
-  const {frame,taps}=player(t,true,true);
-  const reply={kind:'reply',seq:1};
-  for(const age of [.45,.45,.77,.35,.99,1.18])frame(age,{...reply,age});
-  assert.deepEqual(taps().map(n=>Math.round(n.at*1000)),[540,840,1090]);
-});

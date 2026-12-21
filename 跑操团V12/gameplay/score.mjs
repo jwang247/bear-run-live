@@ -93,21 +93,5 @@ export function instruments(ctx) {
   make('skid',.35,(t,x,n,m)=>.72*sin(x*(510-540*t)+4*sin(5*x))*(1-t/.35)+.22*m*exp(-8*t));
   make('bonk',.31,(t,x,n,m,l)=>(.83*sin(92*x+8*(1-exp(-33*t)))+1.6*l)*exp(-15*t));
   make('shutter',.23,(t,x,n,m,l)=>(n*.34+m*.62+sin(520*x)*.1)*(exp(-63*t)+.82*exp(-86*Math.abs(t-.114))));
-  // Small plastic switch, with a quieter release after the paw lifts.
-  make('mouse',.066,(t,x,n,m)=>{
-    const down=(.38*sin(x*980)+.28*sin(x*2170)+.35*m)*exp(-125*t);
-    return down+(.19*sin(x*1560)+.12*n)*exp(-180*Math.abs(t-.036));
-  },.0008);
-  // A rounded keycap knock. The wider return key gets a lower pitch at playback.
-  make('keycap',.108,(t,x,n,m,l)=>
-    (.52*sin(x*420)+.24*sin(x*695)+.4*l)*exp(-49*t)+(.17*sin(x*1570)+.42*m)*exp(-106*t),.0014);
-  // A short breath of filtered air with three rising liquid bubbles.
-  function bubble(t,hz){
-    return t<0?0:sin(tau*t*(hz+1280*t))*(1-exp(-380*t))*exp(-28*t);
-  }
-  make('straw',.56,(t,x,n,m,l)=>sin(Math.PI*t/.56)*(
-    (m-l)*(.36+.11*sin(x*19)+.07*sin(x*32))+.26*l+
-    .35*bubble(t-.115,560)+.42*bubble(t-.248,680)+.32*bubble(t-.358,515)
-  ),.016);
   return bank;
 }

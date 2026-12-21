@@ -17,7 +17,7 @@ input{min-width:60px;flex:1;accent-color:#b5f1c8}#level{min-width:42px;text-alig
 button:disabled{opacity:.52;cursor:default}h2{margin:0 0 6px}p,output{margin:8px 0;line-height:1.55}
 .desk{width:min(92vw,330px);max-width:330px}
 .desk small{display:block;color:#cbdfd6;line-height:1.6}
-.music+.music{margin-top:10px}#scene{padding:6px 11px;font-size:13px;border-radius:8px}
+.music+.music{margin-top:10px}
 #reply{margin-bottom:8px}#replyStatus{margin:6px 0 0}
 #replyPanel:focus-within{border-color:#91e2b2}
 #replyPanel #replyPrivacy{margin-top:5px;color:#ffdfa5}
@@ -86,18 +86,13 @@ html:not([data-window]) canvas#field{border-radius:20px;box-shadow:0 24px 55px #
 #hostPanel button:hover:enabled{filter:brightness(1.14)}
 #hostPanel button[aria-pressed="true"],#hostPanel #hostOpen,#hostPanel #start,#hostPanel #hostSend{color:#0f382b;background:#a8eaca}
 #hostPanel #hostPause,#hostPanel #endHost,#hostPanel #testSignal{background:#533f33;color:#ffd9b9}
-.row2,.formRow,#hostPanel .choices{display:flex;align-items:center;gap:7px;margin-top:8px}
-.row2 button,#hostPanel .choices button{flex:1}
+.row2,.formRow{display:flex;align-items:center;gap:7px;margin-top:8px}
+.row2 button{flex:1}
 #hostPanel #start{width:100%;margin-bottom:10px}
-#hostPanel #inputSelect>label{font-size:13px;font-weight:bold}
-#hostPanel select{margin:6px 0;font-size:14px}
+#hostPanel #connectPanel{width:100%}
 #hostPanel .brief{background:#fff4db;border-color:#ffe9bb;color:#402d20}
 #hostPanel .brief small{color:#745542}
 #hostPanel .brief strong{color:#226245}
-#hostPanel .brief .choices button{background:#eedebe;color:#664020}
-#hostPanel .brief .choices [aria-pressed="true"]{background:#216749;color:white}
-#hostPanel .brief .accent{width:100%;margin-top:6px;background:#226b4c;color:#fffdf4;font-size:16px}
-#routeVote{font-size:13px;color:#57402a;margin-top:4px}
 #hostPanel input{box-sizing:border-box;width:30%;min-width:0;flex:1;padding:8px 9px;font-size:14px;color:#fffefa;background:#0b241c;border:1px solid #568370;border-radius:8px}
 #hostPanel #hostText{flex:1.23}
 #hostPanel ::placeholder{color:#b8cebe}
@@ -124,9 +119,9 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.8</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.9</span></div>
   <div class="statusLine">
-    <h1>现场主持</h1>
+    <h1>自动跑操</h1>
     <span id="hostState" role="status">准备中</span>
   </div>
   <p id="hostHint"></p>
@@ -138,16 +133,13 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   <div id="sourceDock"></div>
   <div class="pad" id="transport">
     <div id="inputSelect">
-      <label for="inputMode">观众输入</label>
-      <select id="inputMode"><option value="manual">主持人代录真实弹幕</option><option value="panel">本机面板读取（须有授权）</option></select>
+      <button type="button" id="connectPanel">连接本机互动面板</button>
       <small id="inputExplain"></small>
     </div>
     <div class="row2">
-      <button data-host="open" id="hostOpen">开始主持</button>
+      <button data-host="open" id="hostOpen">启动自动跑操</button>
       <button data-host="pause" id="hostPause" hidden>暂停互动</button>
-      <button data-host="mic" id="hostMic" aria-pressed="false">主持人讲话</button>
     </div>
-    <small>讲话时小熊让声，话筒和真人画面请在直播伴侣配置。</small>
     <button type="button" id="openReply" aria-controls="reply" hidden>互动解说与单句聊天设置</button>
     <div class="row2">
       <button id="hostGifts" data-host="gifts" hidden>开启礼物反馈</button>
@@ -158,29 +150,21 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   <div class="pad brief">
     <div class="statusLine"><b id="raceTitle">集合中</b><strong id="hostRoster"></strong></div>
     <div id="routeVote"></div>
-    <button class="accent" id="hostDepart" data-host="depart">提前开跑</button>
-    <button class="accent" id="hostPoll" data-host="poll" hidden>发起步速投票</button>
     <small id="pollStats" hidden></small>
     <div class="row2" id="guideRow">
       <button id="guideToggle" data-host="guide" aria-pressed="true">安静时带操 · 开</button>
-      <button id="poseQuestion" data-host="seek">主持人出题</button>
     </div>
     <small id="guideStatus"></small>
-    <div class="choices" id="paceActions" hidden>
-      <button data-host="pace" data-pick="slow">慢走</button>
-      <button data-host="pace" data-pick="normal">常速</button>
-      <button data-host="pace" data-pick="fast">加速</button>
-    </div>
   </div>
-  <form class="pad" id="manualEntry" autocomplete="off" hidden>
-    <b id="entryLabel">代录弹幕</b>
+  <form class="pad" id="trialEntry" autocomplete="off" hidden>
+    <b>模拟一条观众弹幕</b>
     <div class="formRow">
       <input id="hostName" aria-label="观众昵称" placeholder="观众昵称" maxlength="24" required>
       <input id="hostText" aria-label="弹幕口令" placeholder="弹幕口令" maxlength="48" required>
       <button id="hostSend">执行</button>
     </div>
     <div class="chips" id="hostPresets"></div>
-    <small id="entryHelp"></small>
+    <small>可更换测试昵称。点选口令后按执行。</small>
   </form>
   <small id="hostMessage" role="status"></small>
   <details id="activityLog" open>
@@ -188,7 +172,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <div id="hostMetrics"></div>
     <ol id="hostList"></ol>
   </details>
-  <small>回执只保存在本机内存。请在观众端核对声画。离席请在直播伴侣下播。</small>
+  <small>回执只保存在本机内存。请在观众端核对声画。</small>
 </section>
 
 <section class="desk"><h2>一二布布跑操团 · 操场版</h2><p id="subtitle">1080 × 1920　竖屏 · 本机输出</p>
@@ -230,7 +214,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   </details>
 </div>
 <div class="music" id="replyPanel">
-  <div class="bar"><label for="reply">互动解说</label><button hidden id="scene" disabled>解说当前跑况</button></div>
+  <div class="bar"><label for="reply">互动解说</label></div>
   <select id="reply" disabled autocomplete="off" aria-describedby="replyHelp replyPrivacy">
     <option value="local">只用本机台词与问答</option>
     <option value="chat">DeepSeek 单句聊天</option>
@@ -259,7 +243,7 @@ import {venueFor} from './venues.mjs';
 import {previewAudio} from './preview-audio.mjs';
 import {captionParts} from './dialogue-caption.mjs';
 import {renderer} from './paint.mjs';
-import {gifts} from './game.mjs';
+import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
 import {VIDEO_FPS,motionClock,outputFresh} from './smooth-clock.mjs';
 import {Dialogue} from './dialogue.mjs';
@@ -287,7 +271,7 @@ const track=document.querySelector('#track'), volume=document.querySelector('#vo
 const playing=document.querySelector('#playing'), level=document.querySelector('#level');
 const dialogueVolume=document.querySelector('#dialogueVolume'),dialogueLevel=document.querySelector('#dialogueLevel');
 const dialogueStatus=document.querySelector('#dialogueStatus');
-const reply=document.querySelector('#reply'),scene=document.querySelector('#scene');
+const reply=document.querySelector('#reply');
 const replyStatus=document.querySelector('#replyStatus');
 const replyHelp=document.querySelector('#replyHelp'),defaultHelp=replyHelp.textContent;
 let previousRelease,replyConfigured=false,savingReply=false,replyRevision=0;
@@ -345,17 +329,8 @@ reply.onchange=async()=>{
     controls();
   }
 };
-scene.onclick=async()=>{
-  if(!sourceId||replyMode()==='off')return;
-  scene.disabled=true;
-  try{
-    const r=await fetch('/scene?id='+sourceId,{method:'POST',signal:AbortSignal.timeout(1800)});
-    const result=await r.json();
-    replyStatus.textContent=result.ok?'正在准备跑况解说':'当前正在播报、处于冷却或不在跑操中';
-  }catch{replyStatus.textContent='解说服务未连接';}
-};
 async function receiveLine(line){
-  if(state?.host?.mic || state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !state.source?.connected ||
+  if(state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !state.source?.connected ||
       !acceptsReply(line))return;
   lastSeq=line.seq;
   const active=ctx,version=epoch;
@@ -369,7 +344,7 @@ async function receiveLine(line){
     }
   }
   if(active!==ctx || version!==epoch || state.commentary?.seq!==line.seq ||
-      state.host?.mic || state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
+      state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
     if(sound.dialogue.liveBusy)spoken++;
@@ -387,22 +362,6 @@ let starting=false, inUse=false, mirrored=false;
 const el=id=>document.getElementById(id);
 const previewTab=crypto.randomUUID();
 const coach=hostDesk(updateRelay);
-// Sample only real mouse movement over this desk. Drop intermediate points
-// instead of queueing stale motion when the local stage is busy.
-let sentPoint=-Infinity,pointPending=false;
-window.addEventListener('pointermove',async e=>{
-  if(!e.isTrusted||e.pointerType!=='mouse'||nativeWindow||mirrored||document.hidden||
-     !state?.source?.connected||!state.host?.ready||state.paused||state.phase==='photo'||
-     pointPending||performance.now()-sentPoint<100)return;
-  const unit=v=>Math.round(Math.max(0,Math.min(1,v))*32)/32;
-  pointPending=true;
-  sentPoint=performance.now();
-  try{
-    await fetch('/coach-pointer',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({round:state.round,phase:state.phase,x:unit(e.clientX/innerWidth),y:unit(e.clientY/innerHeight)}),
-      signal:AbortSignal.timeout(1000)});
-  }catch{}finally{pointPending=false;}
-},{passive:true});
 const trialSound=previewAudio(el('listen'),async value=>{
   try{
     const r=await fetch('/room',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,
@@ -436,8 +395,8 @@ function roomDesk(){
   }
   el('roomValue').textContent='第 '+state.round+' 场';
   const course=state.trackShape==='square'?'方形跑道':'椭圆跑道';
-  el('roomTip').textContent=photo?'合影后回到起跑线，重新热身一分钟。':course+' · '+
-    (r?(preview?'热身一分钟后自动开跑，可用模拟礼物测试入队。':'热身一分钟后自动开跑，热身期间不消耗礼物特效时间。'):
+  el('roomTip').textContent=photo?'合影后回到起跑线，重新热身 '+WARMUP+' 秒。':course+' · '+
+    (r?(preview?'热身 '+WARMUP+' 秒后自动开跑，可用模拟礼物测试入队。':'热身 '+WARMUP+' 秒后自动开跑，热身期间不消耗礼物特效时间。'):
       preview?'可模拟互动，也可以提前合影。':'可发「我在」找小熊，发「累了」喝口水。');
   const keys=preview?(photo?['heart','generic']:['jump','hello','heart','glasses','generic',...(r?[]:['photo','sun','rain','snowfall'])]):[];
   for(const b of document.querySelectorAll('[data-room]')){
@@ -478,7 +437,7 @@ el('openScreen').onclick=()=>{
   if(!recorder)return;
   if(screenWindow && !screenWindow.closed){screenWindow.focus();return;}
   screenWindow=window.open('','_blank','popup,width=405,height=720');
-  if(!screenWindow){status.value='请允许主持台打开纯画面窗口';return;}
+  if(!screenWindow){status.value='请允许控制台打开纯画面窗口';return;}
   const doc=screenWindow.document;
   doc.title='一二布布 · 竖屏画面';
   doc.body.style.cssText='margin:0;background:black;overflow:hidden';
@@ -499,13 +458,13 @@ function controls(){
   start.disabled=starting || (!recorder && (!state || inUse));
   track.disabled=volume.disabled=dialogueVolume.disabled=starting || inUse;
   reply.disabled=!replyConfigured||savingReply||nativeWindow||mirrored||!!state?.source?.preview||starting||inUse;
-  scene.disabled=mirrored||state?.phase!=='race'||!recorder||!state?.source?.connected||replyMode()==='off'||state?.paused||state?.photoUntil>state?.now;
+
 }
 function musicStatus(){
   if (!sound) return;
   if(sound.dialogue){
     const cue=sound.dialogue.caption();
-    dialogueStatus.textContent=state?.host?.mic?'主播讲话中 · 小熊已让声':!sound.dialogue.level?'对白已静音':cue ? cue.speaker+' · '+cue.text:
+    dialogueStatus.textContent=!sound.dialogue.level?'对白已静音':cue ? cue.speaker+' · '+cue.text:
       state?.lobby?(replyMode()==='off'?'互动解说已关闭':'等待操场互动'):'跑操中 · 观众互动优先';
   }
   if(state?.lobby)playing.textContent='起跑线伴奏 · 起跑后切换到'+(sound.bg?'原版《跑步曲》':'备用合成伴奏');
@@ -544,7 +503,7 @@ async function updateRelay(){
       start.hidden=true;
       for(const item of document.querySelectorAll('.desk>.music'))item.hidden=item.id!=='replyPanel';
       for(const option of reply.options)option.hidden=option.disabled=!['local','chat'].includes(option.value);
-      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。解说模式在主持台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
+      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。解说模式在控制台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
       status.value=data.windowReady?'竖屏输出中 · '+data.fps+' 帧/秒 · 音频峰值 '+data.peak.toFixed(2):'等待竖屏窗口';
     }
     if(isMac&&!data.preview){
@@ -552,7 +511,7 @@ async function updateRelay(){
         login:'请先登录抖音直播伴侣。',window:'请打开直播伴侣主窗口并保持展开。',
         layout:'请在开播前展开「互动消息」，同时显示礼物和评论分区。',
         panel:'未找到「互动消息」面板，请展开直播伴侣右侧面板。'};
-      el('macTip').textContent=data.director?.input==='manual'?'手动代录，无需面板读取权限。':mirrored?'正在同步原主持台。':data.source?.connected?
+      el('macTip').textContent=data.director?.input==='idle'?'尚未读取消息，可在控制台连接本机互动面板。':mirrored?'正在同步原控制台。':data.source?.connected?
         '已定位消息分区，实际互动请在直播间核对。':(help[data.reader?.lastIssue]||'尚未读取到直播伴侣，请检查辅助功能权限和面板布局。');
     }
     if(mirrored||windowMode){
@@ -563,11 +522,11 @@ async function updateRelay(){
     if(data.release!==previousRelease){
       previousRelease=data.release;
       const version=/^interaction-\d{8}-(\d+\.\d+)$/.exec(data.release)?.[1];
-      const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏主持台');
-      document.title=heading+' · 现场主持';
+      const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏控制台');
+      document.title=heading+' · 自动跑操';
       document.querySelector('.desk h2').textContent=heading;
       replyConfigured=!!version&&document.querySelector('.deskVersion').textContent.endsWith('V'+version);
-      replyHelp.textContent=mirrored?'只读同步原主持台的解说。切换模式请在原主持台操作。':
+      replyHelp.textContent=mirrored?'只读同步原控制台的解说。切换模式请在原控制台操作。':
         replyConfigured?defaultHelp:'请先停播，重启本机服务以加载当前版本。';
     }
     const c=data.commentary;
@@ -690,12 +649,12 @@ function draw(frameIndex){
 events.onmessage=e=>{
   const last=state;
   state=JSON.parse(e.data);
-  if(!state.source?.connected || state.host?.mic || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
+  if(!state.source?.connected || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
       (nativeWindow && last?.singleChat!==state.singleChat) ||
       (last?.commentary && !state.commentary))discardReply();
   roomDesk();
   coach.frame(state);
-  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.manual?'由主持人代录观众弹幕，不接收礼物。':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
+  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
   received=performance.now();
   if (!timer) {
     timer=setInterval(draw,1000/(state.source?.preview?30:15));

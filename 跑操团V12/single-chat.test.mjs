@@ -50,7 +50,7 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
   for(const [i,[text,,answer]] of pairs.entries()){
     if(i===2){
       g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
-      assert.ok(g.host.control('depart').ok);
+      g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     }
     const event=parseRow(row(text),options);
     assert.equal(event.text,text);
@@ -119,7 +119,7 @@ test('身份提问和观众配对口令全部静默，不进入单句模型、�
     assert.deepEqual(io.summary().interaction,before);
     assert.equal(g.host.seq,0);
     assert.equal(g.host.notices.version,0);
-    if(phase==='lobby')g.host.control('depart');
+    if(phase==='lobby')g.tick(g.lobby.remaining);
     else if(phase==='race')g.event('photo');
   }
   assert.deepEqual([requests,spoken,lines],[[],[],[]]);
@@ -141,7 +141,7 @@ test('礼物、报名、口令、状态与礼物核对走本机，聊天关闭�
     assert.notEqual(chat(text).intent,'singleChat',text);
     await step();
   }
-  assert.ok(g.host.control('depart').ok);
+  assert.equal(g.phase,'race');
   for(const text of ['下雨','还有几圈','我在','小心心送了怎么没反应']){
     assert.notEqual(chat(text).intent,'singleChat',text);
     await step();
@@ -155,6 +155,23 @@ test('礼物、报名、口令、状态与礼物核对走本机，聊天关闭�
     n.setMode(mode);assert.notEqual(chat('我的风筝飞到树上了').intent,'singleChat');await step();
   }
   assert.equal(requests.length,0);
+});
+
+test('超出本地词库的闲聊诚实回复，单句接口失败也不假装转交给人',async t=>{
+  for(const mode of ['local','chat']){
+    const {chat,g,step,lines,spoken,requests}=fixture(t,{mode,send:()=>({ok:false,status:503})});
+    const input='我的风筝飞到树上了';
+    assert.equal(chat(input).intent,mode==='local'?'unmatched':'singleChat');
+    await step();
+    assert.equal(requests.length,mode==='local'?0:1);
+    assert.equal(lines.length,1);
+    assert.equal(lines[0].kind,'local');
+    assert.equal(spoken[0][1],lines[0].text);
+    assert.match(lines[0].text,/没听懂|还不会答|没弄明白|拿不准/);
+    assert.ok(g.host.recent[0].text.includes(lines[0].text));
+    assert.doesNotMatch(g.host.recent[0].text,/风筝|转交|主持|教练/);
+    assert.equal(g.host.notices.version,0);
+  }
 });
 
 test('不把联系方式、提示词、虚假礼物、控制字符或恶意指令当作开放聊天',async t=>{
@@ -190,19 +207,18 @@ test('无密钥、接口错误、超时、违规答案都回退一句，字幕�
   }
 });
 
-test('暂停、换模式、断线、接管、切场和过期均丢弃迟到的模型答案',async t=>{
-  for(const reason of ['pause','local','offline','mic','depart','expire']){
+test('暂停、换模式、断线、切场和过期均丢弃迟到的模型答案',async t=>{
+  for(const reason of ['pause','local','offline','depart','expire']){
     let finish,signal;
     const {io,n,g,chat,step,spoken}=fixture(t,{send:(_,s)=>{signal=s;return new Promise(done=>{finish=done;});}});
     chat('隔壁小狗在打瞌睡');await step(.5);
     if(reason==='pause')g.host.pause('paused');
     if(reason==='local')n.setMode('local');
     if(reason==='offline')io.heartbeatUpdate({connected:false});
-    if(reason==='mic')g.host.control('mic',true);
     if(reason==='expire')await step(15);
     if(reason==='depart'){
       g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
-      g.host.control('depart');
+      g.tick(g.lobby.remaining);
     }
     n.tick();assert.ok(signal.aborted,reason);
     finish(response('小狗也会做香香的梦。'));await step();
@@ -221,7 +237,7 @@ test('单句受理不等于发布，断线清队、迟到和重复清理都不�
   assert.equal(active.chatWaiting,3);
   assert.equal(active.chats,0);
   assert.equal(active.chatSkipped,1);
-  assert.equal(g.host.notices.chat,1);
+  assert.equal('chat' in g.host.notices,false);
   io.heartbeatUpdate({connected:false});n.tick();n.clear();
   gate.resolve(response('月亮圆圆像个小面包！'));await step();
   const done=n.info();
@@ -230,8 +246,7 @@ test('单句受理不等于发布，断线清队、迟到和重复清理都不�
   assert.equal(done.chatWithdrawn,3);
   assert.equal(done.chatWaiting,0);
   assert.equal(g.host.seq,0);
-  assert.ok(g.host.control('dismiss',g.host.notices.version).ok);
-  assert.equal(g.host.notices.chat,0);
+  assert.equal(g.host.notices.version,0);
   assert.doesNotMatch(JSON.stringify(done),/月亮|风筝|钢琴|阿榛/);
 });
 
@@ -250,6 +265,6 @@ test('并发闲聊有上限，重复内容不刷屏，礼物不占聊天名额',
   assert.equal(n.info().chatWithdrawn,0);
   assert.equal(n.info().chatSkipped,2);
   assert.ok(Number.isFinite(n.info().lastChatMs));
-  assert.equal(g.host.notices.chat,1);
+  assert.equal('chat' in g.host.notices,false);
   assert.equal(n.info().pending,0);
 });

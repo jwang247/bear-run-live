@@ -13,7 +13,7 @@ function session(offerChat){
   const g=io.game;
   io.heartbeatUpdate({connected:true});
   g.host.open();
-  g.host.control('depart');
+  g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
   let n=0;
   const chat=text=>{
     const item=row(text);

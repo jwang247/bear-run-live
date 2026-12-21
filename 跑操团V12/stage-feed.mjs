@@ -169,9 +169,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
-    connected:()=>team.host.ready && !team.host.mic && (preview?activeStage():emitting()) && summary().source.connected});
+    connected:()=>team.host.ready && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
-  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
+  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,
     output:()=>desks.size>0 && emitting(),clear:()=>narrator.clear()});
 
   function markOutput(){
@@ -312,19 +312,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         res.writeHead(204).end();
         return;
       }
-      if(mirror && ['/event','/source','/scene','/room','/host','/coach-pointer'].includes(url.pathname)){
+      if(mirror && ['/event','/source','/scene','/room','/host'].includes(url.pathname)){
         req.resume();
         throw reject(403,'mirror_read_only');
-      }
-      if(url.pathname==='/coach-pointer'){
-        requireRenderer(req);
-        const {x,y,round,phase}=await readJson(req)??{};
-        if(!desks.size || req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'desk_required');
-        if(![x,y].every(v=>Number.isFinite(v)&&v>=0&&v<=1))throw reject(400,'invalid_point');
-        // Visual cue only. Never advance the host's activity deadline.
-        if(round===team.round && phase===team.phase && summary().source.connected)team.coach.point(x,y);
-        res.writeHead(204).end();
-        return;
       }
       if(url.pathname==='/host'){
         requireRenderer(req);
@@ -372,12 +362,6 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         return send(res, result.status, result.body);
       }
       if (['/frame', '/stop'].includes(url.pathname)) return await writeMedia(req, res, url);
-      if(url.pathname==='/scene'){
-        requireRenderer(req);
-        req.resume();
-        if(!session || url.searchParams.get('id')!==session)throw reject(403,'renderer_required');
-        return send(res,200,{ok:narrator.cue({topic:'scene'})});
-      }
       if (!['GET', 'HEAD'].includes(req.method)) throw reject(405, 'get_required');
       if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) throw reject(403, 'cross_origin');
       if (req.headers['sec-fetch-site'] === 'cross-site') throw reject(403, 'cross_origin');

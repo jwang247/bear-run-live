@@ -1,15 +1,15 @@
-import {HostSession} from './host.mjs';
+import {HostSession,POLL_AT,POLL_FOR} from './host.mjs';
 import {TrackActivity} from './track-activity.mjs';
 import {CoachEvents} from './coach-events.mjs';
-import {Game,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
+import {Game,WARMUP,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
-export const WARMUP=60;
+export {WARMUP};
 const ignored=reason=>({ok:true,ignored:reason});
 
 // "lobby" is the pre-start phase in the desk and renderer protocol.
 // It uses the racecourse and a separate warm-up clock. Gift durations and
-// the race clock stay frozen until warm-up ends or the host starts early.
+// the race clock stay frozen until warm-up ends.
 export class LobbyGame extends Game {
   constructor({preview=false,random=Math.random,runningOrder}={}){
     super({runningOrder});
@@ -50,11 +50,6 @@ export class LobbyGame extends Game {
     }
     return result;
   }
-  depart(reason){
-    if(!this.lobby||this.paused)return {ok:false,reason:'stale'};
-    if(reason!=='host'||!this.host.ready)return {ok:false,reason:'host_required'};
-    return this.#start();
-  }
   #start(){
     this.host.resetDisplay();
     this.weatherMode='auto';
@@ -62,7 +57,6 @@ export class LobbyGame extends Game {
     this.lobby=null;
     this.feed=[];
     this.note('出发啦，去'+venueFor(this.venue).name+'！','whistle',2.6);
-    return {ok:true,started:true};
   }
   dispatch(cmd){
     if(cmd?.type==='auto')return {ok:false,reason:'disabled'};
@@ -89,12 +83,30 @@ export class LobbyGame extends Game {
     // Never spend a late frame on newly unlocked effects or a fresh warm-up.
     const limit=r?r.remaining:this.photo?this.photoUntil-this.now:ROUND-this.elapsed+PHOTO;
     const dt=Math.min(seconds,limit);
+    if(!r){
+      // Split at the vote boundaries so a late frame applies the winning speed
+      // only to the distance actually covered after the vote.
+      let remaining=dt;
+      const step=part=>{
+        this.host.tick(part);
+        this.coach.tick(part);
+        super.tick(part);
+        remaining-=part;
+      };
+      for(const mark of [POLL_AT,POLL_AT+POLL_FOR]){
+        const until=mark-this.elapsed;
+        if(this.photo||until<=1e-8||until>remaining+1e-8)continue;
+        step(Math.min(until,remaining));
+        if(mark===POLL_AT)this.host.startVote();
+        else this.host.finishVote();
+      }
+      if(remaining>0)step(remaining);
+      return;
+    }
     this.host.tick(dt);
     this.coach.tick(dt);
-    if(!r)return super.tick(dt);
     r.time+=dt;
     r.remaining=Math.max(0,WARMUP-r.time);
-    // A timer is not a host action. It cannot renew the director's deadline.
     if(r.remaining<=1e-8){this.#start();return;}
     if(r.hop && r.time>=r.hop.at+JUMP_SECONDS)r.hop=null;
   }

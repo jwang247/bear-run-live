@@ -2,14 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
 import {createInteractions} from './events.mjs';
-import {createDirector,unattendedMs} from './director.mjs';
+import {createDirector} from './director.mjs';
 import {Commentary} from './commentary.mjs';
-import {ROUND,PHOTO,LIMIT} from './gameplay/game.mjs';
+import {WARMUP,ROUND,PHOTO,LIMIT} from './gameplay/game.mjs';
 import {gifts} from './gameplay/gifts.mjs';
 
 function fixture({preview=true,narrate=false}={}){
-  let now=0,id=0,n;
-  const clock=()=>now;
+  let id=0,n;
+  const clock=()=>0;
   const io=createInteractions(clock,null,narrate?(...args)=>n.cue(...args):undefined,preview,
     narrate?(...args)=>n.single(...args):undefined);
   const g=io.game;
@@ -19,7 +19,7 @@ function fixture({preview=true,narrate=false}={}){
   const event=fields=>desk.event({name:'试验昵称',uid:'mock-viewer',id:++id,...fields}).body;
   const chat=(text,extra)=>event({type:'chat',text,...extra});
   const gift=(gift,extra)=>event({type:'gift',gift,...extra});
-  return {io,g,desk,command,chat,gift,view:()=>g.snapshot().coach,advance(ms){now+=ms;},
+  return {io,g,desk,command,chat,gift,view:()=>g.snapshot().coach,
     voice(api,mode='chat'){
       n=new Commentary({game:g,now:clock,connected:()=>true,api,voice:{async render(){return null;},close(){}}});
       n.setMode(mode);
@@ -72,7 +72,6 @@ test('礼物优先，短时爆发最多等待一个动作，较低优先级不�
   const first=view();
   assert.deepEqual(first,{kind:'cheer',seq:2,age:.2});
   for(let i=0;i<100;i++){chat('我在');gift('小心心');}
-  assert.equal(g.coach.point(.2,.4),false);
   assert.deepEqual(view(),first);
   g.tick(1.35);
   assert.deepEqual(view(),{kind:'heart',seq:3,age:0});
@@ -80,85 +79,50 @@ test('礼物优先，短时爆发最多等待一个动作，较低优先级不�
   assert.equal(view(),null);
 });
 
-test('指针仅记录有限、归一化且变化的坐标，移动时保留原序号和进度',()=>{
-  const {g,view}=fixture();
-  for(const [x,y] of [[-1,.2],[.25,1.1],[NaN,.4],[0,Infinity],['0',1],[{},null]])
-    assert.equal(g.coach.point(x,y),false);
-  assert.equal(view(),null);
-  assert.ok(g.coach.point(0,1));
-  g.tick(.3);
-  assert.ok(g.coach.point(.3,.4));
-  const frame=view();
-  assert.deepEqual(frame,{kind:'pointer',seq:1,age:.3,pointer:{x:.3,y:.4}});
-  frame.pointer.x=1;frame.age=0;
-  assert.equal(view().pointer.x,.3);
-  assert.equal(view().age,.3);
-  assert.equal(g.coach.point(.3,.4),false);
-  g.tick(.4);
-  assert.equal(view(),null);
-  assert.equal(g.coach.point(.3,.4),false);
-});
-
-test('喝奶茶只随空闲游戏时间触发，主持讲话立即收杯，暂停或未就绪不播放',()=>{
+test('空闲时喝奶茶，鼠标动画不制造互动，暂停或未就绪不播放',()=>{
   const {g,io,view,command}=fixture({preview:false});
-  g.tick(20);
-  assert.equal(view(),null);
-  assert.equal(g.coach.point(.5,.7),false);
+  g.tick(20);assert.equal(view(),null);
   command('open');
   const before=io.summary().interaction;
   g.tick(19.99);assert.equal(view(),null);
   g.tick(.01);assert.equal(view().kind,'drink');
   g.tick(2.6);assert.equal(view(),null);
-  g.tick(17.4);assert.equal(view().kind,'drink');
-  command('mic',true);
-  assert.equal(view(),null);
-  g.tick(20);assert.equal(view(),null);
-  command('mic',false);
-  g.tick(15);g.coach.point(.1,.5);g.tick(5);assert.equal(view(),null);
-  g.tick(15);assert.equal(view().kind,'drink');
-  command('pause');g.tick(20);
-  assert.equal(view(),null);
   assert.deepEqual(io.summary().interaction,before);
   assert.equal(g.players.length,0);
   assert.equal(g.host.seq,0);
+  g.tick(g.lobby.remaining);
+  g.tick(20);assert.equal(view().kind,'drink');
+  command('pause');g.tick(20);assert.equal(view(),null);
 });
 
 test('发令、合影和回起跑线清空动作，合影礼物预约不补播手势，序号跨场递增',()=>{
-  const {g,view,command,gift,chat}=fixture();
+  const {g,view,gift,chat}=fixture();
+  g.tick(WARMUP-.1);
   gift('小心心');gift('玫瑰');
   const first=view();
-  command('depart');assert.equal(view(),null);
+  g.tick(.1);assert.equal(view(),null);
   g.tick(2);assert.equal(view(),null);
   g.tick(ROUND-2.2);chat('我在');const last=view();
   assert.ok(last.seq>first.seq);
   g.tick(.2);assert.equal(g.phase,'photo');
   assert.equal(view(),null);
   assert.ok(gift('小心心',{uid:'next'}).action.queued);
-  assert.equal(g.coach.point(.2,.4),false);
   assert.equal(view(),null);
   g.tick(PHOTO);assert.equal(view(),null);
   assert.equal(g.players.length,1);
   chat('我在');assert.ok(view().seq>last.seq);
 });
 
-test('断线或无人操作时清空手势，指针和观众事件都不能延长主持期限',()=>{
-  const {g,view,desk,command,chat,advance}=fixture({preview:false});
+test('断线清空手势，恢复心跳不能补播动作，新互动需再次开启',()=>{
+  const {view,desk,command,chat}=fixture({preview:false});
   command('open');
   chat('我在');assert.equal(view().kind,'chat');
   desk.heartbeatUpdate({connected:false});
   assert.equal(view(),null);
-  assert.equal(g.coach.point(.4,.4),false);
   desk.heartbeatUpdate({connected:true});
+  assert.equal(chat('我在').reason,'not_live');
   command('open');assert.equal(view(),null);
-  const before=desk.status().manualActions;
-  for(let ms=0;ms<unattendedMs;ms+=2000){
-    g.coach.point(ms/unattendedMs,.4);
-    chat('我在');
-    advance(2000);g.tick(2);desk.heartbeatUpdate({connected:true});
-  }
-  assert.equal(desk.status().manualActions,before);
-  assert.equal(g.host.reason,'unattended');
-  assert.equal(view(),null);
+  chat('跳');assert.equal(view().kind,'chat');
 });
 
 for(const fallback of [false,true])test('单句'+(fallback?'本地兜底':'模型')+'只有实际发布才打字，读取多帧不重播',async()=>{
@@ -180,12 +144,12 @@ for(const fallback of [false,true])test('单句'+(fallback?'本地兜底':'模�
 });
 
 test('取消的单句、礼物答谢和场景旁白不会假装回复观众，已发布的主题回复正常触发',async()=>{
-  const {g,chat,gift,voice,view,command}=fixture({narrate:true});
+  const {g,chat,gift,voice,view}=fixture({narrate:true});
   let resolve;
   const n=voice({chat:()=>new Promise(done=>{resolve=done;}),
     reply:async({topic})=>({source:'deepseek',text:topic==='scene'?'脚步跟上节拍啦！':'辛苦了，早点休息吧！'})});
   chat('今天捡到一只小花猫');
-  command('depart');assert.equal(view(),null);
+  g.tick(WARMUP);assert.equal(view(),null);
   resolve({source:'deepseek',text:'小花猫好可爱呀！'});
   await settle();
   assert.equal(n.frame(),null);assert.equal(view(),null);

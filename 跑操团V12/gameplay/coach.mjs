@@ -47,7 +47,8 @@ function paw(c,x,y,angle,r=1){
   c.restore();
 }
 function mouse(c,x,y,press,raise){
-  c.save();c.translate(154+x,86+y);c.rotate(-.56);
+  const tilt=x*.003;
+  c.save();c.translate(154+x,86+y);c.rotate(-.56+tilt);
   oval(c,0,9,54,65,'#915e383b');
   box(c,-52,-62,104,129,47,'#d88f5a',ink,4);
   box(c,-52,-62+press*4,104,120,47,cream,ink,4);
@@ -57,7 +58,7 @@ function mouse(c,x,y,press,raise){
   shape(c,'M-6 -40 H5 M-6 -33 H5 M-6 -26 H5',null,'#356850',2.3);
   oval(c,-27,-40,7,3,'white',-.55);
   c.restore();
-  paw(c,154+x+7*raise,76+y+press*9+142*raise,-.72,.94);
+  paw(c,154+x+7*raise,76+y+press*9+142*raise,-.72+tilt,.94);
 }
 function keyboard(c,key,depth){
   c.save();c.translate(16,68);c.rotate(-.34);
@@ -162,28 +163,19 @@ function action(c,kind,t,x,y){
     }
   }
   if(raise)celebrate(c,t,raise);
-  if(kind==='heart')click(c,t,hits[0],156,24,true);
-  if(kind==='gift'){click(c,t,hits[0],154,26,false);click(c,t,hits[1],193,30,false);}
+  if(kind==='heart')click(c,t,hits[0],156+x,30+y,true);
+  if(kind==='gift'){click(c,t,hits[0],154+x,29+y,false);click(c,t,hits[1],182+x,33+y,false);}
 }
 
-// Interpolate the desk pointer between 10 Hz snapshots, separately per canvas.
-// On stale frames and pauses the tabletop rests immediately.
+// Trace a small figure eight on the mouse pad, independent of gesture age.
+// A five-second cycle joins seamlessly across the warm-up and race clocks.
 export function coachDesk(){
-  let dx=0,dy=0,last;
   return (c,s,time)=>{
     if(s.photoUntil>s.now)return;
-    const a=ready(s)?s.coach:null;
+    const live=ready(s),a=live?s.coach:null;
     const t=a?a.age+clamp(time-(s.lobby?.time??s.now),0,.24):0;
-    const point=a?.kind==='pointer'&&a.pointer;
-    const dt=last==null?0:time-last;
-    last=time;
-    if(point){
-      const factor=1-Math.exp(-18*clamp(dt,0,.24));
-      dx=mix(dx,(point.x-.5)*52,factor);
-      dy=mix(dy,(point.y-.5)*29,factor);
-    }else if(ready(s)&&dt>0&&dt<.25){
-      dx*=Math.exp(-dt*20);dy*=Math.exp(-dt*20);
-    }else dx=dy=0;
+    const phase=live?((s.lobby?s.now+time:time)%5)*TAU/5:0;
+    const dx=21*Math.sin(phase),dy=10*Math.sin(2*phase)-dx*.1;
 
     const {deskX,deskWidth:w,y,height:h,radius:r}=lowerRow;
     c.save();c.translate(deskX,y);

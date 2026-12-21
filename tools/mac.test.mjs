@@ -60,10 +60,10 @@ test('Reader drops old gifts, chat imitations, permissions loss and reconnect re
   }finally{finish()}
 });
 
-test('Mac 起跑线在连接和主持都就绪后才播放伴奏，断线不会播放互动音效',()=>{
+test('Mac 起跑线在连接和本机场次都就绪后才播放伴奏，断线不会播放互动音效',()=>{
   const calls=[];
   const audio=Object.assign(Object.create(RunAudio.prototype),{
-    ctx:{currentTime:0},stop(){},play(group){calls.push(group)},hostTalking:false
+    ctx:{currentTime:0},stop(){},play(group){calls.push(group)}
   });
   const state={source:{connected:false},host:{ready:true},lobby:{time:0,hop:null},round:1};
   RunAudio.prototype.update.call(audio,state);

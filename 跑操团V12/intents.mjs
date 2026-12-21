@@ -13,6 +13,16 @@ function activityQuestion(text){
   const q=text.replace(/^(?:请问(?:一下)?|问一下|主播|小熊)[，, ]?/u,'')
     .replace(/[？?！!。～~]+$/u,'').replace(/[啊呀呢嘛啦]$/u,'');
   const spectator=q.replace(/^(?:我(?:这个|这种)?|观众)?(?:还?没(?:有)?|未|不)(?:进队|入队|加入|报名|上跑道|送礼物?)(?:的(?:人|观众)?)?[，, ]?/u,'');
+  // Vote questions only explain the rules. The actual pace choices must
+  // still be sent on their own, without a question or a change prefix.
+  if(/^(?:(?:步速|速度)(?:投票)?|投票)?(?:平票|平局|票数一样|无人投票|没人投票|没人投)(?:了)?(?:怎么办|会怎样|怎么算|呢)?$/u.test(q) ||
+     /^(?:步速|速度)(?:投票)?(?:规则|谁决定|怎么决定|怎么结算|怎么算票|怎么算)$/u.test(q))return 'paceRules';
+  if(/^(?:什么时候|几秒后)(?:加速|减速|调速|改步速|投步速票?)$/u.test(q) ||
+     /^(?:步速|速度)(?:投票)?(?:什么时候开始|什么时候结束|几点开始|几秒结束|持续多久|投多久|多久|几秒|多少秒)$/u.test(q))return 'paceWhen';
+  if(/^(?:(?:步速|速度)(?:投票)?|我)?(?:也|还)?(?:可以|能|能不能|怎么|如何|可不可以)?(?:改票|改投|换票)(?:吗|不)?$/u.test(spectator))return 'paceChange';
+  if(/^(?:我|我们|大家|观众)?(?:也|还)?(?:可以|能不能|能|怎么(?:才能)?|如何|可不可以)(?:加速|减速|调速|改步速|投步速票?|投速度票?|参加步速投票)(?:吗|不)?$/u.test(spectator) ||
+     /^(?:步速|速度)(?:投票)?(?:怎么玩|怎么投票?|怎么选|怎么改|怎么参加|要发什么)$/u.test(q))return 'paceHelp';
+  if(/^(?:怎么|如何)投票$/u.test(q))return 'voteHelp';
   if(/^(?:找找|寻物|找图标|找星星|找小花|找太阳|找爱心)(?:游戏)?(?:怎么(?:玩|找|参加|回答|猜)|是(?:什么|啥)|怎么玩的|在哪(?:里)?|规则|要发什么|有啥用|吗)?$/u.test(q) ||
      /^(?:那个|这个)?(?:图标|星星|小花|太阳|爱心)(?:应该|要)?(?:怎么找|在哪找|在哪里找|跟着谁)$/u.test(q) ||
      /^(?:我|我们|大家|观众)?(?:也|还)?(?:可以|能不能|能|想|怎么(?:才能)?|如何|可不可以)(?:玩|参加|试试)?(?:找找|寻物|找(?:星星|图标|小花|太阳|爱心))(?:吗|不)?$/u.test(spectator))return 'seekHelp';
@@ -45,7 +55,7 @@ export function hostedCommand(text) {
   if (/^(?:我要跑(?:步|操)?|(?:怎么|如何)(?:才能|能|可以)?(?:上跑道|进队|进来|跑步)|(?:要)?发什么(?:才|能|可以)?(?:跑步|跑操|入队|参加|进队)|(?:能不能|可以)?带上我|(?:要|必须)?送礼(?:物)?才(?:能|可以).{1,5}吗)[啊呀呢]?[？?]?$/.test(text))return {action:'howTo'};
   if (/^(?:刚才|刚刚)?(?:我的?)?(?:送过|送了|送的)?(?:礼物|小心心)(?:收到(?:了)?吗|到(?:了)?吗|呢|送了怎么没反应|怎么没反应)?[？?]?$/.test(text)&&/送过|送了|送的|收到|到了/.test(text))return {action:'receipt'};
   if (/^(?:还差几个人(?:开始|开跑)|为什么不开始|为啥不(?:开始|开跑)|啥时候开跑)[啊呀呢]?[？?]?$/.test(text))return {action:'startHelp'};
-  if (/^(?:可以|能不能|怎么|还能)?(?:改票|换场地|改投|换个地方跑|换地方)(?:吗|呀|呢)?[？?]?$/.test(text))return {action:'venueHelp'};
+  if (/^(?:可以|能不能|怎么|还能)?(?:换场地|换个地方跑|换地方)(?:吗|呀|呢)?[？?]?$/.test(text))return {action:'venueHelp'};
   if (/^(报名|加入|报到|我要报名|我要加入|报名跑步|加入跑步|加入跑操)$/.test(text)) return {action:'signup'};
   if (/^(我在|我在这里|查队|我在哪[里啊呀]?|定位|定位小熊|找我|我排第几|我报名了吗|我已(?:经)?加入怎么找不到我)[？?]?$/.test(text)) return {action:'locate'};
   if (/^(?:我(?:也)?(?:想|要)?)?(累了|跑累了|要休息|休息|喝水|补水|喝口水|来杯水|跑不动|好累)[呀啦啊]?$/.test(text)) return {action:'drink'};
@@ -275,7 +285,7 @@ export function localLine(intent, state = {}) {
     case 'lapDuration': return '正常跑一圈大约' + LAP + '秒，队伍停下来时，圈数也跟着停。';
     case 'lapTotal': return '每场按时间结束，跑满' + ROUND / 60 + '分钟就合影，跑几圈要看途中停了多久。';
     case 'lapCount': {
-      if (!Number.isFinite(distance) || distance < 0 || distance > ROUND / LAP + 1e-7)
+      if (!Number.isFinite(distance) || distance < 0 || distance > ROUND * 1.24 / LAP + 1e-7)
         return '圈数跟着队伍走，半路入队的小熊从入队时开始算。';
       const laps = Math.floor(distance + 1e-8);
       if (photo) return '这一场队伍一共跑完了' + laps + '圈，来拍张合照吧！';

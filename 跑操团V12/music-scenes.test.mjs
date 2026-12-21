@@ -93,7 +93,7 @@ test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌�
     g.tick(PHOTO);ctx.currentTime+=PHOTO;
   }
   assert.equal(requests.filter(u=>u===song).length,1);
-  audio.jump(true);audio.update(snap(g));g.depart('host');audio.update(snap(g));
+  audio.jump(true);audio.update(snap(g));g.tick(g.lobby.remaining);audio.update(snap(g));
   assert.equal(original().at(-1).offset,0);
   audio.dispose();assert.ok(original().every(n=>n.disconnected));
 });
@@ -114,7 +114,7 @@ test('本机试听 · 媒体播放器和正式混音使用同一原曲，并且�
   assert.deepEqual(events,[true]);
   assert.equal(requests.filter(u=>u===song).length,1);
   const [track]=tracks;assert.equal(track.paused,true);
-  g.depart('host');preview.update(snap(g));preview.update(snap(g));
+  g.tick(g.lobby.remaining);preview.update(snap(g));preview.update(snap(g));
   assert.equal(track.paused,false);assert.equal(track.plays,1);
   assert.ok(Math.abs(track.currentTime-clipStart)<.2);
   assert.equal(track.playbackRate,RUN_RATE);
@@ -139,7 +139,7 @@ test('试听动态语音 · 只播当前序号，一次取音失败后重试，�
   ctx.currentTime+=.1;assert.equal(preview.caption().text,line.text);
   preview.update(snap(g,{...reply(2),hasAudio:false}));await flush();
   assert.ok(!requests.some(u=>u.includes('seq=2')));
-  assert.ok(g.depart('host').ok);ctx.currentTime+=180;preview.update(snap(g));
+  g.tick(g.lobby.remaining);ctx.currentTime+=180;preview.update(snap(g));
   assert.ok(ctx.started.some(n=>n.buffer.url===song));
   ctx.currentTime+=1.3;g.tick(1.3);preview.update(snap(g,reply(3,false)));await flush();
   assert.equal(spoken().length,2);
@@ -160,7 +160,7 @@ test('旧语音即使完成解码也不能跨序号、开跑、轮次或试听�
     preview.update(snap(g,line));await flush();
     assert.equal(typeof finish,'function');
     if(seq===1)preview.update(snap(g,{...reply(55),hasAudio:false}));
-    if(seq===2){g.depart('host');preview.update(snap(g,line))}
+    if(seq===2){g.tick(g.lobby.remaining);preview.update(snap(g,line))}
     if(seq===3){g.tick(ROUND+PHOTO);preview.update(snap(g,line))}
     if(seq===4)await button.click();
     finish();await flush();
@@ -170,7 +170,7 @@ test('旧语音即使完成解码也不能跨序号、开跑、轮次或试听�
 
 test('试听断线立即停歌和语音，首个就绪帧恢复授权，不补播旧回复',async t=>{
   const {preview,button,states,events,requests}=fixture(t),g=new LobbyGame({preview:true});
-  g.depart('host');
+  g.tick(g.lobby.remaining);
   preview.update(snap(g));
   await button.click();
   const [ctx]=states,line=reply(10,false);

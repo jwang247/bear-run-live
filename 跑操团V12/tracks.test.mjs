@@ -17,7 +17,7 @@ test('All eight courses stay fixed through warmup, running and the photo. Next r
       assert.equal(g.phase,'lobby');
       assert.equal(g.venue,v.key);
       assert.equal(g.roomInfo().trackShape,shape);
-      assert.equal(g.depart('host').ok,true);
+      g.tick(g.lobby.remaining);
       assert.equal(n,2);
       g.tick(LAP);
       assert.ok(Math.abs(g.distance-1)<1e-6);

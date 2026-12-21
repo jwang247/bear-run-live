@@ -35,7 +35,7 @@ function stage(t,mode='ai'){
     }
   }
   const go=()=>{g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
-    assert.ok(g.host.control('depart').ok);};
+    g.tick(g.lobby.remaining);assert.equal(g.phase,'race');};
   return {g,send,wait,go,narrator,requests,spoken};
 }
 test('本机回应区分被夸对象和下班、加班，重复话题轮换，保留身份与进度边界',async t=>{
@@ -53,7 +53,7 @@ test('本机回应区分被夸对象和下班、加班，重复话题轮换，�
   assert.equal(requests.length,0);
   assert.equal(g.players.length,1);
   assert.match(send('小熊跑多久了'),/已跑84秒/);
-  assert.match(send('怎么跑这么久'),/还剩216秒/);
+  assert.match(send('怎么跑这么久'),/还剩96秒/);
 });
 test('新增话题和起跑前聊天只用本机，错配的话题和原始文本不能进入接口',async t=>{
   const {g,send,wait,go,narrator,requests,spoken}=stage(t);

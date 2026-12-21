@@ -14,7 +14,7 @@ function fixture(){
   const chat=(text,name='星星',uid)=>emit({type:'chat',name,text,...(uid?{uid}:{})});
   const give=(gift,name='星星',count=1,uid)=>emit({type:'gift',name,gift,count,...(uid?{uid}:{})});
   give('小心心');
-  g.depart('host');
+  g.tick(WARMUP);assert.equal(g.phase,'race');
   return {api,g,chat,give,last:()=>g.host.recent[0].text};
 }
 
@@ -26,10 +26,11 @@ for(const [gift,seconds,kind] of [
     for(const deficit of [0,.1]){
       const {api,g,give,chat,last}=fixture();
       g.tick(ROUND-seconds+deficit);
+      const before=g.host.seq;
       const decision=give(gift,'小树').action;
       assert.equal(decision.queued,deficit>0);
       if(deficit){
-        assert.match(last(),/下一场.*无需重复送/);
+        assert.equal(g.host.seq,before);
         assert.equal(api.summary().waiting,1);
         assert.equal(g.snapshot().nextSeats,1);
         assert.equal(g.players.length,1);
@@ -83,7 +84,7 @@ test('最后两秒所有礼物均排到下场，包含已有队员，合影仍�
     assert.equal(give(gift).action.queued,true);
     assert.equal(give(gift,'新来的').action.queued,true);
     assert.equal(api.summary().nextSeats,2);
-    chat('报名','新来的');assert.match(last(),/下一场排队第2位/);
+    chat('报名','新来的');assert.match(last(),/下一场保留席位/);
     g.tick(2);
     assert.equal(g.snapshot().giftWindow,'next');
     assert.deepEqual(g.album.players.map(p=>p.name),['星星']);
@@ -129,7 +130,7 @@ test('提前合影留下的轿子和排队占用同一名额表，席位已满�
   assert.equal(g.snapshot().nextFull,false);
 });
 
-test('已满时问礼物只提示暂勿送礼，礼物失败提醒主持人，口头查询不生成效果',()=>{
+test('已满时问礼物只提示暂勿送礼，礼物失败计入异常记录，口头查询不生成效果',()=>{
   const {g,give,chat,last,api}=fixture();
   for(let i=1;i<LIMIT;i++)give('小心心','队员'+i);
   for(const text of ['墨镜','加油鸭','抖音','爱你呦','礼物玩法','闪耀星辰']){
@@ -155,12 +156,13 @@ test('同名，有来源标识时入队和排位分开；无来源标识只能�
   assert.doesNotMatch(JSON.stringify(g.snapshot()),/test-1|test-2|observer:/);
 });
 
-test('即将暂停时，问答与画面一致，不再介绍礼物或发出新邀请',()=>{
+test('礼物记录不清时，问答与画面一致，仍可参与免费互动',()=>{
   const {g,chat,last}=fixture();
-  g.host.caution=true;
-  for(const text of ['墨镜','礼物玩法','小心心','加油鸭','怎么玩']){
-    chat(text);assert.match(last(),/即将暂停，暂勿送礼/);
+  g.host.attention('unclear');
+  for(const text of ['墨镜','礼物玩法','小心心','加油鸭']){
+    chat(text,'小青');assert.match(last(),/礼物记录不清，暂勿送礼/);
   }
+  chat('怎么玩','小青');assert.match(last(),/跳.*找找/);
 });
 
 const giftRow=count=>({area:'gift',structured:true,parts:['相同昵称','送出','小心心','×'+count]});

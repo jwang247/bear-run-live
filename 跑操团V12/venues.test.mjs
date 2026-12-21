@@ -47,7 +47,7 @@ for(const [key,short,name,sky] of courses){
     assert.equal(g.players.length,0);
     g.tick(WARMUP-1);
     assert.equal(g.phase,'lobby');
-    assert.ok(g.depart('host').ok);
+    g.tick(g.lobby.remaining);
     assert.equal(g.venue,original);
   });
 }
@@ -74,7 +74,7 @@ test('天气票和选场互不串用，三人同选后清票，断线与合影�
   assert.deepEqual(api.votes(),clearSkyVotes);
   const sky=venueFor(g.venue).sky;
   chat('甲','雪地');
-  assert.ok(g.depart('host').ok);
+  g.tick(g.lobby.remaining);
   assert.equal(g.weather,sky);
   assert.equal(chat('甲','下雨').intent,'rain');
   assert.equal(chat('甲','晴天').ignored,'already_voted');
@@ -102,7 +102,7 @@ test('天气票和选场互不串用，三人同选后清票，断线与合影�
   g.tick(PHOTO);
   assert.equal(g.weatherPicks,0);
   chat('甲','海边');
-  assert.ok(g.depart('host').ok);
+  g.tick(g.lobby.remaining);
   assert.equal(g.weather,venueFor(g.venue).sky);
   assert.deepEqual(api.votes(),clearSkyVotes);
 });
@@ -156,7 +156,7 @@ for(const [label,check] of Object.entries(effects)){
     g.tick(WARMUP-.1);
     assert.equal(g.phase,'lobby');
     assert.equal(g.now,0);
-    assert.ok(g.depart('host').ok);
+    g.tick(g.lobby.remaining);
     const p=g.players.find(q=>q.name==='甜筒');
     assert.ok(p);
     const find=kind=>g.effects.find(e=>e.kind===kind&&e.id===p.id);
@@ -164,10 +164,10 @@ for(const [label,check] of Object.entries(effects)){
   });
 }
 
-test('跑操时关闭旧自动突发，弹幕“加速”和旧控制事件不能改变速度',()=>{
+test('关闭旧自动突发，弹幕“加速”只在投票时计票，结算后才提速',()=>{
   const {g,chat,gift}=boot();
   gift('测试队员','小心心');
-  assert.ok(g.depart('host').ok);
+  g.tick(g.lobby.remaining);
   assert.equal(g.snapshot().auto,false);
   assert.equal(g.dispatch({type:'auto',value:true}).ok,false);
   for(const value of ['sleep','freeze','speed','boost']){
@@ -178,14 +178,15 @@ test('跑操时关闭旧自动突发，弹幕“加速”和旧控制事件不�
     g.tick(1);
     assert.equal(g.snapshot().auto,false);
     assert.deepEqual(g.effects,[]);
-    assert.ok(Math.abs(g.distance-sec/LAP)<1e-8);
+    const distance=(sec+Math.max(0,sec-75)*.24)/LAP;
+    assert.ok(Math.abs(g.distance-distance)<1e-8);
   }
 });
 
 test('起跑线和跑道同时只跳一次，忙时弹幕不会排队或重新播放',()=>{
   const {chat,g}=boot();
   for(const phase of ['lobby','race']){
-    if(phase==='race')assert.ok(g.depart('host').ok);
+    if(phase==='race')g.tick(g.lobby.remaining);
     const hop=()=>g.lobby?g.lobby.hop:g.jump;
     assert.ok(chat('甲','小熊跳一下').action);
     const first={...hop()};
@@ -231,7 +232,7 @@ for(const preview of [true,false]){
       assert.equal(g.phase,'lobby');
       if(preview){
         await post('heart',true);
-        assert.equal(g.host.control('depart').ok,true);
+        g.tick(g.lobby.remaining);
       }
       for(const [key] of courses)await post(key,false);
       for(const [kind,sky] of [['sun','sun'],['rain','rain'],['snowfall','snow']]){

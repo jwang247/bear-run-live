@@ -18,7 +18,7 @@ const complaints=[
   ...gifts.map(({gift})=>'我送的'+gift+'呢？')
 ];
 
-test('已送礼的疑问优先交给主持核对，不触发礼物、动作说明或单句聊天',()=>{
+test('已送礼的疑问优先核对队伍记录，不触发礼物、动作说明或单句聊天',()=>{
   for(const enabled of [false,true]){
     const calls=[];
     const io=createInteractions(()=>1000,null,()=>calls.push('cue'),false,()=>calls.push('chat'));
@@ -35,7 +35,7 @@ test('已送礼的疑问优先交给主持核对，不触发礼物、动作说�
       assert.equal(item.type,'chat');
       const result=io.event(item).body;
       assert.ok(['receipt','missing'].includes(result.intent),item.text);
-      assert.match(g.host.recent[0].text,/别重复送，找主持核实/);
+      assert.match(g.host.recent[0].text,/别重复送，请核实赠送记录/);
     }
     assert.deepEqual(reader.tick(rows,30),[]);
     assert.equal(g.host.notices.check,complaints.length);

@@ -2,13 +2,13 @@ import {ROUND,skies} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 
 // This is game state, not a source of audience events. Never infer attendance
-// from the roster or manufacture a receipt, a vote, a gift or host activity.
+// from the roster or manufacture a receipt, a vote or a gift.
 const bears={'一二':-1,'布布':-2};
 const names=id=>id===-1?'一二':'布布';
 const marks={star:'星星',heart:'爱心',sun:'太阳',flower:'小花'};
 const choose=(items,random)=>items[Math.floor(random()*items.length)];
 const left=g=>g.lobby?.remaining??(ROUND-g.elapsed);
-const available=g=>g.host.ready&&!g.paused&&!g.photo&&!g.host.caution&&!g.host.mic&&
+const available=g=>g.host.ready&&!g.paused&&!g.photo&&
   !g.host.notices.unclear&&!g.host.poll;
 const card=(kind,title,hint,voice,extra={})=>({kind,title,hint,voice,...extra});
 function options(g){
@@ -64,7 +64,8 @@ export class TrackActivity {
   reset(){
     this.active=null;
     this.since=0;
-    this.delay=12+this.random()*5;
+    // Leave room for a complete prompt during a 30s warm-up.
+    this.delay=10+this.random()*3;
   }
   // A fresh audience message owns the stage. Keep an unanswered visual
   // clue briefly so a second viewer can still respond to an existing puzzle.
@@ -108,17 +109,12 @@ export class TrackActivity {
       }
       return;
     }
-    if(!this.enabled||g.host.notices.check||left(g)<16||!quiet||g.host.current||g.host.batch||g.host.queue.length){
+    if(!this.enabled||left(g)<16||!quiet||g.host.current||g.host.batch||g.host.queue.length){
       this.since=0;
       return;
     }
     this.since+=dt;
     if(this.since>=this.delay)this.pick(g);
-  }
-  hostQuestion(g){
-    if(!available(g)||left(g)<15||g.host.current||this.active?.kind==='seek')return false;
-    this.pick(g,true);
-    return true;
   }
   // Return only prewritten text; a viewer never supplies a speech prompt.
   respond(g,text){

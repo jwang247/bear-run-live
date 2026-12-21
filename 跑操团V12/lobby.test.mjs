@@ -17,16 +17,16 @@ function boot(offerChat){
   const gift=(name,gift,id=++seq)=>api.event({type:'gift',name,gift,id}).body;
   return {api,g,chat,gift};
 }
-test('Manual and timed starts keep the chosen track through the photo. Reservations cross rounds.',()=>{
+test('Timed starts keep the chosen track through the photo. Reservations cross rounds.',()=>{
   const {g,api,gift,chat}=boot();
   const {venue,trackShape}=g;
   assert.equal(chat('小熊','海边').intent,'venueHelp');
   assert.equal(chat('小熊','我选圣诞').intent,'venueHelp');
-  for(const reason of ['likes','time'])assert.equal(g.depart(reason).reason,'host_required');
+  assert.equal(g.depart,undefined);
   g.tick(WARMUP-1);
   assert.deepEqual(api.summary().room,{phase:'lobby',round:1,trackOnly:true,venue,trackShape});
   assert.equal(g.now,0);
-  assert.equal(g.host.control('depart').ok,true);
+  g.tick(g.lobby.remaining);
   assert.equal(g.phase,'race');
   assert.equal(g.venue,venue);
   assert.equal(g.trackShape,trackShape);
@@ -87,7 +87,7 @@ test('Retired commands stay local in both warm-up and race, even with single-mes
   let offered=0;
   const {g,chat}=boot(()=>{offered++;return true;});
   for(const phase of ['lobby','race']){
-    if(phase==='race')assert.equal(g.host.control('depart').ok,true);
+    if(phase==='race')g.tick(g.lobby.remaining);
     for(const word of ['救布布','再飞高点','窗帘','沙发','纸箱','一二','布布']){
       assert.equal(chat('小叶',word,phase+word).ignored,'retired_command',word);
       assert.equal(chat('小叶',word,phase+word).ignored,'duplicate');
@@ -119,7 +119,7 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         assert.equal(stage.interactions.game.lobby.time,0);
         assert.equal((await cmd('like')).status,409);
         assert.equal(stage.interactions.game.phase,'lobby');
-        assert.equal(stage.interactions.game.host.control('depart').ok,true);
+        stage.interactions.game.tick(stage.interactions.game.lobby.remaining);
         assert.equal(stage.interactions.game.phase,'race');
         assert.equal((await cmd('photo','race')).status,200);
         stage.interactions.game.tick(8);
@@ -146,7 +146,9 @@ test('Desk script parses and all referenced UI elements exist',()=>{
   const html=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
   const inline=html.split('<script type="module">')[1].split('</script>')[0].replace(/^import .*/gm,'');
   new Script(inline);
-  assert.doesNotMatch(html,/[35]\s*分钟|[三五]分钟|(?:180|300)\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
+  assert.doesNotMatch(html,/5\s*分钟|[五]分钟|300\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
   assert.doesNotMatch(html,/客厅|捉迷藏|枕头|气球吊布布|data-switch|点赞|弹幕选场/);
-  for(const [,id] of inline.matchAll(/(?:el\('|querySelector\('#)(\w+)'\)/g))assert.ok(html.includes('id="'+id+'"'),id);
+  assert.doesNotMatch(html,/主持人|提前开跑|代录|开麦|data-pick|coach-pointer|pointermove|现场主持/);
+  const desk=readFileSync(new URL('./host-desk.mjs',import.meta.url),'utf8');
+  for(const [,id] of (inline+desk).matchAll(/(?:el\('|querySelector\('#)(\w+)'\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });

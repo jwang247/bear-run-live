@@ -1,7 +1,8 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import {LobbyGame} from './lobby.mjs';
-import {LIMIT,ROUND,gifts,PACER_ROW} from './gameplay/game.mjs';
+import {LobbyGame,WARMUP} from './lobby.mjs';
+import {createInteractions} from './events.mjs';
+import {LIMIT,ROUND,PHOTO,gifts,PACER_ROW} from './gameplay/game.mjs';
 import {hostStatus,ready,giftsActive,photoResult} from './gameplay/host-display.mjs';
 import {phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
@@ -46,13 +47,12 @@ function inFrame({labels},cam={x:0,scale:1}){
   }
 }
 
-test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉标题或口令',()=>{
+test('三阶段只显示时间、场地和互动状态，长屏不裁掉标题或口令',()=>{
   const s=state();
-  s.host.manual=true;
   for(const step of [s,race(s),photo(s)]){
     const top=capture(c=>liveNotice(c,step));
-    for(const label of ['AI 辅助解说','系统陪跑','主持人代录'])assert.ok(top.text.includes(label));
-    assert.doesNotMatch(top.text,/正常直播|非录播/);
+    assert.match(top.text,/弹幕互动/);
+    assert.doesNotMatch(top.text,/正常直播|非录播|主持|AI|解说|接管|真人|系统陪跑/);
     assert.ok(top.labels.every(l=>l.x+l.w/2<=394));
     inFrame(top);
   }
@@ -65,14 +65,14 @@ test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉�
 test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时且无旧场景和场地投票',()=>{
   const s=state();
   assert.equal(s.trackOnly,true);
-  assert.deepEqual(s.lobby,{time:0,hop:null,remaining:60});
+  assert.deepEqual(s.lobby,{time:0,hop:null,remaining:30});
   const lines=meter(s).text;
   assert.match(lines,/仅观赛 · 未开放入队/);
   assert.match(lines,/观众入队 2 人/);
-  assert.match(lines,/距离开跑01:00/);
+  assert.match(lines,/距离开跑00:30/);
   assert.match(lines,/热身结束自动开跑/);
-  for(const [remaining,value] of [[58.8,'00:59'],[10,'00:10'],[.03,'00:01']]){
-    const frame={...s,lobby:{...s.lobby,time:60-remaining,remaining}};
+  for(const [remaining,value] of [[28.8,'00:29'],[10,'00:10'],[.03,'00:01']]){
+    const frame={...s,lobby:{...s.lobby,time:30-remaining,remaining}};
     assert.ok(meter(frame).text.includes('距离开跑'+value));
     assert.ok(meter({...frame,paused:true}).text.includes('倒计时暂停'+value));
     inFrame(capture(c=>header(c,frame,0,frame.lobby.time)));
@@ -84,8 +84,9 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));
   assert.doesNotMatch(title(s),/客厅/);
-  assert.match(result(s).text,/仅观赛 · 未开放入队 · 已排队 2 人/);
+  assert.match(result(s).text,/仅观赛 · 未开放入队/);
   assert.match(result(s).text,/秒后回起跑线/);
+  assert.doesNotMatch(result(s).text,/排下场|已排队|已占/);
   assert.match(board({...race(s),elapsed:ROUND-1}).text,/未开放入队/);
 });
 
@@ -115,11 +116,9 @@ test('中央十二种礼物全程固定，候跑、投票、礼物关闭、核�
   assert.equal(new Set(positions.map(l=>l.y)).size,12);
   for(const [flags,hint] of [
     [{},'礼物玩法'],
-    [{manual:true},'未开启礼物，暂勿送礼'],
     [{gifts:false},'未开启礼物，暂勿送礼'],
     [{poll:{slow:1,normal:0,fast:2}},'礼物玩法'],
-    [{reviewGifts:true},'礼物核对中，暂勿送礼'],
-    [{caution:true},'即将暂停，暂勿送礼'],
+    [{reviewGifts:true},'礼物记录不清，暂勿送礼'],
   ]){
     for(const feedback of [null,{seq:7,kind:'chat',text:'小树 · 第2圈'}]){
       const v={...s,host:{...s.host,...flags,feedback}};
@@ -131,7 +130,8 @@ test('中央十二种礼物全程固定，候跑、投票、礼物关闭、核�
     }
   }
   assert.match(board(s).text,/任意礼物都可以加入跑操哦！/);
-  assert.match(result(s).text,/本场入队已结束.*礼物排下场，暂勿送礼/);
+  assert.match(result(s).text,/今天也一起跑过啦！.*6 秒后回起跑线/);
+  assert.doesNotMatch(result(s).text,/礼物排下场|暂勿送礼|入队已结束|系统陪跑/);
   assert.match(board({...s,source:{connected:true,preview:true}}).text,/任意礼物都可以加入跑操哦！/);
   const full={...s,players:Array(LIMIT).fill(s.players[0])};
   assert.equal(giftsActive(full),false);
@@ -154,19 +154,18 @@ test('不绘制旧观众邀请和配对，仍显示一二和布布的礼物牵�
   fixedList(board(s));
 });
 
-test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称弹幕能入队',()=>{
-  for(const manual of [true,false]){
-    const g=new LobbyGame();
+test('零观众时系统陪跑可展示，关闭礼物不宣称弹幕能入队',()=>{
+  for(const preview of [true,false]){
+    const g=new LobbyGame({preview});
     g.host.open();
-    g.host.manual=manual;
-    const frame=()=>({...g.snapshot(),source:{connected:true}});
+    g.host.control('gifts',false);
+    const frame=()=>({...g.snapshot(),source:{connected:true,preview}});
     const s=frame();
-    s.host.gifts=manual; // Even a stale gift flag cannot enable manual entry.
     for(const frame of [meter(s),board(s),result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
       assert.match(frame.text,/仅观赛 · 未开放入队/);
       assert.doesNotMatch(frame.text,/报名|免费|送出|等第一位|先有观众|需有队员/);
     }
-    assert.equal(g.host.control('depart').ok,true);
+    g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     g.tick(39);
     const active=frame();
     assert.match(capture(c=>header(c,active,1,39)).text,/观众入队 0 人/);
@@ -205,9 +204,33 @@ test('暂停和失联时礼物表标明暂勿送礼，不显示旧回执或投�
   }
 });
 
+test('整张合照不常驻排队提示，十二种礼物都自动转入下场，同一事件只执行一次',()=>{
+  for(const {gift} of gifts){
+    const rx=createInteractions(()=>0,null,()=>{},true);
+    rx.heartbeatUpdate({connected:true});
+    const g=rx.game;
+    g.tick(WARMUP);g.tick(ROUND);
+    const output=()=>capture(c=>photoResult(c,{...g.snapshot(),source:{connected:true}},g.now)).text;
+    assert.doesNotMatch(output(),/排下场|暂勿送礼|入队已结束|已占|已排队|系统陪跑|AI/);
+    const event={type:'gift',gift,name:'团团',id:'photo-1'};
+    const before=output();
+    assert.equal(rx.event(event).body.action.queued,true,gift);
+    assert.equal(rx.event(event).body.ignored,'duplicate');
+    assert.equal(g.pending.length,1);
+    assert.equal(g.album.players.length,0);
+    assert.equal(output(),before,gift);
+    assert.doesNotMatch(output(),/暂勿送礼|排队|登记|预约|团团/);
+    g.tick(PHOTO);
+    assert.equal(g.pending.length,0);
+    assert.equal(g.lobby.remaining,30);
+    assert.deepEqual(g.players.map(p=>p.name),['团团']);
+    assert.equal(rx.summary().interaction.gifts,1);
+  }
+});
+
 test('36 字回执完整可见，合影发声时回执移至字幕下方',()=>{
   const s=state();
-  const message='柠檬树下的小布丁 · 你的小熊已经到位啦，等教练发令就能一起去海边跑步哦！'.slice(0,36);
+  const message='柠檬树下的小布丁 · 你的小熊已经到位啦，等热身结束就能一起去海边跑步哦！'.slice(0,36);
   assert.equal(message.length,36);
   s.host.feedback={kind:'gift',seq:5,text:message};
   for(const panel of [meter(s),board(s),result(s)])assert.ok(panel.text.includes(message),panel.text);
@@ -218,7 +241,7 @@ test('36 字回执完整可见，合影发声时回执移至字幕下方',()=>{
   inFrame(board(s),phone);
 });
 
-test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不会在发令时重复入场',()=>{
+test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不会在开跑时重复入场',()=>{
   for(const preview of [false,true]){
     const g=new LobbyGame({preview});
     g.host.open();
@@ -238,20 +261,20 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
     assert.ok(before.every(p=>p.pose==='stand'&&!p.feature));
     assert.equal(before.filter(p=>p.p.pacer).length,2);
     assert.equal(before.filter(p=>p.p.id>0).length,3);
-    g.tick(50);
-    const still=snapshot(),group=sample(still,50);
+    g.tick(20);
+    const still=snapshot(),group=sample(still,20);
     assert.deepEqual(group.map(p=>[p.x,p.y]),before.map(p=>[p.x,p.y]));
     const id=still.players[0].id;
-    Object.assign(still.lobby,{locateId:id,locateUntil:54});
-    assert.equal(sample(still,51).find(a=>a.high).p.id,id);
-    assert.ok(!sample(still,55).some(a=>a.high));
+    Object.assign(still.lobby,{locateId:id,locateUntil:24});
+    assert.equal(sample(still,21).find(a=>a.high).p.id,id);
+    assert.ok(!sample(still,25).some(a=>a.high));
     g.jumpOnce();g.tick(.45);
-    const up=sample(snapshot(),50.45).filter(p=>p.hop);
+    const up=sample(snapshot(),20.45).filter(p=>p.hop);
     assert.equal(up.length,1);assert.ok(up[0].p.pacer);
     const pending=snapshot();
     assert.deepEqual(pending.effects,effects);
     assert.equal(pending.elapsed,0);
-    assert.ok(g.host.control('depart').ok);
+    g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     const live=snapshot();
     assert.equal(live.venue,first.venue);assert.equal(live.trackShape,first.trackShape);
     const team=cast(live,live.front,live.now,new Map(),runningOrder(live));
@@ -280,13 +303,23 @@ test('查队高亮只放大当前队员，不改变跑道位置或裁掉长屏�
   }
 });
 
-test('投票明细和教练选择分行显示，票数不会被换行拆开',()=>{
+test('投票明细和自动结算分行显示，平票或无人投票时明确维持原速',()=>{
   const s=race(state());
-  s.host.feedback={kind:'coach',decision:{slow:1234,normal:2000,fast:1766,total:5000,choice:'慢走'}};
+  s.host.feedback={kind:'coach',decision:{slow:1234,normal:2000,fast:1766,total:5000,choice:'常速',tied:false}};
   const card=board(s);
   assert.ok(card.labels.some(l=>l.label==='慢 1234 · 常 2000 · 快 1766'));
-  assert.ok(card.labels.some(l=>l.label==='共 5000 票 · 教练选慢走'));
+  assert.ok(card.labels.some(l=>l.label==='共 5000 票 · 常速'));
   inFrame(card,phone);
+  for(const tie of [false,true]){
+    const g=new LobbyGame({preview:true});
+    g.tick(30);g.tick(60);
+    if(tie){g.host.vote('a','slow');g.host.vote('b','fast');}
+    g.tick(15);
+    const panel=board({...g.snapshot(),source:{connected:true}});
+    assert.match(panel.text,tie?/平票 · 维持原速/:/本轮无人投票维持原速/);
+    assert.doesNotMatch(panel.text,/教练|主持/);
+    inFrame(panel,phone);
+  }
 });
 
 test('步速投票仅切换底部天气条，礼物表保持不动，长屏不裁切，结束恢复天气',()=>{
@@ -296,9 +329,13 @@ test('步速投票仅切换底部天气条，礼物表保持不动，长屏不�
   const strip=()=>capture(c=>forecast(c,s));
   assert.match(strip().text,/弹幕换天气/);
   s.host.poll={slow:12,normal:0,fast:231};
+  s.host.pollSeconds=15;
   const card=board(s),voting=strip();
   assert.deepEqual(fixedList(card),positions);
-  assert.match(card.text,/下一段怎么跑.*可改票/);
+  assert.match(card.text,/下一段怎么跑.*票多生效.*平票维持原速.*剩 15 秒/);
+  assert.match(voting.text,/可改票/);
+  s.host.pollSeconds=1;
+  assert.match(board(s).text,/剩 1 秒/);
   assert.doesNotMatch(voting.text,/弹幕换天气/);
   for(const label of ['慢走','常速','加速','12 票','0 票','231 票','弹幕投步速']){
     assert.ok(voting.text.includes(label),label);
@@ -314,15 +351,14 @@ test('步速投票仅切换底部天气条，礼物表保持不动，长屏不�
   assert.deepEqual(fixedList(board(s)),positions);
 });
 
-test('临近合影、下场占满与主持人即将超时，固定礼物表并展示真实状态',()=>{
+test('临近合影与下场占满时，固定礼物表并展示真实状态',()=>{
   const s=race(state());
   s.host.gifts=true;
   assert.equal(giftsActive(s),true);
   for(const [props,line] of [
     [{giftWindow:'mixed'},'时长不足的特效排下场'],
-    [{giftWindow:'next',elapsed:299.8},'礼物排下场，暂勿送礼'],
-    [{giftWindow:'next',elapsed:299.8,nextFull:true,nextSeats:51,waiting:50},'下场已满，暂勿送礼'],
-    [{host:{...s.host,caution:true}},'即将暂停，暂勿送礼'],
+    [{giftWindow:'next',elapsed:ROUND-.2},'礼物玩法'],
+    [{giftWindow:'next',elapsed:ROUND-.2,nextFull:true,nextSeats:51,waiting:50},'下场已满，暂勿送礼'],
   ]){
     const v={...s,...props};
     assert.ok(!giftsActive(v));
@@ -333,7 +369,7 @@ test('临近合影、下场占满与主持人即将超时，固定礼物表并�
   }
   const full=result({...s,nextFull:true,nextSeats:51});
   assert.doesNotMatch(full.text,/报名/);
-  assert.match(full.text,/已占 51 席/);
+  assert.match(full.text,/下场已满，暂勿送礼/);
   inFrame(full,photoCam);
 });
 
@@ -363,7 +399,7 @@ test('互动复用气泡，礼物回执、投票、警告优先，固定礼物�
     assert.deepEqual(fixedList(show(active)),slots);
     assert.match(show(s).text,/任意礼物都可以加入跑操哦！/);
     for(const [flags,priority] of [[{feedback:{text:'小树入队啦',kind:'gift'}},'小树入队啦'],
-      [{poll:{}},'下一段怎么跑'],[{caution:true},'即将暂停'],[{reviewGifts:true},'礼物核对中'],[{ready:false},'暂勿送礼']]){
+      [{poll:{}},'下一段怎么跑'],[{reviewGifts:true},'礼物记录不清'],[{ready:false},'暂勿送礼']]){
       const frame=show({...active,host:{...s.host,...flags}});
       assert.ok(frame.text.includes(priority));
       assert.ok(!frame.text.includes(seek.title));
@@ -425,8 +461,8 @@ test('合影展示真实跳跃和选天气次数，零人入队也可见，无�
     portrait({round:1,laps:10,players:[],...album});
   });
   const active=page({jumps:5,weatherPicks:2});
-  assert.match(active.text,/观众入队 0 人.*系统陪跑.*跳跃 5 次.*选天气 2 次/);
+  assert.match(active.text,/观众入队 0 人.*跳跃 5 次.*选天气 2 次/);
   assert.match(page({players:[{name:'小树'}],jumps:7,weatherPicks:1}).text,/跳跃 7 次.*选天气 1 次/);
-  assert.doesNotMatch(page({}).text,/跳跃|选天气/);
+  assert.doesNotMatch(page({}).text,/跳跃|选天气|系统陪跑|AI/);
   inFrame(active,photoCam);
 });

@@ -58,8 +58,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   }
   function resetVotes() {
     clearBallot();
-    // A vote holds until another result, or until this race ends. Do not
-    // override a manual weather change made after the vote.
+    // A weather vote holds until the next result or the end of this race.
     if (chosenSky && game.weatherMode===chosenSky) {
       game.weatherMode=skyBeforeVote;
       if (!game.photo) game.updateSky();
@@ -134,7 +133,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       lastHandledAt=clock();
       if(value.type==='chat')game.coach.react('chat');
     }else if(!['duplicate','unchanged_combo','silent'].includes(ignored))interaction.ignored++;
-    if(ok&&!['duplicate','unchanged_combo','silent'].includes(ignored) && result.body.intent!=='play')game.activities.heard();
+    if(ok&&!result.body.action?.queued&&!['duplicate','unchanged_combo','silent'].includes(ignored) && result.body.intent!=='play')game.activities.heard();
     return result;
   }
 
@@ -144,7 +143,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       const message=game.activities.respond(game,special?.cheer?special.cheer+'加油':text);
       if(message){
         feedback(game,command,message);
-        if(!game.photo&&!game.host.mic&&!game.host.caution&&!game.host.notices.unclear){
+        if(!game.photo&&!game.host.notices.unclear){
           notify({fact:'freePlay',roomAnswer:message,short:true});
         }
         return success({intent:'play'});
@@ -168,7 +167,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       feedback(game,command,receipt,reason?'warn':'chat');
       return response;
     }
-    const conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
+    let conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
     // All game commands, factual questions and greetings stay on their
     // original local paths. Only a published answer creates a chat receipt.
     if(typeof offerChat==='function' && !game.photo && !['remember','schedule'].includes(conversationKey) &&
@@ -189,13 +188,12 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
           }
           return success({ignored:'chat_busy'});
         }
-        if(!special && !intent && !game.host.manual){
-          game.host.attention('chat');
-          return success({ignored:'chat_off'});
-        }
+        // A screened question outside the local dictionary receives an
+        // honest answer. Never use its text as a caption or a speech prompt.
+        if(!special && !intent)conversationKey='unmatched';
       }
     }
-    if(!special && !intent)return fail(422,'unsupported_command');
+    if(!special && !intent && !conversationKey)return fail(422,'unsupported_command');
     if(conversationKey){
       const key=conversationKey;
       const line=nextTalk(game,key);
@@ -210,7 +208,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         }
         notify(cue);
       }
-      return success({intent:intent||special.key});
+      return success({intent:intent||key});
     }
     return success(answer(game,command,special?.action,intent,notify));
   }
@@ -304,7 +302,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if(command.type==='gift'){
         game.host.attention('check');
         const reason=queued?'下场已满':'本场已满';
-        feedback(game,command,reason+'，未生效，别重复送，请找主持核实','warn');
+        feedback(game,command,reason+'，未生效，别重复送，请核实赠送记录','warn');
       }else feedback(game,command,result.message||'这个动作暂时无法完成','warn');
       return fail(422, 'action_rejected');
     }
@@ -312,8 +310,11 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (comboKey !== undefined) remember(combos, comboKey, { count: cumulative, at: clock() }, maxCombos);
     total++;
     lastAction = { type: value.type, action, ...(command.count && { count: command.count }), queued };
+    // The game already owns the next-round reservation. Keep the counters
+    // and duplicate protection, but never announce a place in the queue.
+    if(queued)return success({action:lastAction});
     if(command.gift){
-      feedback(game,command,giftResult(game,command,queued,returning),'gift');
+      feedback(game,command,giftResult(game,command,returning),'gift');
       if(game.host.gifts)game.coach.react(action==='小心心'?'heart':['墨镜','闪耀星辰'].includes(action)?'cheer':'gift');
     }else if(command.text===JUMP_TEXT){
       feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
@@ -322,15 +323,14 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if(conversation && command.type==='gift' && !effect){
       // The local voice can welcome a runner without exposing or
       // guessing the label of a non-menu gift.
-      notify({topic:'arrive'},{ordinary:true,name,uid,count:command.count,queued,returning});
+      notify({topic:'arrive'},{ordinary:true,name,uid,count:command.count,returning});
     }else if (effect) {
       const {topic}=effect;
       // Only the local narrator sees the nickname and the opaque dedup key.
       // Keep the model-facing topic an enum, even for repeated gifts.
-      const localGift={name,uid,gift:command.gift,count:command.count,queued,returning,
+      const localGift={name,uid,gift:command.gift,count:command.count,returning,
         ...(game.lobby?{variant:game.sequence}:{})};
-      if (queued) notify({fact:'nextRound'},localGift);
-      else if (command.gift==='大啤酒') notify({fact:'beer'},localGift);
+      if (command.gift==='大啤酒') notify({fact:'beer'},localGift);
       else if (returning && command.gift==='小心心') notify({fact:'checkin'},localGift);
       else if (topic) notify({topic},localGift);
     }

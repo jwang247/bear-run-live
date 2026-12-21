@@ -49,7 +49,7 @@ export function previewAudio(button,onListening=()=>{},meter=null) {
   }
   function current(trial,entry){
     return session===trial && !trial.interrupted && trial.line===entry && trial.ready && !button.hidden &&
-      latest?.source?.preview && latest.source.connected && !latest.paused && !latest.host?.mic &&
+      latest?.source?.preview && latest.source.connected && !latest.paused &&
       latest.commentary?.seq===entry.seq && latest.commentary.hasAudio && scene(latest)===entry.scene;
   }
   function offer(trial,entry){
@@ -88,7 +88,7 @@ export function previewAudio(button,onListening=()=>{},meter=null) {
       if(trial.line.offered)trial.audio.dialogue.cancelLive();
       trial.line=null;
     }
-    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused||s.host?.mic)return;
+    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused)return;
     if(!trial.line){
       if(line.seq<=trial.lastSeq)return;
       trial.lastSeq=line.seq;

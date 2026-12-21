@@ -17,7 +17,7 @@ function setup(t,{key='beach',reply,render,mode='local'}={}){
   const requests=[],voices=[];
   const game=new LobbyGame({preview:true});
   game.venue=key;
-  assert.ok(game.depart('host').ok);
+  game.tick(game.lobby.remaining);
   const narrator=new Commentary({game,connected:()=>connected,now:()=>now,
     api:{get used(){return requests.length;},async reply(v){
       requests.push(v);
@@ -57,7 +57,7 @@ test('Four original sets of local scene, weather and chat lines are distinct, sh
 test('Every course stays silent through idle time, even after reconnect or a late start',async t=>{
   for(const {key} of venues){
     const f=setup(t,{key,mode:'ai'});
-    for(const second of [0,9,60,122,191,253,297]){
+    for(const second of [0,9,60,75,122,153,179]){
       f.at(second);assert.equal(await f.line(),null);
       f.online(false);f.online(true);
       assert.equal(await f.line(),null);
@@ -112,11 +112,11 @@ test('Run answers retain all locally grounded gift rules and avoid stale race-on
   const questions=['duration','like','freePlay','leader','water','flower','hug','beer','giant','banana','emperor','car','holdYi','holdBu','photoHelp','jumpHelp','weather','capacity','duration','like','lapTotal','lapDuration','haltHelp','napHelp'];
   let sec=24;
   for(const fact of questions){
-    f.at(sec);sec+=9;
+    f.at(sec);sec+=6;
     assert.ok(f.narrator.cue({fact}),fact);
     const line=await f.line();
     assert.equal(line?.kind,'local',fact);assert.ok(speechText(line.text),line.text);
-    if(fact==='duration')assert.match(line.text,/5分钟.*8秒.*起跑线/);
+    if(fact==='duration')assert.match(line.text,/3分钟.*8秒.*起跑线/);
     if(fact==='like')assert.match(line.text,/点赞/);
     assert.doesNotMatch(line.text,/客厅|两千赞|点赞达标/);
     if(fact==='napHelp'||fact==='haltHelp')assert.doesNotMatch(line.text,/教练|四秒|叫醒/);

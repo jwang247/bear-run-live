@@ -35,7 +35,7 @@ test('候跑问候和跳跃不占席，真实礼物只加一名队员，下一�
   assert.equal(g.players.length,1);
   assert.doesNotMatch(JSON.stringify(g.snapshot()),/private-user|fixed-uid|observer:/);
   assert.doesNotMatch(JSON.stringify(api.summary()),/小软糖|果冻/);
-  assert.ok(g.depart('host').ok);
+  g.tick(g.lobby.remaining);
   assert.equal(g.players.length,1);
   g.event('photo');step(PHOTO);
   assert.equal(g.phase,'lobby');
@@ -67,7 +67,7 @@ test('真实面板格式的欢迎只点名，收到小心心才报入队，老�
 });
 for(const room of [true,false])test((room?'候跑':'跑操')+'的十二种礼物都在本机读出昵称和礼物名',async t=>{
   const {g,pay,step,frame,voices,apiCalls}=boot(t);
-  if(!room)g.depart('host');
+  if(!room)g.tick(g.lobby.remaining);
   for(const {gift} of gifts){
     const name='薄荷拿铁';
     assert.equal(pay(name,gift,'guest').ok,true,gift);
@@ -78,40 +78,39 @@ for(const room of [true,false])test((room?'候跑':'跑操')+'的十二种礼物
   }
   assert.deepEqual(apiCalls,[]);
 });
-test('正在合成的候跑致谢不串场，跑操问候带名字，合影时登记的礼物在下一场播报',async t=>{
+test('正在合成的候跑致谢不串场，跑操问候带名字，合影时登记的礼物静默入队',async t=>{
   const p=Promise.withResolvers();let first=true;
   const {g,pay,chat,step,frame,n,apiCalls}=boot(t,()=>{if(first){first=false;return p.promise;}return clip;});
-  pay('糖果','小心心');g.depart('host');n.tick();p.resolve(clip);
+  pay('糖果','小心心');g.tick(g.lobby.remaining);n.tick();p.resolve(clip);
   assert.equal(await frame(),null);
   chat('小南瓜','大家好');let line=await frame();assert.ok(line.welcome && !line.room);
   assert.match(line.text,/小南瓜/);assert.doesNotMatch(line.text,/客厅|入队/);
   g.event('photo');n.tick();assert.equal(n.frame(),null);
   assert.ok(pay('菠萝包','小心心').action.queued);assert.equal(await frame(),null);
-  step(PHOTO);line=await frame();assert.ok(line?.room&&line.thanks);assert.match(line.text,/菠萝包/);
+  step(PHOTO);assert.equal(await frame(),null);assert.equal(g.players[0].name,'菠萝包');
   assert.equal(g.players.length,1);assert.deepEqual(apiCalls,[]);
 });
-test('合影期间按下一场名册欢迎，不和上一场混淆',async t=>{
+test('合影期间只更新下一场名册，下一场新收到的礼物仍可正常打卡',async t=>{
   const {g,pay,step,frame}=boot(t);
-  g.depart('host');pay('小团子','小心心','old');await frame();step(2);
+  g.tick(g.lobby.remaining);pay('小团子','小心心','old');await frame();step(2);
   g.event('photo');
   pay('小团子','小心心','old');pay('新糖果','棒棒糖','new');
   step(PHOTO);
-  const first=await frame();assert.match(first.text,/小团子/);assert.match(first.text,/欢迎.*入队/);
-  step(2);const second=await frame();assert.match(second.text,/新糖果/);assert.match(second.text,/棒棒糖已登记/);
+  assert.equal(await frame(),null);
+  assert.deepEqual(g.players.map(p=>p.name),['小团子','新糖果']);
+  assert.ok(g.players[1].giant>g.now);
   step(2);pay('新糖果','小心心','new');
   const third=await frame();assert.match(third.text,/新糖果/);assert.match(third.text,/打卡/);
   assert.equal(g.players.length,2);
 });
-test('合影同时排队的同类礼物合并播报，数量与新一场的实际席位分开',async t=>{
+test('合影同时收到同类礼物不播报数量，相同用户只占一个名额',async t=>{
   const {g,pay,step,frame}=boot(t);
-  g.depart('host');g.event('photo');
+  g.tick(g.lobby.remaining);g.event('photo');
   pay('小团子','小心心','old');pay('新糖果','棒棒糖','new');pay('新糖果','小心心','new');
   assert.equal(g.nextInfo().nextSeats,2);
   assert.equal(await frame(),null);
   step(PHOTO);
-  assert.match((await frame()).text,/收到2颗小心心/);
-  step(2);
-  assert.match((await frame()).text,/棒棒糖已登记/);
+  assert.equal(await frame(),null);
   step(2);
   assert.equal(await frame(),null);
   assert.deepEqual(g.players.map(p=>p.name),['小团子','新糖果']);

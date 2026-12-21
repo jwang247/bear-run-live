@@ -1,16 +1,14 @@
-const pace={slow:['放慢脚步',.76],normal:['恢复常速',1],fast:['加快脚步',1.24]};
+const pace={slow:.76,normal:1,fast:1.24};
+export const POLL_AT=60, POLL_FOR=15;
 const wishes={slow:'慢走',normal:'常速',fast:'加速'};
 const no=reason=>({ok:false,reason});
 
-// One host per game. A connection is never an instruction to resume.
+// One automatic session per game. Reconnecting alone cannot resume it.
 export class HostSession {
   constructor(game){
     this.game=game;
     this.ready=game.preview;
-    this.manual=false;
     this.gifts=game.preview;
-    this.mic=false;
-    this.caution=false;
     this.reason=this.ready?'ready':'waiting';
     this.pace='normal';
     this.seq=0;
@@ -21,7 +19,7 @@ export class HostSession {
     this.skipped=0;
     this.grouped=0;
     this.batch=null;
-    this.notices={version:0,check:0,chat:0,unclear:0};
+    this.notices={version:0,check:0,unclear:0};
     this.poll=null;
     this.receipts=0;
     game.paused=!this.ready;
@@ -35,23 +33,23 @@ export class HostSession {
   }
   pause(reason='paused'){
     if(this.reason==='closed')return no('closed');
-    this.ready=this.mic=this.gifts=this.caution=false;
+    this.ready=this.gifts=false;
     this.game.paused=true;
     this.resetDisplay();
     this.reason=reason;
     if(reason==='closed'){
       this.recent.length=0;
-      this.notices={version:0,check:0,chat:0,unclear:0};
+      this.notices={version:0,check:0,unclear:0};
     }
     return {ok:true};
   }
   attention(key,count=1){
-    if(!this.ready||!['check','chat','unclear'].includes(key))return;
+    if(!this.ready||!['check','unclear'].includes(key))return;
     this.notices[key]+=count;
     this.notices.version++;
   }
   vote(uid,key){
-    if(!this.ready||!this.poll||this.game.phase!=='race')return '等教练发起步速投票。';
+    if(!this.ready||!this.poll||!Object.hasOwn(pace,key))return '每场开跑一分钟后投票。';
     const {byViewer,result}=this.poll;
     const previous=byViewer.get(uid);
     if(previous===key)return '已选'+wishes[key]+'，可以改票。';
@@ -59,7 +57,7 @@ export class HostSession {
     if(previous)result[previous]--;
     byViewer.set(uid,key);
     result[key]++;
-    return (previous?'改投':'已选')+wishes[key]+'，等教练发令。';
+    return (previous?'改投':'已选')+wishes[key]+'，计时结束自动结算。';
   }
   control(action,value){
     const g=this.game;
@@ -67,43 +65,32 @@ export class HostSession {
     if(!this.ready)return no('paused');
     if(action==='dismiss'){
       if(value!==this.notices.version)return no('stale');
-      this.notices.check=this.notices.chat=this.notices.unclear=0;
-    }else if(action==='mic' && typeof value==='boolean'){
-      this.mic=value;
-      if(value){g.coach.speaking();g.activities.reset();}
-    }else if(action==='seek'){
-      if(!g.activities.hostQuestion(g))return no('stale');
+      this.notices.check=this.notices.unclear=0;
     }else if(action==='guide'&&typeof value==='boolean'){
       g.activities.enabled=value;
       g.activities.reset();
-    }else if(action==='gifts' && !this.manual && typeof value==='boolean'){
+    }else if(action==='gifts' && typeof value==='boolean'){
       this.gifts=value;
-    }else if(action==='depart'){
-      if(!g.lobby)return no('stale');
-      return g.depart('host');
-    }else if(action==='poll' && g.phase==='race' && !this.poll){
-      g.activities.reset();
-      this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
-    }else if(action==='pace' && g.phase==='race' && Object.hasOwn(pace,value)){
-      const poll=this.poll;
-      if(poll){
-        this.poll=null;
-        // A vote ending must not discard queued gift or chat receipts.
-        this.queue=this.queue.filter(item=>item.kind!=='vote');
-        if(this.current?.kind==='vote'||this.current?.kind==='help')this.current=null;
-      }
-      this.pace=value;
-      const [label,speed]=pace[value];
-      g.paceFactor=speed;
-      if(poll){
-        const {slow,normal,fast}=poll.result;
-        const total=poll.byViewer.size;
-        const tally=total?'收到 '+total+' 票 · 慢'+slow+' 常'+normal+' 快'+fast:'本轮无人投票';
-        this.say(tally+' · 教练选'+wishes[value],{kind:'coach',
-          decision:{slow,normal,fast,total,choice:wishes[value]}});
-      }else this.say('教练口令 · '+label,{kind:'coach'});
     }else return no('unknown');
     return {ok:true};
+  }
+  startVote(){
+    this.game.activities.reset();
+    this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
+  }
+  finishVote(){
+    if(!this.poll)return;
+    const {result,byViewer}=this.poll;
+    this.poll=null;
+    this.queue=this.queue.filter(item=>item.kind!=='vote');
+    if(this.current?.kind==='vote'||this.current?.kind==='help')this.current=null;
+    const total=byViewer.size, best=Math.max(...Object.values(result));
+    const winners=Object.keys(result).filter(k=>result[k]===best);
+    if(winners.length===1)this.pace=winners[0];
+    this.game.paceFactor=pace[this.pace];
+    const choice=wishes[this.pace], tied=total>0&&winners.length>1;
+    const label=total?(tied?'平票，保持':'投票结果 · '):'无人投票，保持';
+    this.say(label+choice,{kind:'coach',decision:{...result,total,choice,tied}});
   }
   next(){
     this.game.paceFactor=1;
@@ -128,8 +115,6 @@ export class HostSession {
     this.recent.unshift(item);
     if(this.recent.length>60)this.recent.pop();
     if(kind==='coach'){
-      // Pace changes supersede one another. Keep a bounded queue even
-      // when the coach changes direction several times in a row.
       if(!this.current || this.current.kind==='coach')this.show(item);
       else this.queue=[item,...this.queue.filter(q=>q.kind!=='coach')];
       return;
@@ -171,9 +156,9 @@ export class HostSession {
     }else this.show(this.queue.shift()??null);
   }
   snapshot(){
-    const {ready,manual,mic,gifts,pace,reason,current}=this;
+    const {ready,gifts,pace,reason,current}=this;
     const poll=this.poll?{...this.poll.result}:null;
-    return {ready,manual,mic,caution:this.caution,gifts:ready && !manual && gifts,reviewGifts:this.notices.unclear>0,
+    return {ready,pollSeconds:poll?Math.ceil(POLL_AT+POLL_FOR-this.game.elapsed-1e-8):0,gifts:ready && gifts,reviewGifts:this.notices.unclear>0,
       guide:this.game.activities.enabled,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
   }
 }

@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {ROUND,PHOTO} from './gameplay/game.mjs';
 import {createInteractions} from './events.mjs';
-import {createDirector,unattendedMs} from './director.mjs';
+import {createDirector} from './director.mjs';
 
-test('精确热身一分钟，未主持或暂停不走秒，恢复后只走剩余时间',()=>{
+test('精确热身三十秒，未启动或暂停不走秒，恢复后只走剩余时间',()=>{
   const g=new LobbyGame();
-  assert.equal(WARMUP,60);
+  assert.equal(WARMUP,30);
   g.tick(3600);
   assert.equal(g.host.ready,false);
-  assert.deepEqual(g.snapshot().lobby,{time:0,remaining:60,hop:null});
+  assert.deepEqual(g.snapshot().lobby,{time:0,remaining:30,hop:null});
   assert.equal(g.host.control('depart').ok,false);
   g.host.open();
   for(const invalid of [NaN,Infinity,-1,0])g.tick(invalid);
-  g.tick(59.875);
+  g.tick(29.875);
   const waiting=g.snapshot().lobby;
-  assert.deepEqual(waiting,{time:59.875,remaining:.125,hop:null});
+  assert.deepEqual(waiting,{time:29.875,remaining:.125,hop:null});
   g.host.pause();g.tick(3600);
   assert.deepEqual(g.snapshot().lobby,waiting);
   assert.equal(g.host.control('depart').ok,false);
@@ -28,10 +28,12 @@ test('精确热身一分钟，未主持或暂停不走秒，恢复后只走剩�
   assert.equal(g.feed.filter(e=>e.sound==='whistle').length,1);
 });
 
-test('两轮各自倒计时，手动提前发令不留下旧定时器，合影满八秒才重新计时',()=>{
+test('两轮各自倒计时，没有提前开跑入口，合影满八秒才重新计时',()=>{
   const g=new LobbyGame({preview:true});
-  g.tick(53);
-  assert.ok(g.host.control('depart').ok);
+  assert.equal(ROUND,180);assert.equal(PHOTO,8);
+  g.tick(WARMUP-1);
+  assert.equal(g.host.control('depart').ok,false);
+  g.tick(1);
   g.tick(7);assert.equal(g.elapsed,7);
   g.tick(ROUND-7);
   assert.equal(g.phase,'photo');
@@ -39,7 +41,7 @@ test('两轮各自倒计时，手动提前发令不留下旧定时器，合影�
   g.tick(PHOTO-.125);assert.equal(g.phase,'photo');
   g.tick(.125);assert.equal(g.round,2);
   assert.deepEqual(g.snapshot().lobby,{time:0,remaining:WARMUP,hop:null});
-  for(let i=0;i<599;i++)g.tick(.1);
+  for(let i=0;i<299;i++)g.tick(.1);
   assert.ok(Math.abs(g.snapshot().lobby.remaining-.1)<1e-8);
   g.tick(.1);
   assert.equal(g.phase,'race');
@@ -80,9 +82,9 @@ function liveFixture(t){
   return {g,director,command,signal,step};
 }
 
-test('断线和关闭主持冻结倒计时，面板恢复不自动授权',t=>{
+test('断线和关闭场次冻结倒计时，面板恢复不自动授权',t=>{
   const {g,signal,step,command}=liveFixture(t);
-  for(let i=0;i<59;i++)step(1);
+  for(let i=0;i<WARMUP-1;i++)step(1);
   signal(false);
   assert.equal(g.host.reason,'offline');
   step(1);
@@ -95,17 +97,17 @@ test('断线和关闭主持冻结倒计时，面板恢复不自动授权',t=>{
   assert.equal(command('open').reason,'closed');
 });
 
-test('倒计时开跑不续期，面板心跳不断也必须按原主持期限暂停',t=>{
+test('连续八小时没有人工操作也按场次循环，真实互动计数始终为零',t=>{
   const {g,director,step}=liveFixture(t);
-  const before=director.status().manualActions;
-  for(let i=0;i<WARMUP;i++)step(1);
-  assert.equal(g.phase,'race');
-  assert.equal(director.status().untilPauseMs,unattendedMs-WARMUP*1000);
-  for(let i=WARMUP;i<unattendedMs/1000;i++)step(1);
-  assert.equal(director.status().manualActions,before);
-  assert.equal(g.host.reason,'unattended');
-  assert.equal(g.paused,true);
-  const elapsed=g.elapsed;
-  step(1);
-  assert.equal(g.elapsed,elapsed);
+  const period=WARMUP+ROUND+PHOTO;
+  for(let i=1;i<=8*3600;i++){
+    step(1);
+    const second=i%period;
+    assert.equal(g.round,1+Math.floor(i/period));
+    assert.equal(g.phase,second<WARMUP?'lobby':second<WARMUP+ROUND?'race':'photo');
+    assert.equal(g.host.ready,true);
+    assert.equal(g.players.length+g.pending.length,0);
+    assert.equal(g.host.gifts,false);
+  }
+  assert.equal(director.status().breaks,0);
 });

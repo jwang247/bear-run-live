@@ -23,7 +23,8 @@ function desk(t,render=async()=>wav){
   const step=dt=>{now+=dt*1000;game.tick(dt);narrator.tick()};
   function depart(){
     assert.equal(game.dispatch({type:'gift',name:'小雨',uid:'runner',gift:'小心心'}).ok,true);
-    assert.equal(host.control('depart').ok,true);
+    step(game.lobby.remaining);
+    assert.equal(game.phase,'race');
   }
   return {game,host,narrator,step,depart,spoken,calls,network(ok){online=ok;narrator.tick()}};
 }
@@ -39,16 +40,15 @@ test('候跑语音和画面一致，独占位置可接替，互斥动作不承�
   }
 });
 
-test('长特效提前排队时说明下场执行，合影后不再重复播报',async t=>{
+test('长特效提前排队不生成字幕、语音或跨场播报',async t=>{
   const {depart,step,narrator,spoken,calls}=desk(t);
   depart();step(ROUND-45);
   assert.equal(narrator.cue({fact:'nextRound'},
-    {gift:'闪耀星辰',count:1,queued:true,name:'小雨',uid:'demo-user'}),true);
+    {gift:'闪耀星辰',count:1,queued:true,name:'小雨',uid:'demo-user'}),false);
   await settle();narrator.tick();await settle();
-  assert.match(narrator.frame().text,/闪耀星辰已排到下一场/);
-  assert.match(spoken[0],/下一场/);
+  assert.equal(narrator.frame(),null);
   step(45);step(PHOTO);step(2);await settle();
-  assert.equal(spoken.length,1);
+  assert.equal(spoken.length,0);
   assert.equal(calls.length,0);
 });
 
@@ -71,7 +71,7 @@ function player(t){
   return {audio,ctx,starts,requests};
 }
 
-test('即使网络给了旧的可播放标记，断线、主持中断和暂停都让音乐与音效停止',async t=>{
+test('即使网络给了旧的可播放标记，断线、互动未就绪和暂停都让音乐与音效停止',async t=>{
   const {game,depart,step}=desk(t);
   const {audio,starts}=player(t);
   await audio.load({recording:true});
@@ -93,7 +93,7 @@ test('即使网络给了旧的可播放标记，断线、主持中断和暂停�
   }
 });
 
-test('主持场起跑线与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
+test('起跑线与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
   const {game,depart,step,narrator,calls,spoken}=desk(t);
   const {audio,ctx,starts,requests}=player(t);
   assert.deepEqual(await audio.load({recording:true}),[]);
@@ -184,7 +184,7 @@ test('起跑线固定帮助在本机答复，合成失败留字幕，不让不�
   assert.deepEqual(spoken,[help.roomAnswer]);
 });
 
-test('主持人接管立即停止本机播放，压低音乐，恢复时不重放',async t=>{
+test('暂停立即停止本机播放，恢复时不重放',async t=>{
   const {game,host,narrator:n}=desk(t);
   const {audio,starts,ctx}=player(t);
   audio.dialogue=new Dialogue(audio);
@@ -198,35 +198,34 @@ test('主持人接管立即停止本机播放，压低音乐，恢复时不重�
   const playing=starts.at(-1);
   ctx.currentTime+=.2;
   assert.ok(audio.dialogue.caption());
-  host.control('mic',true);
+  host.pause();
   update();
   assert.equal(audio.dialogue.caption(),null);
   assert.equal(audio.dialogue.liveBusy,false);
   assert.ok(playing.stopAt<ctx.currentTime+.05);
-  assert.ok(audio.hostMusic.gain.value<.3);
+  assert.equal(audio.mode,undefined);
   assert.equal(n.frame(),null);
   assert.ok(!n.cue(help));
   assert.ok(!audio.dialogue.offerLive(line));
-  host.control('mic',false);update();
-  assert.equal(audio.hostMusic.gain.value,1);
+  host.open();update();
+  assert.ok(audio.mode);
   assert.equal(audio.dialogue.caption(),null);
   assert.equal(n.frame(),null);
 });
 
-test('中途接管、暂停或断线，未完成的合成与等待回执不再播出',async t=>{
-  for(const kind of ['mic','paused','connection']){
+test('中途暂停或断线，未完成的合成与等待回执不再播出',async t=>{
+  for(const kind of ['paused','connection']){
     let release;
     const {host,narrator:n,network,spoken}=desk(t,()=>new Promise(r=>{release=r}));
     assert.ok(n.cue(help));
     assert.ok(n.cue({topic:'arrive'},{name:'测试',gift:'小心心',count:1}));
     assert.equal(n.pending.length,1);
-    if(kind==='mic')host.control('mic',true);
     if(kind==='paused')host.pause();
     if(kind==='connection')network(false);
     assert.equal(n.frame(),null);
     assert.equal(n.info().pending,0);
     assert.equal(n.info().busy,false);
-    host.open();host.control('mic',false);network(true);
+    host.open();network(true);
     release(wav);await settle();
     assert.equal(n.frame(),null);
     assert.equal(n.stats.voiced,0);
