@@ -1,4 +1,4 @@
-import {ready,atStart,signUp,showGifts,hostBanners,commandBoard,photoResult,waterCup} from './host-display.mjs';
+import {ready,atStart,signUp,giftsActive,giftHeading,hostBanners,paceBallot,photoResult,waterCup} from './host-display.mjs';
 import {venueFor,venues} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
@@ -124,31 +124,14 @@ export function racePrompt(s,t){
 const menuItems=['heart','love','swan','flowers','hug','water','emperor','tycoon','beer','candy','rose','popper']
   .map(key=>gifts.find(g=>g.icon===key));
 const menuColors=['#ffdee8','#ffefc9','#eaf3ff','#ffe7ed','#ffe5ee','#daf5ff','#ffebd6','#eee8ff','#fff1d4','#f4e9ff','#ffe9e5','#e2f6e5'];
-function invitation(s,t){
-  const pending=(s.invites||[]).filter(invite=>invite.until>t);
-  if(!pending.length)return;
-  const waiting=pending[Math.floor(t/4)%pending.length];
-  const from=s.players.find(p=>p.id===waiting.from);
-  const to=s.players.find(p=>p.id===waiting.to);
-  if(!from||!to)return;
-  const multiple=pending.filter(v=>v.to===to.id).length>1;
-  return {
-    title:from.name+' 邀请 '+to.name,
-    action:'回「'+(multiple?'同意@'+from.name:'同意')+'」牵手 · '+Math.ceil(waiting.until-t)+'秒'
-  };
-}
 function raceMessage(c,s,t){
   const latest=s.feed?.[0],active=latest&&t<latest.until;
   // A browser refresh can load these assets before the old server restarts.
   const hints=hintsFor(s.liveReplies===undefined ? [] : s.players);
-  const invite=!active&&invitation(s,t),hot=active||invite;
   const title=active?latest.message:hints[Math.floor(t/6)%hints.length];
-  const prompt=!hot && racePrompt(s,t);
-  box(c,156,328,228,50,24,hot?'#fff1aa':'#f5ffe3',hot?'#eea039':'#526128',1.8,3);
-  if(invite){
-    text(c,invite.title,270,342,16,215,'#783914',800);
-    text(c,invite.action,270,363,16,215,'#932c4a');
-  }else if(prompt){
+  const prompt=!active && racePrompt(s,t);
+  box(c,156,328,228,50,24,active?'#fff1aa':'#f5ffe3',active?'#eea039':'#526128',1.8,3);
+  if(prompt){
     text(c,prompt[0],270,342,17,211,forest);
     text(c,prompt[1],270,363,17,211,'#aa3755',900);
   }else if(title===timeHint||title===likeHint||title===jumpHint){
@@ -164,9 +147,7 @@ function raceMessage(c,s,t){
 
 export function menu(c,s,t) {
   if(s.hosted){
-    if(!ready(s))return hostBanners(c,s,t);
-    hostBanners(c,s,t,invitation(s,t));
-    if(!showGifts(s))return commandBoard(c,s);
+    hostBanners(c,s,t);
   }else if(s.source?.connected!==true){
     box(c,156,328,228,50,24,'#fff1df','#a65a35',1.8,3);
     text(c,'互动未接通，请勿送礼',270,353,19,214,'#873f25',800);
@@ -178,14 +159,25 @@ export function menu(c,s,t) {
   }else raceMessage(c,s,t);
   // Keep every gift visible on the infield. The two hand-holding gifts
   // share one row, as do the two one-minute rides.
+  const top=s.hosted?474:452.5,step=s.hosted?37:40;
   box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
-  // One quiet surface, a fixed icon gutter and six evenly spaced baselines.
-  box(c,269.5,460,1,225,.5,'#e7e3d4');
+  if(s.hosted){
+    const active=giftsActive(s);
+    const tone=active?'#175940':'#923248';
+    box(c,153,451,234,23,[15,15,6,6],tone);
+    const label=giftHeading(s);
+    if(active){
+      paw(c,173,463,10,'#ffdb89');
+      paw(c,367,463,10,'#ffdb89');
+    }
+    text(c,label,270,462.5,14,active?166:218,'#fffdf6',900);
+  }
+  box(c,269.5,top+5,1,6*step-12,.5,'#e7e3d4');
   for(let row=1;row<6;row++){
-    for(const x of [159,278])box(c,x,452.5+40*row,103,.8,.4,'#e7e3d4');
+    for(const x of [159,278])box(c,x,top+step*row,103,.8,.4,'#e7e3d4');
   }
   menuItems.forEach(({icon:key,gift,action},i)=>{
-    const x=154+(i%2)*118, y=473+Math.floor(i/2)*40;
+    const x=154+(i%2)*118, y=top+(Math.floor(i/2)+.5)*step;
     oval(c,x+15,y,13.5,13.5,menuColors[i]);
     icon(c,key,x+15,y,key==='water'?28:23);
     const tx=x+32, isHeart=key==='heart';
@@ -225,6 +217,7 @@ function skyIcon(c,key,x,y) {
 export function forecast(c,s) {
   if(atStart(s)||!s.source?.connected||s.hosted&&!ready(s))return;
   c.save();
+  if(s.hosted&&s.host.poll){paceBallot(c,s.host.poll);c.restore();return;}
   box(c,87,810,366,28,13,'#fffdf0dd','#ffffff7d',.9,1);
   text(c,'弹幕换天气 · 3人同选',161,824,12.6,135,'#3a5247',700);
   box(c,235,816,1,16,.5,'#77857970');
@@ -402,7 +395,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     box(c,159,392,88,40,16,'#fffbe1','#ae6227',1.5);
     text(c,'起床！',203,412,20,78,'#833a16');
   }
-  for(const a of group)if(!atStart(s)&&a.p.mate && (a.p.pacer||a.p.id>0&&a.p.mate>a.p.id)){
+  for(const a of group)if(!atStart(s)&&a.p.mate && a.p.pacer){
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
   }
@@ -536,11 +529,10 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const msg=s.feed?.[0],h=s.host;
-    const hostKey=s.hosted?[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
-      h?.poll?.slow,h?.poll?.normal,h?.poll?.fast,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
-    const key=hostKey+(!s.hosted && msg && t<msg.until?'msg:'+msg.message:s.invites?.length
-      ? 'invite:'+Math.floor(t/4)+':'+s.invites.map(v=>[v.from,v.to,Math.ceil(v.until-t)].join('/')).join(',')
-      : [Math.floor(t/6),Math.floor(s.elapsed/6),s.liveReplies,s.players.length,s.players.some(p=>p.mate)].join('/'));
+    const hostKey=s.hosted?[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
+      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
+    const key=s.hosted?hostKey:msg && t<msg.until?'msg:'+msg.message:
+      [Math.floor(t/6),Math.floor(s.elapsed/6),s.liveReplies,s.players.length].join('|');
     if (key!==cardKey) {
       card.clearRect(140,318,260,398);
       menu(card,s,t);

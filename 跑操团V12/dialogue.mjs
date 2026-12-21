@@ -325,10 +325,7 @@ export class Dialogue {
     if(sleeping && this.audio.last<sleeping.at+5 && s.now>=sleeping.at+5)this.offer('wake',3,at,.15,4);
     for(const event of [...recent].reverse()){
       if(event.sound==='weather')this.offer(s.weather,2,at,.35,8);
-      if(!s.liveReplies && giftScenes.has(event.sound)){
-        const scene=event.sound==='love' && event.message.endsWith('牵手跑！')?'pair':event.sound;
-        this.offer(scene,5,at,.3,5);
-      }
+      if(!s.liveReplies && giftScenes.has(event.sound))this.offer(event.sound,5,at,.3,5);
     }
     if(sleeping && s.now<sleeping.at+5)return;
     const job=this.pending && at>=this.pending.after ? this.pending : null;

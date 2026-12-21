@@ -212,7 +212,7 @@ export function runningOrder({players,leader,now,source,hosted=false,round=1,yiM
     return {row:base+(index===-1?p.row/1.25:index)*spacing,lane:p.lane};
   }
   const team=players.filter(p=>!carried.has(p.id)).map(p=>({...p,...slot(p),
-    mate:pairLinks.get(p.id) || (special.has(p.id)||special.has(p.mate)?0:p.mate)}));
+    mate:pairLinks.get(p.id) || 0}));
   return {team:[...frontBears.filter(p=>!carried.has(p.id)),...escorts,...team],slot};
 }
 

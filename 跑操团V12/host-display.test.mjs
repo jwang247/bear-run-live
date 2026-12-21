@@ -2,7 +2,7 @@ import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame} from './lobby.mjs';
 import {LIMIT,ROUND,gifts,PACER_ROW} from './gameplay/game.mjs';
-import {hostStatus,ready,showGifts,photoResult} from './gameplay/host-display.mjs';
+import {hostStatus,ready,giftsActive,photoResult} from './gameplay/host-display.mjs';
 import {phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
 import {runningOrder} from './gameplay/field.mjs';
@@ -82,32 +82,69 @@ test('起跑线沿用本场操场和入队状态，没有旧场景、场地投�
   assert.match(board({...race(s),elapsed:ROUND-1}).text,/未开放入队/);
 });
 
-test('观赛口令和原十二种礼物按开关分开，手动模式与满员撤掉礼物表',()=>{
+// Compare positions as well as labels: a status must never displace a row.
+function fixedList(panel){
+  assert.doesNotMatch(panel.text,/跑操口令|队员定位|给熊喝水|查看进度|一起跳跃|同意@|邀请 /);
+  for(const {gift,action,icon} of gifts){
+    const labels=panel.labels.filter(({label,y})=>label===gift&&y>449&&y<696);
+    assert.equal(labels.length,1,gift);
+    const {x,y}=labels[0];
+    assert.ok(panel.labels.some(l=>l.x===x && l.y>y && l.y<y+19 &&
+      l.label===(icon==='heart'?'入队或打卡':action)),action);
+  }
+  inFrame(panel,phone);
+  return panel.labels.filter(l=>l.y>474 && l.y<696);
+}
+
+test('中央十二种礼物全程固定，候跑、投票、礼物关闭、核对和满员只改状态栏',()=>{
   const s=state();
-  s.host.gifts=false;
-  s.host.pace='fast';
   s.feed=[{message:'不应显示的旧引导',until:99}];
-  const guide=board(s);
-  for(const label of ['仅观赛 · 未开放入队','我在','累了','还有几圈','小熊跳一下','加速'])assert.ok(guide.text.includes(label));
-  assert.doesNotMatch(guide.text,/小心心|旧引导/);
+  s.host.pace='fast';
   s.host.gifts=true;
-  assert.equal(showGifts(s),true);
-  const enabled=board(s);
-  for(const {gift} of gifts)assert.ok(enabled.text.includes(gift),gift);
-  assert.match(enabled.text,/仅指定礼物可入队/);
-  assert.match(meter(s).text,/仅指定礼物可入队/);
+  assert.ok(giftsActive(s));
+  const positions=fixedList(board(s));
+  assert.equal(positions.length,24);
+  assert.equal(new Set(positions.map(l=>l.x)).size,2);
+  assert.equal(new Set(positions.map(l=>l.y)).size,12);
+  for(const [flags,hint] of [
+    [{},'礼物玩法'],
+    [{manual:true},'未开启礼物，暂勿送礼'],
+    [{gifts:false},'未开启礼物，暂勿送礼'],
+    [{poll:{slow:1,normal:0,fast:2}},'礼物玩法'],
+    [{reviewGifts:true},'礼物核对中，暂勿送礼'],
+    [{caution:true},'即将暂停，暂勿送礼'],
+  ]){
+    for(const feedback of [null,{seq:7,kind:'chat',text:'小树 · 第2圈'}]){
+      const v={...s,host:{...s.host,...flags,feedback}};
+      for(const panel of [meter(v),board(v)]){
+        assert.deepEqual(fixedList(panel),positions);
+        assert.ok(panel.text.includes(hint),hint);
+        assert.doesNotMatch(panel.text,/旧引导/);
+      }
+    }
+  }
+  assert.match(board(s).text,/仅指定礼物可入队/);
   assert.match(result(s).text,/本场入队已结束.*礼物排下场，暂勿送礼/);
   assert.match(board({...s,source:{connected:true,preview:true}}).text,/模拟礼物入队/);
-  inFrame(enabled,phone);
-  s.host.manual=true;
-  assert.equal(showGifts(s),false);
-  assert.doesNotMatch(board(s).text,/小心心/);
-  for(const panel of [meter(s),board(s),result(s)])assert.match(panel.text,/仅观赛 · 未开放入队/);
-  s.host.manual=false;
-  s.players=Array(LIMIT).fill(s.players[0]);
-  assert.doesNotMatch(board(s).text,/小心心|免费入队/);
-  assert.match(board(s).text,/本场已满，暂勿送礼/);
-  assert.match(meter(s).text,/本场已满/);
+  const full={...s,players:Array(LIMIT).fill(s.players[0])};
+  assert.equal(giftsActive(full),false);
+  assert.deepEqual(fixedList(board(full)),positions);
+  assert.match(board(full).text,/本场已满，暂勿送礼/);
+  assert.match(meter(full).text,/本场已满/);
+});
+
+test('不绘制旧观众邀请和配对，仍显示一二和布布的礼物牵手位',()=>{
+  const s=race(state());
+  const [a,b]=s.players;
+  Object.assign(a,{mate:2,row:2,lane:0});
+  Object.assign(b,{mate:1,row:2,lane:1});
+  s.invites=[{from:1,to:2,until:45}];
+  const links=()=>runningOrder(s).team.filter(p=>p.mate).map(p=>[p.id,p.mate]);
+  assert.deepEqual(links(),[]);
+  fixedList(board(s));
+  s.yiMate=1;s.buMate=2;
+  assert.deepEqual(links(),[[-1,1],[-2,2],[1,-1],[2,-2]]);
+  fixedList(board(s));
 });
 
 test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称弹幕能入队',()=>{
@@ -120,7 +157,7 @@ test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称�
     s.host.gifts=manual; // Even a stale gift flag cannot enable manual entry.
     for(const frame of [meter(s),board(s),result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
       assert.match(frame.text,/仅观赛 · 未开放入队/);
-      assert.doesNotMatch(frame.text,/报名|免费|送出|小心心|等第一位|先有观众|需有队员/);
+      assert.doesNotMatch(frame.text,/报名|免费|送出|等第一位|先有观众|需有队员/);
     }
     assert.equal(g.host.control('depart').ok,true);
     g.tick(39);
@@ -131,8 +168,8 @@ test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称�
     assert.equal(order.team.filter(p=>p.companion).length,5);
     assert.ok(order.team.every(p=>p.companion||p.pacer));
     const vote=board({...active,host:{...s.host,poll:{slow:1,normal:2,fast:3},feedback:{text:'收到投票'}}});
-    assert.match(vote.text,/发口令投票/);
-    assert.match(vote.text,/未开放入队/);
+    assert.match(vote.text,/投票中/);
+    assert.match(vote.text,/未开启礼物，暂勿送礼/);
     g.tick(ROUND+2-active.elapsed);
     const album=frame();
     assert.equal(album.album.players.length,0);
@@ -142,7 +179,7 @@ test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称�
   }
 });
 
-test('每种暂停和面板失联时三阶段都停掉互动引导，不显示旧回执、礼物表或天气投票',()=>{
+test('暂停和失联时礼物表标明暂勿送礼，不显示旧回执或投票',()=>{
   const s=state();
   s.host.gifts=true;
   s.host.feedback={kind:'gift',seq:1,text:'小树刚刚入队'};
@@ -150,12 +187,13 @@ test('每种暂停和面板失联时三阶段都停掉互动引导，不显示�
     const halted={...s,paused:reason==='pausedFrame',source:{connected:reason!=='stale'},
       host:{...s.host,ready:reason==='stale'||reason==='pausedFrame',reason}};
     assert.equal(ready(halted),false);
-    assert.equal(showGifts(halted),false);
+    assert.equal(giftsActive(halted),false);
     for(const panel of [meter(halted),board(halted),result(halted)]){
       assert.match(panel.text,/暂勿送礼/);
       assert.ok(panel.text.includes(hostStatus(halted)));
-      assert.doesNotMatch(panel.text,/免费入队|小心心|口令|报名|送你花花/);
+      assert.doesNotMatch(panel.text,/免费入队|小树刚刚入队|口令|报名|弹幕投步速/);
     }
+    for(const panel of [meter(halted),board(halted)])fixedList(panel);
     assert.equal(capture(c=>forecast(c,race(halted))).text,'');
   }
 });
@@ -244,27 +282,35 @@ test('投票明细和教练选择分行显示，票数不会被换行拆开',()=
   inFrame(card,phone);
 });
 
-test('投票卡显示发令前的三档真实票数，关闭或暂停后不再出现',()=>{
+test('步速投票仅切换底部天气条，礼物表保持不动，长屏不裁切，结束恢复天气',()=>{
   const s=race(state());
   s.host.gifts=true;
+  const positions=fixedList(board(s));
+  const strip=()=>capture(c=>forecast(c,s));
+  assert.match(strip().text,/弹幕换天气/);
   s.host.poll={slow:12,normal:0,fast:231};
-  const card=board(s);
-  for(const label of ['下一段怎么跑','慢走','常速','加速','12 票','0 票','231 票','发口令投票','教练现场决定步速']){
-    assert.ok(card.text.includes(label),label);
+  const card=board(s),voting=strip();
+  assert.deepEqual(fixedList(card),positions);
+  assert.match(card.text,/下一段怎么跑.*可改票/);
+  assert.doesNotMatch(voting.text,/弹幕换天气/);
+  for(const label of ['慢走','常速','加速','12 票','0 票','231 票','弹幕投步速']){
+    assert.ok(voting.text.includes(label),label);
   }
-  inFrame(card,phone);
-  assert.ok(!showGifts(s));
+  inFrame(voting);
+  assert.ok(giftsActive(s));
   s.paused=true;
-  assert.doesNotMatch(board(s).text,/发口令投票|小心心/);
+  assert.equal(strip().text,'');
+  assert.doesNotMatch(board(s).text,/投票中/);
   s.paused=false;
   s.host.poll=null;
-  assert.ok(showGifts(s));
+  assert.match(strip().text,/弹幕换天气/);
+  assert.deepEqual(fixedList(board(s)),positions);
 });
 
-test('临近合影、下场占满与主持人即将超时，均隐藏礼物牌，展示真实状态',()=>{
+test('临近合影、下场占满与主持人即将超时，固定礼物表并展示真实状态',()=>{
   const s=race(state());
   s.host.gifts=true;
-  assert.equal(showGifts(s),true);
+  assert.equal(giftsActive(s),true);
   for(const [props,line] of [
     [{giftWindow:'mixed'},'时长不足的特效排下场'],
     [{giftWindow:'next',elapsed:299.8},'礼物排下场，暂勿送礼'],
@@ -272,10 +318,10 @@ test('临近合影、下场占满与主持人即将超时，均隐藏礼物牌�
     [{host:{...s.host,caution:true}},'即将暂停，暂勿送礼'],
   ]){
     const v={...s,...props};
-    assert.ok(!showGifts(v));
+    assert.ok(!giftsActive(v));
     const p=board(v);
     assert.ok(p.text.includes(line),p.text);
-    assert.doesNotMatch(p.text,/闪耀星辰|小心心/);
+    assert.deepEqual(fixedList(p),fixedList(board(s)));
     inFrame(p,phone);
   }
   const full=result({...s,nextFull:true,nextSeats:51});

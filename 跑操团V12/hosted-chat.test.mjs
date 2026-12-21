@@ -6,6 +6,7 @@ import {ROUND,PHOTO,LAP,LIMIT,gifts} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 import {seeded} from './gameplay/field.mjs';
 import {isFactIntent} from './intents.mjs';
+import {runningOrder} from './gameplay/field.mjs';
 import {speechText} from './companion.mjs';
 
 const row=(text,name='小雨')=>({area:'chat',structured:true,parts:[name,'：',text]});
@@ -236,21 +237,38 @@ test('满员与轿子跨场按可用席位拒绝，已受理礼物不会在下�
   assert.ok(g.players.some(p=>p.name==='下场50'));
 });
 
-test('贴贴必须双方已入队，提及昵称未通过就不会投到画面或传给语音',()=>{
-  const {g,chat,gift,latest,depart,cues}=boot();
-  gift('小心心');
-  assert.equal(chat('贴贴 @小雨','小风').ignored,'race_only');
+test('观众之间不能再发起或接受牵手，整行、分片与直接事件均不影响已入队的玩家',()=>{
+  const {g,api,gift,depart,cues}=boot();
+  gift('小心心','小雨');gift('小心心','小风');depart();
+  const before=JSON.stringify([g.snapshot(),g.host.recent,api.summary(),cues]);
+  for(const parts of [['贴贴','＠晴天'],['@小风','同意'],['同意','@小雨'],['取消','贴贴'],['同意']]){
+    assert.equal(read({area:'chat',structured:true,parts:['小雨','：',...parts]}),undefined);
+    const event={type:'chat',name:'小雨',text:parts.join('')};
+    assert.equal(api.event(event).body.ignored,'silent');
+    assert.equal(g.dispatch({...event,uid:[...g.ids.keys()][0]}).ok,false);
+  }
+  assert.ok(!Object.hasOwn(g.snapshot(),'invites'));
+  assert.ok(g.players.every(p=>!Object.hasOwn(p,'mate')&&!Object.hasOwn(p,'pairUntil')));
+  assert.equal(JSON.stringify([g.snapshot(),g.host.recent,api.summary(),cues]),before);
+});
+
+test('一二和布布各自保留礼物牵手位，公主抱仍优先选择空闲观众，交接只改变对应位置',()=>{
+  const {g,gift,depart,chat,latest}=boot();
+  for(const name of ['小雨','小风','小花','小雪'])gift('小心心',name);
   depart();
-  assert.equal(chat('贴贴 @小雨','小风').error,'action_rejected');
-  assert.equal(g.players.length,1);
-  assert.match(latest(),/仅限在队成员/);
-  gift('小心心','小风');
-  chat('贴贴 @非队员简称','小风');
-  assert.doesNotMatch(latest(),/非队员简称/);
-  chat('贴贴 @小雨','小风');assert.match(latest(),/等对方同意/);
-  chat('同意');assert.ok(g.players[0].mate);assert.match(latest(),/牵手成功/);
-  chat('取消贴贴');assert.equal(g.players[0].mate,0);
-  assert.doesNotMatch(JSON.stringify(cues.filter(c=>!c.local)),/小雨|小风|非队员简称/);
+  const [a,b,c,d]=g.players;
+  gift('天鹅之梦',a.name);gift('送你花花',b.name);
+  assert.equal(g.yiMate,a.id);assert.equal(g.buMate,b.id);
+  const {team}=runningOrder(g.snapshot());
+  assert.equal(team.find(p=>p.id===a.id).mate,-1);
+  assert.equal(team.find(p=>p.id===b.id).mate,-2);
+  gift('爱你呦',c.name);
+  assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
+  chat('怎么和一二牵手');assert.match(latest(),/天鹅之梦/);
+  chat('怎么和布布牵手');assert.match(latest(),/送你花花/);
+  gift('天鹅之梦','小月');
+  assert.equal(g.yiMate,g.players.at(-1).id);assert.equal(g.buMate,b.id);
+  assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
 });
 
 test('问答只用受控词条，提问不会制造报名、礼物、地图投票或跳跃',()=>{
@@ -333,7 +351,7 @@ const cases=[
   '我选郁金香','改投海边','我想上台合影','小心心没反应','怎么加入','上场回顾','救布布','再飞高点','布布','一二',
   '纸箱','沙发','窗帘','天气','一二穿什么','什么时候开跑','冲啊','你好','点歌','我在队伍最后一排','跳跃次数',
   '点赞','几人参加','星标是什么','每圈要多久','每轮跑多久','合影','怎么找自己','这个礼物是做什么的','怎么换性别',
-  '贴贴 @小雨1','取消贴贴','同意','天鹅之梦','水枪扫射','公主抱','换','来点花花',
+  '怎么和一二牵手','怎么和布布牵手','天鹅之梦','送你花花','水枪扫射','公主抱','换','来点花花',
 ];
 for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条面板输入和额外重复扫描',t=>{
   t.mock.method(Math,'random',seeded(43000+n)); // Include the initial racecourse and ambient animations.

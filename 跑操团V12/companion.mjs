@@ -1,6 +1,6 @@
 // The original topic mode accepts only this fixed vocabulary. The separate
 // single-turn mode accepts one screened line, never an event or chat history.
-import {singleMessage} from './intents.mjs';
+import {silentComment,singleMessage} from './intents.mjs';
 import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -56,6 +56,7 @@ const landmarks={
   snow:/雪地|缆车|雪山|雪人|冰屋|松林/,
 };
 function validLine(t,v) {
+  if(silentComment(t))return false;
   if(!speechText(t) || t.length>22 || /[0-9]|点赞|点歌|送我|礼物|鲜花|小心心|加油鸭|队员名|必胜|第一名|领取|免费|刷屏|加速|秒后|押注|快送|送个|再送|解锁|管理|官方|平台|指令|退出|机器人|我是人|我是真|我看见你|我看到你/.test(t))return false;
   if(/加快|提速|变速|速度翻|冲刺|加倍|翻倍|领奖|奖励|获奖|夺冠|冠军|赢了|名次|赛跑|接力|比赛开始|新活动|任务完成|投票|[一二三四五六七八九十两百千万]+(?:票|秒|分钟|人|名观众|位队员|圈了)|报名|打卡成功|已经入队|送来|刷个|支持一下|感谢大哥|进粉丝群/.test(t))return false;
   if(/打盹|打瞌睡|叫醒|全体立正|教练|跑道形状|方形|圆角|椭圆|方块|心形|爱心跑道|花生形/.test(t))return false;

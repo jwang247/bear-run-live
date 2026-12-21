@@ -30,6 +30,7 @@ export function hostDesk(refresh){
     try{
       const r=await post({action,value,name,phase:frame.phase,round:frame.round});
       if(!r.ok)el('hostMessage').textContent=failures[r.reason]||failures.unsupported;
+      else if(action==='record' && r.ignored==='silent')el('hostText').value='';
       else if(r.ignored==='chat_busy')el('hostMessage').textContent='上一句还在处理中。这条没有排队，请主持人直接回应。';
       else if(r.ignored)el('hostMessage').textContent='这次未重复执行，请看本局反馈。';
       else if(action==='record'){
@@ -77,11 +78,10 @@ export function hostDesk(refresh){
       noClient?'本机视频流暂无接收端。请核对伴侣预览和手机画面，勿把本机预览当作已推流。':
       '连续 3 分钟无主持操作会暂停互动。话筒声音、面板在线和观众消息不会延长时间。';
     const attention=d.notices;
-    el('attention').hidden=closed||!(attention?.check||attention?.host||attention?.chat||attention?.unclear);
+    el('attention').hidden=closed||!(attention?.check||attention?.chat||attention?.unclear);
     el('attentionText').textContent=[
-      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，已隐藏菜单。请核对伴侣记录，无需重复赠送。':'',
+      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
       attention?.chat?'有 '+attention.chat+' 条闲聊未接入单句回复，请查看伴侣原评论并现场回应。':'',
-      attention?.host?'有 '+attention.host+' 条询问主持或解说方式，请在现场回答。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
     el('hostHint').textContent=closed?'本机已停止互动。请确认直播伴侣已下播。':

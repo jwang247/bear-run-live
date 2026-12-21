@@ -162,9 +162,6 @@ export function answer(g,cmd,action,intent,notify){
     case 'paceSlow':case 'paceNormal':case 'paceFast':
       return reply(g.host.vote(uid,action.slice(4).toLowerCase()),g.host.poll?'vote':'help');
     case 'decline':return reply('本条未更改队伍，退队请联系主持人。','help');
-    case 'hostQuestion':
-      g.host.attention('host');
-      return reply('小熊是动画，AI 辅助解说，请主持人现场回答。','help');
     case 'locate':return reply(locate(g,uid),'chat');
     case 'drink': {
       if(g.photo)return reply('合影结束再一起喝水吧！');

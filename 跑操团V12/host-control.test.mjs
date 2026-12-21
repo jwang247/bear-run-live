@@ -6,7 +6,7 @@ import {createInteractions} from './events.mjs';
 import {createDirector} from './director.mjs';
 import {createStage} from './stage-feed.mjs';
 import {connectReader} from './start.mjs';
-import {showGifts,signUp} from './gameplay/host-display.mjs';
+import {giftsActive,signUp} from './gameplay/host-display.mjs';
 import {LIMIT,ROUND,PHOTO} from './gameplay/game.mjs';
 
 function setup(t,pipe=false){
@@ -85,7 +85,7 @@ test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。系统�
   assert.ok(command('log').items.length>=4);
 });
 
-test('明确菜单礼物数量异常时不加人，撤下菜单并核对，仍接收可读事件',t=>{
+test('明确菜单礼物数量异常时不加人，暂勿赠送并核对，仍接收可读事件',t=>{
   const {g,command,stage,send,rx}=setup(t,true);
   const row=(n,gift='小心心')=>({area:'gift',structured:true,parts:['小花','送出',gift,'x'+n]});
   const snap=()=>({...g.snapshot(),source:rx.summary().source});
@@ -93,14 +93,14 @@ test('明确菜单礼物数量异常时不加人，撤下菜单并核对，仍�
   command('open');command('gifts',true);
   send([row('?'),row('?','陌生礼物'),{area:'chat',parts:['小花','我送出小心心']}]);
   assert.equal(stage.status().notices.unclear,0);
-  assert.ok(showGifts(snap()));
+  assert.ok(giftsActive(snap()));
   const bad=row('未知');
   send([bad]);send([bad]);
   const n=stage.status().notices;
   assert.equal(n.unclear,1);
   assert.equal(g.players.length,0);
   assert.equal(rx.summary().hearts.received,0);
-  assert.equal(showGifts(snap()),false);
+  assert.equal(giftsActive(snap()),false);
   assert.match(signUp(snap()),/核对中/);
   send([bad,row(1),{area:'chat',parts:['小雨','小熊跳一下']}]);
   assert.equal(rx.summary().hearts.received,1);
@@ -111,7 +111,7 @@ test('明确菜单礼物数量异常时不加人，撤下菜单并核对，仍�
   assert.ok(command('dismiss',n.version).ok);
   assert.ok(command('gifts',true).ok);
   send([bad,row(1)]);
-  assert.ok(showGifts(snap()));
+  assert.ok(giftsActive(snap()));
   assert.equal(rx.summary().hearts.received,1);
   assert.doesNotMatch(JSON.stringify(rx.summary().reader),/小花|未知/);
 });
@@ -325,19 +325,23 @@ test('步速投票明示开启，同一人可改票，只有主持人能改变�
   assert.equal(g.snapshot().host.poll,null);
 });
 
-test('主持问题和礼物疑问交给真人，不自动声称在播或收到，不因否定、转述、疑问入队',t=>{
+test('代录旧口令和身份问句不回复、不提醒、不续期，礼物疑问仍交主持核实',t=>{
   const {g,command,stage}=setup(t);
   command('open');
-  for(const text of ['不报名','别人说报名','我要加入吗','怎么才能上跑道','我不选海边','别送东西','你是真人吗'])command('record',text);
+  for(const text of ['不报名','别人说报名','我要加入吗','怎么才能上跑道','我不选海边','别送东西'])command('record',text);
   assert.equal(g.players.length,0);assert.equal(g.venueVoters.size,0);
-  assert.match(g.host.recent[0].text,/AI 辅助解说/);
-  const prior=stage.status().notices;
-  assert.equal(prior.host,1);
+  const {notices:prior,manualActions,seq}=stage.status();
+  for(const text of ['你是真人吗','主播能听见我吗','贴贴 @小雨','同意','取消贴贴']){
+    assert.equal(command('record',text).ignored,'silent');
+  }
+  assert.equal(stage.status().manualActions,manualActions);
+  assert.equal(g.host.seq,seq);
+  assert.deepEqual(stage.status().notices,prior);
+  assert.equal(Object.hasOwn(prior,'host'),false);
   command('record','收到我的礼物了吗');
   assert.equal(stage.status().notices.check,1);
   assert.equal(command('dismiss',prior.version).reason,'stale');
   assert.ok(command('dismiss',stage.status().notices.version).ok);
-  assert.equal(stage.status().notices.host,0);
   assert.equal(stage.status().notices.check,0);
   assert.match(g.host.recent[0].text,/核实/);
 });

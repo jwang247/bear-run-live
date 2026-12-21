@@ -4,7 +4,7 @@ import {setImmediate as settle} from 'node:timers/promises';
 import {Companion,oneSentence,validChatLine} from './companion.mjs';
 import {Commentary} from './commentary.mjs';
 import {createInteractions} from './events.mjs';
-import {singleMessage} from './intents.mjs';
+import {classify,hostedCommand,singleMessage} from './intents.mjs';
 import {parseRow,tracker} from './panel-events.mjs';
 
 const row=text=>({area:'chat',structured:true,parts:['阿榛同学','：',text]});
@@ -99,7 +99,43 @@ test('真实面板格式仅新增聊天候选，首屏、重复扫描和断线�
   assert.equal(requests[0][1].content,'今天云朵像小羊');
 });
 
-test('礼物、报名、口令、状态与主持核对走本机，聊天关闭时普通文本不能触发付费',async t=>{
+test('身份提问和观众配对口令全部静默，不进入单句模型、台词、主持提醒或语音',async t=>{
+  const {chat,g,requests,step,spoken,lines,io}=fixture(t);
+  const inputs=['你是真人吗','是真人还是机器人呀','你是人还是小熊','是人工智能吗','你是 A I 吗？','说话的是机器人吗',
+    '小熊是真[比心]人吗','你是录播吗','是不是挂机','主播听得见我吗','你们听得到吗','布布能听见我的声音吗',
+    '你看得见我的弹幕吗','看到评论了吗','谁在直播','谁在说话','有人在吗','有人吗','你好，你是真人吗',
+    '贴贴 @小雨','贴贴@小心心','同意＠下雨','同意 小心心','取消贴贴','同意','@小熊 同意','@小熊 贴贴','观众之间能牵手跑吗'];
+  for(const phase of ['lobby','race','photo']){
+    assert.equal(g.phase,phase);
+    const before=io.summary().interaction;
+    for(const text of inputs){
+      assert.equal(parseRow(row(text),options),undefined,text);
+      assert.equal(hostedCommand(text),undefined,text);
+      assert.equal(classify(text),null,text);
+      assert.equal(singleMessage(text),undefined,text);
+      assert.equal(chat(text).ignored,'silent',text);
+    }
+    await step(.5);
+    assert.deepEqual(io.summary().interaction,before);
+    assert.equal(g.host.seq,0);
+    assert.equal(g.host.notices.version,0);
+    if(phase==='lobby')g.host.control('depart');
+    else if(phase==='race')g.event('photo');
+  }
+  assert.deepEqual([requests,spoken,lines],[[],[],[]]);
+});
+
+test('聊玩具、家电和跑步不按主持身份提问处理',async t=>{
+  const {chat,requests,step}=fixture(t);
+  for(const text of ['我的玩具机器人坏了','有人在跑步吗','我家有一台扫地机器人','我今天看到无人机了']){
+    assert.equal(parseRow(row(text),options).text,text);
+    assert.equal(chat(text).intent,'singleChat',text);
+    await step();
+  }
+  assert.equal(requests.length,4);
+});
+
+test('礼物、报名、口令、状态与礼物核对走本机，聊天关闭时普通文本不能触发付费',async t=>{
   const {io,chat,g,requests,step,n}=fixture(t);
   for(const text of ['怎么加入','报名','我在','小熊跳一下','你们听得到吗','你明天还播吗','你还记得我吗','布布你好']){
     assert.notEqual(chat(text).intent,'singleChat',text);
@@ -114,7 +150,7 @@ test('礼物、报名、口令、状态与主持核对走本机，聊天关闭�
   await step();
   assert.equal(g.players.length,1);
   assert.equal(g.players[0].name,'松果');
-  assert.equal(g.host.notices.host,1);
+  assert.equal(g.host.notices.check,1);
   for(const mode of ['local','off','ai']){
     n.setMode(mode);assert.notEqual(chat('我的风筝飞到树上了').intent,'singleChat');await step();
   }

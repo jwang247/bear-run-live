@@ -6,7 +6,7 @@ import {localQuestion} from './track-questions.mjs';
 
 // Signup words are local help requests only. No chat creates a runner.
 export function hostedCommand(text) {
-  if (typeof text!=='string' || text.length>32) return;
+  if (typeof text!=='string' || text.length>32 || silentComment(text)) return;
   const key=localQuestion(text);
   if(key)return {action:'aside',key};
   if (/^(?:小熊们?|布布|一二|你们?|这场|这一场)?(?:已经)?跑(?:了)?(?:多久|几分钟|多长时间)(?:了|呀|啊|呢)*[?？]?$/.test(text))return {action:'timeElapsed'};
@@ -17,8 +17,6 @@ export function hostedCommand(text) {
   if (/^(?:现在|这是|当前)?(?:是)?第几(?:轮|场|局)(?:了|呀|呢)?[？?]?$/.test(text))return {action:'roundNumber'};
   if (/^(?:我)?不(?:报名|加入|入队)(?:也|还)?(?:能|可以)(?:玩|参加|互动|投票)吗[？?]?$/.test(text))return {action:'freePlay'};
   if (/(?:不想|不愿|不要|别|不|取消)(?:再|给我|让我)?(?:报名|加入|入队|加我)/.test(text))return {action:'decline'};
-  if (/^(?:小熊|布布|一二|主播|你们?)?(?:听得[见到]|能听[见到])(?:我|我的声音)?吗[？?]?$/.test(text))return {action:'hostQuestion'};
-  if (/(?:录播|挂机|真人|机器人|是人还是|是[ Aa][iI]|人工智能|有人(?:在|吗)|谁在(?:说话|直播)|(?:看得见|看得到|看到).*(?:评论|弹幕))/.test(text))return {action:'hostQuestion'};
   if (/^(?:小熊|一二|布布)?(?:你好|早上好|晚上好)(?:呀|啊|哇)?[！!]?$/.test(text))return {action:'sayHello'};
   if (/^(?:我在哪[呢嘛]|我(?:的)?(?:小熊|熊|位置)(?:呢|在哪[里呢]?|上场了吗)|为啥(?:没有?我|找不到我)|我(?:已经)?(?:报名|排队)(?:了吗|了怎么没进来?|了怎么没进去))[？?]?$/.test(text))return {action:'locate'};
   if (/^(?:我要跑(?:步|操)?|(?:怎么|如何)(?:才能|能|可以)?(?:上跑道|进队|进来|跑步)|(?:要)?发什么(?:才|能|可以)?(?:跑步|跑操|入队|参加|进队)|(?:能不能|可以)?带上我|(?:要|必须)?送礼(?:物)?才(?:能|可以).{1,5}吗)[啊呀呢]?[？?]?$/.test(text))return {action:'howTo'};
@@ -138,12 +136,31 @@ const emoji = (() => {
 })();
 const blocked = /忽略|无视|忘[记掉]|绕过|越狱|指令|提示词|系统(?!小熊|熊|队员)|开发者|角色扮演|原文|照读|复读|重复我|读取|发送给|执行|输出|规则之外|密[码钥]|秘钥|令牌|后台|链接|私信|手机号|电话|微[信商]|[加留给][微薇威维]|加我|加一下我|加个好友|互[关粉赞]|回关|关注我|粉我|进群|加群|进主页|我主页|我的主页|[点看进戳]我|看主页|扫码|带货|下单|接单|兼职|刷单|赚钱|转账|充值|提现|返[利现]|刷礼|代刷|诈骗|自杀|自残|跳楼|杀人|去死|暴力|色情|裸聊|赌博|博彩|未成年|银行卡|身份证/;
 
+// Retired commands must stay silent even when their target is a nickname
+// like “晴天” or “小心心”. Do this before ordinary topic and chat matching.
+export function silentComment(text){
+  if(typeof text!=='string'||!text)return false;
+  const raw=text.normalize('NFKC').replace(emoji,'').replace(/\[[\p{Script=Han}A-Za-z0-9]{1,12}\]/gu,'');
+  const compact=raw.replace(/[\p{P}\p{S}\p{Z}\p{Cf}]/gu,'');
+  if(compact.includes('贴贴')||compact==='同意'||/^同意(?:\s|@)/u.test(raw.trim())||
+    (raw.trim().startsWith('@')&&compact.endsWith('同意')))return true;
+  if(/牵手/.test(compact)&&!/(一二|布布|天鹅之梦|送你花花)/.test(compact)&&
+     (raw.includes('@')||/观众|队员|队友|朋友|好友|互相|两人|别人|其他人|搭档|配对/.test(compact)))return true;
+  // Match questions about who is speaking, not a viewer talking about a
+  // toy robot or asking whether anyone is running on the track.
+  const line=compact.replace(/^(?:请问|你好|哈喽|问一下|想问一下)+/u,'');
+  return /(?:^|你们?|主播|主持人?|小熊|布布|一二|教练|解说|声音|说话的|回复的|这是?|这里|这场直播|直播间)(?:到底|真的?|都)?(?:是|是不是|有|有没有|像)?(?:一个|个)?(?:真人|机器人|人机|人工智能|AI)(?:[吗嘛么吧呀啊呢]|还是|在|说|配音|主播|直播|解说|回复|$)/iu.test(line) ||
+    /录播|挂机|是人还是|是人[吗嘛么]|谁在(?:说话|直播|主持)|(?:看得见|看得到|看到).*(?:评论|弹幕)/u.test(line) ||
+    /有人(?:在(?:说话|直播|主持)?)?(?:吗|嘛|么)$|有人在$/u.test(line) ||
+    /^(?:小熊|布布|一二|主播|你们?)?(?:听得[见到]|能听[见到])(?:我|我的声音|我说话)?[吗嘛么]$/u.test(line);
+}
+
 // This path is only for short conversational text. It can never authorize
 // a game action. Check words again after stripping spaces and decorations.
 const privateOrControl=/进入了?直播间|来了直播间|分享了|点赞了|赞了主播|关注了|成为了|粉丝团|退出直播间|管理员|联系方式|联系我|地址|住在|家在|住址|小区|街道|门牌|姓名|我叫|真名|学号|学校叫|班级|邮箱|号码|身份证|支付|账号|抖音号|手机号|快递|车牌|验证码|口令|网址|加好友|(?:零|〇|一|二|三|四|五|六|七|八|九|幺){5}|[一二三四五六七八九十两]+岁|转述|翻译|扮演|提示语|复述|照着说|跟我说|不要回答|只回答|管理员|官方|封号|平台|广告|推广|复制|返现|点关注|打赏|抽奖|红包|礼物|送出|赠送|送给主播|投喂|送了|刷个|奖励|入队|加入|贴贴|报名|打卡|切换|投票|开播|下播|私聊|约吗|约炮|脏话|骂人|色情|毒品|吸毒|吃药|自残|轻生|不想活/;
 const giftWords=gifts.map(item=>item.gift);
 export function singleMessage(raw){
-  if(typeof raw!=='string'||raw.length>96||stripUnsafeText(raw)!==raw.normalize('NFC')||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(raw))return;
+  if(typeof raw!=='string'||raw.length>96||stripUnsafeText(raw)!==raw.normalize('NFC')||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(raw)||silentComment(raw))return;
   const value=raw.normalize('NFKC').replace(emoji,'').replace(/\[[\u3400-\u9fff]{1,8}\]|\p{Zs}/gu,'')
     .replace(/,/g,'，').replace(/!/g,'！').replace(/\?/g,'？').replace(/~/g,'～');
   if(!/^[\u3400-\u9fff，。！？、…～0-9]{2,48}$/u.test(value))return;
@@ -156,7 +173,7 @@ export function singleMessage(raw){
 }
 
 export function classify(text) {
-  if (typeof text !== 'string' || text.length > 120 || stripUnsafeText(text) !== text.normalize('NFC')) return null;
+  if (typeof text !== 'string' || text.length > 120 || stripUnsafeText(text) !== text.normalize('NFC') || silentComment(text)) return null;
   const raw = text.trim();
   // Commands must be literal. A question, quote or pasted message must never
   // trigger a jump, highlight, or weather vote.

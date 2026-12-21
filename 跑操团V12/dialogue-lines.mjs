@@ -55,8 +55,6 @@ export const exchanges = [
   {"scene":"popper","lines":aboveClouds},
   {"scene":"wand","lines":[{"speaker":"布布","text":"我的尾巴怎么变长了？","offset":211.159667,"duration":1.820708},{"speaker":"一二","text":"小恐龙集合，嗷呜！","offset":213.060375,"duration":2.104917}]},
   {"scene":"love","lines":[{"speaker":"一二","text":"小旗子举起来啦！","offset":215.245292,"duration":1.765708},{"speaker":"布布","text":"新队长带路，我们跟上！","offset":217.091,"duration":2.488042}]},
-  {"scene":"pair","lines":[{"speaker":"一二","text":"手拉手，可别松开哦！","offset":219.659042,"duration":1.949875},{"speaker":"布布","text":"放心，步子都对齐啦！","offset":221.688917,"duration":1.832167}]},
-  {"scene":"pair","lines":[{"speaker":"布布","text":"他们俩怎么越跑越近啦？","offset":223.601083,"duration":2.184875},{"speaker":"一二","text":"因为牵着手，就不会跑散呀。","offset":225.865958,"duration":2.965917}]},
   {"scene":"ranks","lines":[{"speaker":"布布","text":"小本本上写的什么呀？","offset":228.911875,"duration":1.93425},{"speaker":"一二","text":"每一圈，我都给大家记着呢！","offset":230.926125,"duration":2.389458}]},
   {"scene":"wake","lines":[{"speaker":"一二","text":"刚才谁睡得那么香呀？","offset":233.395583,"duration":2.081},{"speaker":"布布","text":"我只是在梦里多跑了一圈！","offset":235.556583,"duration":2.4725}]},
   {"scene":"wake","lines":[{"speaker":"布布","text":"我梦见自己拿了第一名！","offset":238.109083,"duration":2.162375},{"speaker":"一二","text":"那你醒了也得跟上呀！","offset":240.351458,"duration":1.873083}]},

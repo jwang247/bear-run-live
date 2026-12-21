@@ -2,13 +2,11 @@ import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, stripUnsafeText} from './gameplay/game.mjs';
-import {classify, hostedCommand, singleMessage} from './intents.mjs';
+import {classify, hostedCommand, silentComment, singleMessage} from './intents.mjs';
 const giftNames = new Set(gifts.map(({gift})=>gift));
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
 const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
-const instruction=/^(?:定位小熊|取消贴贴|同意(?:\s*[@＠][^:：]+)?|贴贴\s*[@＠][^:：]+)$/u;
-const mention=/^(?:贴贴|同意)\s*[@＠](.+)$/u;
 const metadata=/^(?:\d{1,2}:\d{2}(?::\d{2})?|(?:粉丝团|粉丝|等级|Lv\.?|LV\.?)\s*\d{1,3}|房管|管理员|主播|铁粉|粉丝牌|直播间管理员)$/u;
 function panelName(value) {
   const name=cleanNickname(value);
@@ -107,6 +105,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
       text=parts.slice(1).join('');
     }
     name=panelName(name); text=cleanChatText(text);
+    if(!name || silentComment(text))return;
     // A gift notice split across the name and comment is never a command.
     // A genuine question about a missed gift may only become a fixed reply.
     if(conversation && giftLine.test(comment) && classify(text)!=='missing'){
@@ -114,15 +113,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
       // proof of delivery. Leave bare, split gift notices out of chat.
       if(hostedCommand(text)?.action!=='receipt'||!/^(?:我|刚才|刚刚)|[吗呢？?]$/u.test(text))return;
     }
-    const reverse=/^[@＠]([^:：@＠]+?)\s+(贴贴|同意)$/u.exec(text);
-    if(reverse) text=reverse[2]+' @'+reverse[1].trim();
-    else if(row.structured && /^[@＠]/u.test(text) && /^(贴贴|同意)$/u.test(parts.at(-1))) {
-      const verb=parts.at(-1);
-      text=verb+' @'+text.slice(1,-verb.length).trim();
-    }
-    const target=mention.exec(text)?.[1];
-    if(!name || (target!==undefined && !panelName(target))) return;
-    if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && !instruction.test(text) && !(!conversation && text==='找我') &&
+    if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && text!=='定位小熊' && !(!conversation && text==='找我') &&
        !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && singleMessage(text)))))return;
     return {type:'chat',name,text};
   }

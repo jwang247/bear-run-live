@@ -81,25 +81,14 @@ export function leaderboard(players, key) {
   return players.filter(p=>p.stats[key]>0).sort((a,b)=>b.stats[key]-a.stats[key] || a.id-b.id).slice(0,10);
 }
 
-// The first runner is at the front of three lanes. A pair always shares a row.
+// Keep the leader at the front and centre a runner alone in the final row.
 function arrange(players, leader) {
-  const rows = [];
-  const taken = new Set();
-  const byId = new Map(players.map(p=>[p.id,p]));
   const queue = [...players].sort((a,b)=>(b.id===leader)-(a.id===leader) || b.id-a.id);
-  for (const p of queue) {
-    if (taken.has(p.id)) continue;
-    const mate = byId.get(p.mate);
-    let row = rows.find(r=>r.length <= (mate ? 1 : 2));
-    if (!row) rows.push(row=[]);
-    row.push(p);
-    taken.add(p.id);
-    if (mate) { row.push(mate); taken.add(mate.id); }
-  }
-  rows.forEach((row,i)=>row.forEach((p,j)=>{
-    p.lane = row.length===1 ? 1 : j;
-    p.row = i * 20 / Math.max(16,rows.length+1);
-  }));
+  const rows=Math.ceil(queue.length/3);
+  queue.forEach((p,i)=>{
+    p.lane = i%3===0 && i===queue.length-1 ? 1 : i%3;
+    p.row = Math.floor(i/3) * 20 / Math.max(16,rows+1);
+  });
 }
 
 export class Game {
@@ -121,7 +110,6 @@ export class Game {
     this.weather = 'sun';
     this.feed = [];
     this.effects = [];
-    this.invites = [];
     this.leader = this.leadUntil = this.yiMate = this.buMate = this.costumeUntil = this.frozenUntil = 0;
     this.nextShow = 20;
     this.showIndex = 0;
@@ -212,24 +200,17 @@ export class Game {
     const id = ++this.playerId;
     const p = {id,name,demo,white: (id*7 % 13)<6, highlight:demo ? 0 : this.now+5,
       joined:demo ? -10 : this.now, stats:stats(), since:this.distance,
-      giant:0,flightUntil:0,flightStart:0,fall:0,mate:0,pairUntil:0};
+      giant:0,flightUntil:0,flightStart:0,fall:0};
     this.players.push(p);
     this.ids.set(uid,p);
     arrange(this.players,this.leader);
     return p;
   }
 
-  separate(p) {
-    const mate = this.players.find(q=>q.id===p.mate);
-    if (mate) mate.mate = mate.pairUntil = 0;
-    p.mate = p.pairUntil = 0;
-  }
-
   remove(p) {
     this.exitAction(p);
     this.players.splice(this.players.indexOf(p),1);
     for (const [key,member] of this.ids) if (member === p) this.ids.delete(key);
-    this.invites = this.invites.filter(v=>v.from!==p.id && v.to!==p.id);
     this.effects = this.effects.filter(e=>e.id!==p.id);
   }
 
@@ -280,7 +261,7 @@ export class Game {
     if (type==='gift' && !gifts.some(rule=>rule.gift===gift)) return fail('未绑定此礼物');
     // A room-wide command, never an admission or a future round reservation.
     if (type==='chat' && text===JUMP_TEXT) return this.jumpOnce();
-    // Check before photo queuing and again on replay, including invitations.
+    // Check membership before photo queuing and again on replay.
     if (type==='chat' && (this.hosted || !this.allowChatJoin)) {
       if(this.hosted && this.photo)return fail('请在跑道上互动');
       const member = this.photo && !this.carryPlayers
@@ -288,13 +269,7 @@ export class Game {
         : this.ids.has(uid);
       if (!member || text==='加入' || text==='报到') return fail('仅限在队成员互动');
     }
-    if (type==='chat' && !/^(加入|报到|找我|取消贴贴|贴贴.*|同意.*)$/.test(text)) return fail('可以发送「加入」「找我」「贴贴 @昵称」「同意」或「取消贴贴」');
-    let target='';
-    if (/^(贴贴|同意)/.test(text)) {
-      const rawTarget=text.slice(2).trim().replace(/^[@＠]/,'').trim();
-      target=cleanNickname(rawTarget);
-      if (rawTarget && !target) return fail('请输入有效的目标昵称（最多 '+MAX_NICKNAME_LENGTH+' 个字符）');
-    }
+    if (type==='chat' && !['加入','报到','找我'].includes(text)) return fail('未识别的互动口令');
     const count=Math.max(1,Math.min(9999,Math.trunc(Number(input.count)) || 1));
     if (this.queueForNext(uid,type,gift,text,count)) {
       if (this.pending.length>=MAX_PENDING) return fail(this.hosted?'下场队列已满，暂时无法排队':'合照期间等待人数过多');
@@ -311,15 +286,9 @@ export class Game {
     let p=this.ids.get(uid);
     const isNew = !p;
     if (!p) {
-      if (type==='chat' && !['加入','报到'].includes(text) && !text.startsWith('贴贴')) return fail('请先发「加入」');
-      let reserved;
-      if (type==='chat' && text.startsWith('贴贴')) {
-        const matches=this.players.filter(q=>q.name===target);
-        if (matches.length!==1 || matches[0].mate || target===name) return fail('请选择在场且未牵手的其他小熊');
-        reserved=matches[0];
-      }
+      if (type==='chat' && !['加入','报到'].includes(text)) return fail('请先发「加入」');
       if (this.players.length>=LIMIT) {
-        const extra=this.players.find(q=>q.demo && !q.mate && q!==reserved) || this.players.find(q=>q.demo && q!==reserved);
+        const extra=this.players.find(q=>q.demo);
         if (!extra) return fail('本场已满');
         this.remove(extra);
       }
@@ -328,7 +297,7 @@ export class Game {
     p.name=name;
     p.highlight=this.now+5;
     p.lastRound=this.round;
-    if (type==='chat') return this.chat(p,text,isNew,target);
+    if (type==='chat') return this.note(p.name+(isNew?' 加入跑操啦！':' 在这里！'),'join');
     const rule = preview ? {icon:input.action,action:trials.get(input.action)}
       : gifts.find(g=>g.gift===gift);
     return this.gift(p,rule,count,isNew);
@@ -348,53 +317,21 @@ export class Game {
     return ok('随机一只小熊跳一下');
   }
 
-  chat(p,text,isNew,target) {
-    if (text==='取消贴贴') {
-      this.separate(p);
-      this.invites=this.invites.filter(v=>v.from!==p.id && v.to!==p.id);
-      arrange(this.players,this.leader);
-      return this.note(p.name+' 回到队伍啦');
-    }
-    if (!/^(贴贴|同意)/.test(text)) return this.note(p.name+(isNew?' 加入跑操啦！':' 在这里！'),'join');
-    const matches=this.players.filter(q=>q.name===target && q.id!==p.id);
-    const incoming=this.invites.filter(v=>v.to===p.id && (!target || matches.some(q=>q.id===v.from)));
-    const accept=text.startsWith('同意') || incoming.length>0;
-    if (accept && !incoming.length) return fail('没有待确认的邀请');
-    if (incoming.length>1) return fail('有多份邀请，请发「同意 @昵称」');
-    if (!accept && matches.length!==1) return fail(matches.length>1?'昵称重复，暂时无法邀请':'请输入另一位在场观众的完整昵称');
-    const q=accept ? this.players.find(m=>m.id===incoming[0].from) : matches[0];
-    if (!q || p.mate || q.mate) return fail('已有搭档，先发「取消贴贴」');
-    if (this.special(p.id) || this.special(q.id)) return fail('正在进行专属动作，请稍后再贴贴');
-    this.invites=this.invites.filter(v=>v.from!==p.id);
-    if (!accept && !q.demo) {
-      this.invites.push({from:p.id,to:q.id,until:this.now+30});
-      return this.note(p.name+' 邀请 '+q.name+' 贴贴，发「同意」', 'pop', 6);
-    }
-    this.invites=this.invites.filter(v=>![p.id,q.id].includes(v.from) && ![p.id,q.id].includes(v.to));
-    p.mate=q.id; q.mate=p.id;
-    p.pairUntil=q.pairUntil=this.now+30;
-    p.highlight=q.highlight=this.now+5;
-    arrange(this.players,this.leader);
-    return this.note(p.name+' 和 '+q.name+' 牵手跑！','love');
-  }
-
   special(id) {
     return this.players.some(q=>q.id===id && q.flightUntil>this.now) || this.leader===id || this.yiMate===id || this.buMate===id ||
       this.effects.some(e=>specials.has(e.kind) && (e.id===id || e.partner===id || e.targets?.includes(id)));
   }
 
   idle(p) {
-    return !this.special(p.id) && !p.mate && !(p.flightUntil>this.now || p.giant>this.now || p.fall>this.now)
+    return !this.special(p.id) && !(p.flightUntil>this.now || p.giant>this.now || p.fall>this.now)
       && !this.effects.some(e=>e.id===p.id && (e.kind==='sleep' || e.kind==='trip'));
   }
 
-  // Tear down both sides of a carry/pair before changing the sender's pose.
+  // Release a carried runner before changing the sender's pose.
   // A target stepping out of a water spray must not cancel other targets.
   exitAction(p) {
     for (const key of positions.values()) if (this[key]===p.id) this[key]=0;
     if (!this.leader) this.leadUntil=0;
-    this.separate(p);
-    this.invites=this.invites.filter(v=>v.from!==p.id && v.to!==p.id);
     p.giant=p.flightStart=p.flightUntil=p.fall=0;
     this.effects=this.effects.filter(e=>{
       if (e.partner===p.id || (e.id===p.id && (specials.has(e.kind) || e.kind==='sleep' || e.kind==='trip'))) return false;
@@ -492,7 +429,7 @@ export class Game {
       this.photoUntil=this.now+PHOTO;
       this.album={round:this.round, weather:this.weather, at:this.now,
         jumps:this.jumpsThisRound,weatherPicks:this.weatherPicks,laps:Math.floor(this.distance+1e-8),
-        players:this.players.map(({name,id,white,stats,mate})=>({name,id,white,stats:{...stats},mate}))};
+        players:this.players.map(({name,id,white,stats})=>({name,id,white,stats:{...stats}}))};
       return this.note('毕业合照 · 茄子！','photo');
     }
     if (value==='freeze') {
@@ -534,7 +471,7 @@ export class Game {
     this.jump=null;
     this.round++;
     this.elapsed=this.distance=this.photoUntil=this.leader=this.leadUntil=this.yiMate=this.buMate=this.costumeUntil=this.frozenUntil=0;
-    this.effects=[]; this.invites=[];
+    this.effects=[];
     this.nextShow=20; this.showIndex=0;
     if (!this.carryPlayers) {
       this.album=null;
@@ -542,7 +479,7 @@ export class Game {
     }
     for (const p of [...this.players]) {
       if (!p.demo && !rides.has(p.id) && (!this.carryPlayers || p.lastRound < this.round-1)) this.remove(p);
-      else Object.assign(p,{since:0,stats:stats(),giant:0,fall:0,flightUntil:0,flightStart:0,mate:0,pairUntil:0,highlight:0});
+      else Object.assign(p,{since:0,stats:stats(),giant:0,fall:0,flightUntil:0,flightStart:0,highlight:0});
       // Restore before replaying portrait gifts so the sender's newer action
       // wins, and a second pair of sunglasses extends the existing ride once.
       if (!p.demo && rides.has(p.id)) {
@@ -583,10 +520,8 @@ export class Game {
         if (p) {p.stats.falls++; p.fall=e.until;}
       }
       this.effects=this.effects.filter(e=>e.until>this.now);
-      this.invites=this.invites.filter(e=>e.until>this.now);
       for (const p of this.players) {
         p.stats.laps=Math.floor(this.distance-p.since+1e-8);
-        if (p.mate && this.now>=p.pairUntil) { this.separate(p); arrange(this.players,this.leader); }
       }
       this.updateSky();
       if (this.elapsed>=ROUND-1e-8) this.event('photo');
@@ -601,9 +536,9 @@ export class Game {
 
   snapshot() {
     const {now,elapsed,round,paused,auto,demo,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,costumeUntil,
-      frozenUntil,effects,invites,feed,photoUntil,album,front,distance}=this;
+      frozenUntil,effects,feed,photoUntil,album,front,distance}=this;
     return {...(this.hosted?this.nextInfo():{}),jump:this.jump,jumpsThisRound:this.jumpsThisRound,previousRace:this.previousRace,
       now,elapsed,round,paused,auto,demo,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,costumeUntil,
-      frozenUntil,effects,invites,feed,photoUntil,album,front,distance};
+      frozenUntil,effects,feed,photoUntil,album,front,distance};
   }
 }

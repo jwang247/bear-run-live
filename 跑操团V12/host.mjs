@@ -21,7 +21,7 @@ export class HostSession {
     this.skipped=0;
     this.grouped=0;
     this.batch=null;
-    this.notices={version:0,host:0,check:0,chat:0,unclear:0};
+    this.notices={version:0,check:0,chat:0,unclear:0};
     this.poll=null;
     this.receipts=0;
     game.paused=!this.ready;
@@ -41,12 +41,12 @@ export class HostSession {
     this.reason=reason;
     if(reason==='closed'){
       this.recent.length=0;
-      this.notices={version:0,host:0,check:0,chat:0,unclear:0};
+      this.notices={version:0,check:0,chat:0,unclear:0};
     }
     return {ok:true};
   }
   attention(key,count=1){
-    if(!this.ready||!['host','check','chat','unclear'].includes(key))return;
+    if(!this.ready||!['check','chat','unclear'].includes(key))return;
     this.notices[key]+=count;
     this.notices.version++;
   }
@@ -67,7 +67,7 @@ export class HostSession {
     if(!this.ready)return no('paused');
     if(action==='dismiss'){
       if(value!==this.notices.version)return no('stale');
-      this.notices.host=this.notices.check=this.notices.chat=this.notices.unclear=0;
+      this.notices.check=this.notices.chat=this.notices.unclear=0;
     }else if(action==='mic' && typeof value==='boolean'){
       this.mic=value;
     }else if(action==='gifts' && !this.manual && typeof value==='boolean'){

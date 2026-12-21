@@ -6,7 +6,7 @@ import {nextTalk,talkKey} from './track-talk.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, skies } from './gameplay/game.mjs';
-import { classify, hostedCommand, isConversationTopic, singleMessage } from './intents.mjs';
+import { classify, hostedCommand, isConversationTopic, silentComment, singleMessage } from './intents.mjs';
 import {feedback,waitingList,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const knownGifts = new Set(gifts.map(({ gift }) => gift));
@@ -50,7 +50,6 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   const metric=v=>Number.isSafeInteger(v) && v>0 ? v : 0;
   let total = metric(priorStats?.total);
   let lastAction = null;
-  let lastPairHint = -Infinity;
   let readerHealth;
   const interaction={comments:0,gifts:0,ignored:0,failed:0};
   let lastHandledAt=null;
@@ -157,7 +156,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       else if(!ignored){
         interaction[value.type==='gift'?'gifts':'comments']++;
         lastHandledAt=clock();
-      }else if(!['duplicate','unchanged_combo','chat_off'].includes(ignored))interaction.ignored++;
+      }else if(!['duplicate','unchanged_combo','chat_off','silent'].includes(ignored))interaction.ignored++;
     }
     return result;
   }
@@ -239,6 +238,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       const text = cleanChatText(value.text);
       if ((conversation||hosted) && text && (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.text) ||
           text!==value.text.normalize('NFC').trim())) return fail(422,'unsupported_command');
+      if(silentComment(text)){
+        if(id!==null)remember(seen,id,true,recentIds);
+        return success({ignored:'silent'});
+      }
       const special=hosted?hostedCommand(text):null;
       const venue=game.trackOnly?null:venueChoice(text);
       if(venue){
@@ -260,19 +263,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         if(result.ok && !result.ignored)visit(uid,name);
         return success(result);
       }
-      const pair=/^(取消贴贴$|贴贴(?=\s|@|＠|$)|同意(?=\s|@|＠|$))/.exec(text)?.[0];
       if(hosted){
         // A typed sign-up is a rules question. Only gifts can add a runner.
         if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
-        else if(pair){
-          if(game.lobby||game.photo){
-            if(id!==null)remember(seen,id,true,recentIds);
-            feedback(game,command,'开跑后才可以贴贴','warn');
-            return success({ignored:'race_only'});
-          }
-          action=pair;
-          command.text=text;
-        }else{
+        else{
           if(id!==null)remember(seen,id,true,recentIds);
           return hostedReply(command,text,special);
         }
@@ -283,7 +277,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         if(intent && !['find','join','jump','like'].includes(intent))visit(uid,name);
         return success({ignored:'race_only'});
       }else{
-        action = text===JUMP_TEXT || text==='定位小熊' || (!conversation && text==='找我') ? text : pair;
+        action = text===JUMP_TEXT || text==='定位小熊' || (!conversation && text==='找我') ? text : null;
         if (!action) {
           const intent=conversation && classify(value.text);
           if (intent && intent!=='jump' && intent!=='find') return respond(intent,uid,id,name);
@@ -347,20 +341,6 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
           const reason=queued?'下场已满':'本场已满';
           feedback(game,command,reason+'，未生效，别重复送，请找主持核实','warn');
         }else feedback(game,command,result.message||'这个动作暂时无法完成','warn');
-        return fail(422,'action_rejected');
-      }
-      // A rejected invitation used to vanish without any explanation. Only
-      // display fixed game copy, never the received comment or an unknown name.
-      if (value.type==='chat' && ['贴贴','同意'].includes(action) && !queued &&
-          game.now-lastPairHint>=4 && (game.ids.has(uid) || !game.invites.length)) {
-        const hint = !game.ids.has(uid) ? '贴贴需要双方都在本场队伍里'
-          : result.message==='请输入另一位在场观众的完整昵称' ? '请核对本场队员的完整昵称'
-          : result.message;
-        const recent=game.feed[0];
-        if (!recent || recent.until<=game.now || ['weather','sleep','whistle'].includes(recent.sound)) {
-          lastPairHint = game.now;
-          game.note(hint,'pop',3.5);
-        }
       }
       return fail(422, 'action_rejected');
     }
@@ -373,7 +353,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if(command.gift)feedback(game,command,giftResult(game,command,queued,returning),'gift');
       else if(command.text===JUMP_TEXT){
         feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
-      }else feedback(game,command,action==='取消贴贴'?'回到队伍啦！':game.ids.get(uid)?.mate?'牵手成功，一起跑！':'已邀请，等对方同意');
+      }
     }
     if (conversation && command.type==='gift') {
       const topic=giftTopics.get(command.gift);
