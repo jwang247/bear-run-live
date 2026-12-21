@@ -11,7 +11,7 @@ test('北京时间按真实秒切换，跨分钟、跨午夜、校时反跳都�
     [1000,'00:00:01'],[59999,'00:00:59'],[60000,'00:01:00'],[0,'00:00:00']])
     assert.equal(clockInBeijing(midnight+offset),expected);
 });
-test('客厅、跑操、合影共用角标，暂停或断连保留时间、隐藏正常直播声明',()=>{
+test('客厅、跑操、合影共用角标，暂停或断连保留时间、隐藏连接标识',()=>{
   const draw=(s,ms=midnight)=>{
     const lines=[];
     const c=new Proxy({fillText:(msg,x,y,w)=>lines.push({msg,x,y,w})},
@@ -23,7 +23,7 @@ test('客厅、跑操、合影共用角标，暂停或断连保留时间、隐�
     const s={...state,source:{connected:true}};
     const lines=draw(s);
     const scene=s.lobby?'熊熊客厅':s.album?'毕业合影':'郁金香校园 · 椭圆';
-    assert.deepEqual(lines.map(t=>t.msg),['北京时间','00:00:00',scene,'正常直播无不良引导','实时直播非录播']);
+    assert.deepEqual(lines.map(t=>t.msg),['北京时间','00:00:00',scene,'互动已连接','AI 辅助解说']);
     assert.ok(lines.every(t=>t.x-t.w/2>=60 && t.x+t.w/2<=394));
     assert.ok(lines.every(t=>t.y>136 && t.y<166));
     assert.ok(draw(s,midnight+1000).some(l=>l.msg==='00:00:01'));

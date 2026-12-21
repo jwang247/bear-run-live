@@ -69,14 +69,14 @@ function postcard(c,key){
   c.restore();
 }
 
-let printed;
-function makeBoard(){
+const printed=new Map();
+function makeBoard(active){
   const tile=document.createElement('canvas');tile.width=980;tile.height=280;
   const c=tile.getContext('2d');c.scale(2,2);
   box(c,5,18,480,118,20,'#b87843',brown,2.4);
   box(c,5,13,480,118,20,'#fff4d6',brown,2.4);
   box(c,106,1,278,32,16,'#265f4c',brown,2);
-  text(c,'弹幕发地名，选下一站',245,16,18,246,'#fff9dc',800);
+  text(c,active?'弹幕发地名，选下一站':'下一站 · 场地票数',245,16,18,246,'#fff9dc',800);
   for(const [i,v] of venues.entries()){
     const x=15+i*116;
     box(c,x,39,112,84,13,'#fffef7','#e4bb88',1.5);
@@ -85,9 +85,9 @@ function makeBoard(){
   }
   return tile;
 }
-export function drawVoteBoard(c,r,t){
-  printed??=makeBoard();
-  c.save();c.translate(25,77);c.scale(1,.87);c.drawImage(printed,0,0,490,140);
+export function drawVoteBoard(c,r,t,active=true){
+  if(!printed.has(active))printed.set(active,makeBoard(active));
+  c.save();c.translate(25,77);c.scale(1,.87);c.drawImage(printed.get(active),0,0,490,140);
   const best=Math.max(...Object.values(r.venueVotes));
   for(const [i,v] of venues.entries()){
     const x=15+i*116,count=r.venueVotes[v.key],top=best>0 && count===best;

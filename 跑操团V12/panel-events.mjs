@@ -2,7 +2,7 @@ import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, stripUnsafeText} from './gameplay/game.mjs';
-import {classify} from './intents.mjs';
+import {classify, hostedCommand} from './intents.mjs';
 const giftNames = new Set(gifts.map(({gift})=>gift));
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
@@ -119,7 +119,7 @@ export function parseRow(row,{conversation=false}={}) {
     const target=mention.exec(text)?.[1];
     if(!name || (target!==undefined && !panelName(target))) return;
     if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && !instruction.test(text) && !(!conversation && text==='找我') &&
-       !(conversation && classify(text)))return;
+       !(conversation && (hostedCommand(text) || classify(text))))return;
     return {type:'chat',name,text};
   }
   return parseGiftRow(row,parts,line);

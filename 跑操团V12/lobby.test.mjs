@@ -95,7 +95,10 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         for(const k of ['heart','jump','hello','like','like','like'])assert.equal((await cmd(k)).status,200);
         assert.equal(stage.interactions.game.lobby.likes,1500);
         assert.equal(stage.interactions.game.lobby.time,0);
-        assert.equal((await cmd('like')).status,200);assert.equal(stage.interactions.game.phase,'race');
+        assert.equal((await cmd('like')).status,200);
+        assert.equal(stage.interactions.game.phase,'lobby');
+        assert.equal(stage.interactions.game.host.control('depart').ok,true);
+        assert.equal(stage.interactions.game.phase,'race');
         assert.equal((await cmd('photo','race')).status,200);
         stage.interactions.game.tick(8);
         assert.equal(stage.interactions.game.lobby.likes,0);

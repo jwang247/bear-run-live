@@ -1,4 +1,5 @@
 import {LobbyRiders} from './lobby-riders.mjs';
+import {HostSession} from './host.mjs';
 import {lobbyLine,publicName} from './gift-lines.mjs';
 import {Game,ROUND,PHOTO,JUMP_SECONDS} from './gameplay/game.mjs';
 import {venueFor,resolveVenue,emptyVotes} from './gameplay/venues.mjs';
@@ -14,6 +15,8 @@ export class LobbyGame extends Game {
   constructor(options={}){
     super(options);
     this.preview=options.preview===true;
+    this.hosted=options.hosted===true;
+    if(this.hosted)this.host=new HostSession(this);
     this.random=options.random??Math.random;
     this.trackShape=null;
     this.auto=false;
@@ -35,6 +38,7 @@ export class LobbyGame extends Game {
     if(this.players.length)this.lobby.receipt={at:0,name:this.players.length+' 位队员已集合',action:'出发时生效'};
   }
   get phase(){return this.lobby?'lobby':this.photo?'photo':'race';}
+  feedback(text,options){this.host?.say(text,options);}
   roomInfo(){
     const r=this.lobby;
     return {phase:this.phase,round:this.round,likes:r?.likes??0,goal:LIKE_GOAL,likeSource:r?.likeSource??null,
@@ -74,16 +78,18 @@ export class LobbyGame extends Game {
     this.lastGoodAt=r.time;
     r.likeSource=source;
     r.likes=Math.min(r.goal,r.likes+delta);
-    if(r.likes>=r.goal)return this.depart('likes');
+    if(!this.hosted && r.likes>=r.goal)return this.depart('likes');
     return {ok:true,likes:r.likes};
   }
   depart(reason){
     if(!this.lobby||this.paused)return {ok:false,reason:'stale'};
+    if(this.hosted && (reason!=='host'||!this.host.ready||!this.players.length))return {ok:false,reason:'host_required'};
     this.venueResult=resolveVenue(this.lobby.venueVotes,this.venue,this.random);
     this.venue=this.venueResult.venue;
     // One independent draw per race on the server. Reconnecting clients
     // receive the very same course, including during the group photo.
     this.trackShape=this.random()<.5?'oval':'square';
+    this.host?.resetDisplay();
     this.venueVoters.clear();
     this.weatherMode='auto';
     this.updateSky();
@@ -97,7 +103,8 @@ export class LobbyGame extends Game {
   dispatch(cmd){
     if(cmd?.type==='auto')return {ok:false,reason:'disabled'};
     if(this.lobby && cmd?.type==='event')return {ok:false,reason:'lobby'};
-    if(this.lobby && cmd?.type==='chat' && cmd.text!=='小熊跳一下'){
+    const signup=this.hosted && this.lobby && cmd?.type==='chat' && cmd.text==='加入';
+    if(!signup && this.lobby && cmd?.type==='chat' && cmd.text!=='小熊跳一下'){
       const move=playCommand(cmd.text);
       if(!move)return ignored('race_only');
       if(this.paused)return ignored('activity_paused');
@@ -106,8 +113,9 @@ export class LobbyGame extends Game {
     const giftInRoom=this.lobby && cmd?.type==='gift';
     const returning=giftInRoom && this.ids.has(cmd.uid||'local:'+cmd.name);
     const result=super.dispatch(cmd);
-    if(giftInRoom && result.ok && !result.ignored){
+    if((signup||giftInRoom) && result.ok && !result.ignored){
       for(const p of this.players)this.lobby.riderTimes[p.id]??=this.lobby.time;
+      if(signup)return result;
       const line=lobbyLine({...cmd,returning},this.sequence);
       if(line)this.lobby.receipt={at:this.lobby.time,text:line.text};
     }
@@ -122,15 +130,19 @@ export class LobbyGame extends Game {
     return {ok:true,message:'客厅小熊跳一下'};
   }
   newRound(){
+    this.host?.next();
     super.newRound();
     this.enterRoom();
   }
   tick(seconds){
     if(this.paused||!Number.isFinite(seconds)||seconds<=0)return;
+    this.host?.tick(seconds);
     const r=this.lobby;
     if(!r){
       const toRoom=this.photo?this.photoUntil-this.now:ROUND-this.elapsed+PHOTO;
+      const wasPhoto=this.photo;
       super.tick(Math.min(seconds,toRoom));
+      if(!wasPhoto && this.photo)this.host?.resetDisplay();
       return;
     }
     r.time+=seconds;
@@ -139,11 +151,11 @@ export class LobbyGame extends Game {
     if(r.hello && r.time>=r.hello.at+3)r.hello=null;
     if(r.voteReceipt && r.time>=r.voteReceipt.at+2.5)r.voteReceipt=null;
     if(r.likeSource==='studio' && this.lastGoodAt!==null && r.time-this.lastGoodAt>12)r.likeSource='waiting';
-    if(r.time+1e-8>=ROOM_SECONDS)this.depart('time');
-    else this.activities.update(r);
+    if(!this.hosted && r.time+1e-8>=ROOM_SECONDS)this.depart('time');
+    else this.activities.update(r,!this.hosted);
   }
   snapshot(){
-    return {...super.snapshot(),venue:this.lobby?null:this.venue,venueResult:this.venueResult,trackShape:this.trackShape,
+    return {...super.snapshot(),...(this.hosted?{hosted:true,host:this.host.snapshot()}:{}),venue:this.lobby?null:this.venue,venueResult:this.venueResult,trackShape:this.trackShape,
       lobby:this.lobby?{...this.lobby,riders:this.riders.list(this.players,this.ids,this.lobby.riderTimes),
         activity:structuredClone(this.lobby.activity),riderTimes:{...this.lobby.riderTimes},
         venueVotes:{...this.lobby.venueVotes}}:null,phase:this.phase};

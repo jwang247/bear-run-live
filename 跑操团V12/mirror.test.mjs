@@ -9,11 +9,11 @@ import {createMirror} from './mirror.mjs';
 // Never contact a live room. The original encoder intentionally has no
 // remaining FLV viewers, as is normal after Studio switches to the mirror.
 function fixture(){
-  const status={app:'yierbubu-message-stage',preview:false,ready:true,encoder:700,
+  const status={app:'yierbubu-message-stage',release:releaseId,director:{ready:true},preview:false,ready:true,encoder:700,
     activeClients:0,clients:0,ageMs:5,source:{connected:true},fps:45,accepted:22,
     room:{phase:'lobby',round:3},hearts:{received:4},reader:{goodReads:850},
     commentary:{mode:'ai',used:2},waiting:2,privateData:'must not be exposed'};
-  const frame={round:3,now:20,phase:'lobby',demo:false,
+  const frame={hosted:true,host:{ready:true},round:3,now:20,phase:'lobby',demo:false,
     lobby:{activity:{kind:'balloon',serial:4},likeSource:'studio',time:4,likes:45},
     players:[{id:1,name:'测试名字'}],source:{connected:true,ageMs:7},
     waiting:2,commentary:{room:true,seq:123,hasAudio:true,text:'欢迎测试队员'}};
@@ -47,7 +47,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261220-12.1');
+  assert.equal(releaseId,'interaction-20261221-13.0');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -116,7 +116,7 @@ test('镜像只读同步原场次和当前配音，媒体状态属于新编码�
 });
 
 test('试玩、失效编码器、模拟画面及镜像链不能冒充真实数据源',async()=>{
-  for(const change of [{preview:true},{ready:false},{encoder:null},{ageMs:5000},{mirror:true},{app:'another-app'}]){
+  for(const change of [{release:'interaction-20261220-12.1'},{director:null},{preview:true},{ready:false},{encoder:null},{ageMs:5000},{mirror:true},{app:'another-app'}]){
     const f=fixture();Object.assign(f.status,change);
     const mirror=createMirror(f.request);
     try{

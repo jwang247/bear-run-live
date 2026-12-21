@@ -2,10 +2,11 @@ import { runningOrder } from './gameplay/field.mjs';
 import { createHash } from 'node:crypto';
 import {lobbyLine,publicName} from './gift-lines.mjs';
 import {LobbyGame} from './lobby.mjs';
-import {venueChoice} from './gameplay/venues.mjs';
+import {venueChoice,venueFor} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
-import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts } from './gameplay/game.mjs';
-import { classify, isConversationTopic } from './intents.mjs';
+import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, skies } from './gameplay/game.mjs';
+import { classify, hostedCommand, isConversationTopic } from './intents.mjs';
+import {feedback,waitingList,signupResult,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const knownGifts = new Set(gifts.map(({ gift }) => gift));
 const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
@@ -36,8 +37,8 @@ function remember(map, key, value, limit) {
   if (map.size > limit) map.delete(map.keys().next().value);
 }
 
-export function createInteractions(clock = () => performance.now(), priorStats, onCue, preview=false) {
-  const game = new LobbyGame({ preview, demo: false, allowChatJoin: false, carryPlayers: false, runningOrder });
+export function createInteractions(clock = () => performance.now(), priorStats, onCue, preview=false, hosted=false) {
+  const game = new LobbyGame({ preview, hosted, demo: false, allowChatJoin: hosted, carryPlayers: false, runningOrder });
   const seen = new Map();
   const greetings = new Map();
   let helloCount=0;
@@ -50,6 +51,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   let lastAction = null;
   let lastPairHint = -Infinity;
   let readerHealth;
+  const interaction={comments:0,gifts:0,ignored:0,failed:0};
+  let lastHandledAt=null;
   const hearts={received:0,joined:0,queued:0,checkins:0,rejected:0};
   // Local, aggregate-only receipts. A reader match, a game decision and a
   // frame carrying the effect are distinct observations.
@@ -80,7 +83,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     return {...ballot};
   }
   function notify(cue, localGift) {
-    if(!conversation || (game.lobby && !localGift && cue.topic!=='venueVote'))return;
+    if(!conversation || (game.lobby && !localGift && !cue.roomAnswer && cue.topic!=='venueVote'))return;
     // Narration must not block, disconnect the reader, or replay a gift.
     try { Promise.resolve(onCue(cue,localGift)).catch(()=>{}); } catch {}
   }
@@ -146,6 +149,40 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   }
 
   function event(value) {
+    const result=handle(value);
+    if(hosted){
+      const {ok,ignored}=result.body;
+      if(!ok)interaction.failed++;
+      else if(!ignored){
+        interaction[value.type==='gift'?'gifts':'comments']++;
+        lastHandledAt=clock();
+      }else if(!['duplicate','unchanged_combo'].includes(ignored))interaction.ignored++;
+    }
+    return result;
+  }
+
+  function hostedReply(command,text,special) {
+    const {uid,name}=command;
+    const intent=special?null:classify(text);
+    if(!special && !intent)return fail(422,'unsupported_command');
+    if(intent==='greet'||special?.action==='sayHello'){
+      const response=respond('greet',uid,null,name);
+      feedback(game,command,game.photo?'欢迎来看合影！':'你好呀，欢迎来跑操！');
+      return response;
+    }
+    if(!game.lobby && Object.hasOwn(skyTopics,intent)){
+      const response=respond(intent,uid,null,name);
+      const reason=response.body.ignored;
+      const receipt=reason==='already_voted'?'这轮已投过天气票':
+        reason?'等下一场开跑再选天气':ballot[intent]?skies[intent]+'已有'+ballot[intent]+'票，三票切换':'已切换为'+skies[intent];
+      feedback(game,command,receipt,reason?'warn':'chat');
+      return response;
+    }
+    if(game.lobby && !['locate','decline','hostQuestion'].includes(special?.action))visit(uid,name);
+    return success(answer(game,command,special?.action,intent,notify));
+  }
+
+  function handle(value) {
     if (!source().connected) return fail(409, 'source_offline');
     if (!validRecord(value) || !['chat', 'gift'].includes(value.type)
         || Object.keys(value).some(key => !fields.has(key))) {
@@ -157,6 +194,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     const comboId = 'comboId' in value ? identifier(value.comboId) : null;
     if (!name || id === '' || externalUid === '' || comboId === '') return fail(400, 'invalid_identity');
     if (id !== null && seen.has(id)) return success({ ignored: 'duplicate' });
+    if(hosted && (!game.host.ready || game.paused)){
+      if(id!==null)remember(seen,id,true,recentIds);
+      return fail(409,'host_paused');
+    }
 
     const uid = 'observer:' + createHash('sha256')
       .update(JSON.stringify(externalUid === null ? ['nickname', name] : ['uid', externalUid])).digest('hex');
@@ -167,38 +208,64 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (value.type === 'chat') {
       if (['gift', 'count', 'comboId'].some(key => key in value)) return fail(400, 'invalid_event');
       const text = cleanChatText(value.text);
-      if (conversation && text && (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.text) ||
+      if ((conversation||hosted) && text && (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.text) ||
           text!==value.text.normalize('NFC').trim())) return fail(422,'unsupported_command');
-      const venue=venueChoice(text);
+      const special=hosted?hostedCommand(text):null;
+      const venue=special?.venue||venueChoice(text);
       if(venue){
         if(id!==null)remember(seen,id,true,recentIds);
         const ballot=game.voteVenue(uid,venue);
         if(!ballot.ignored){
           visit(uid,name);
           notify({topic:'venueVote',venue});
+          if(hosted)feedback(game,command,(ballot.changed?'改投':'已选')+venueFor(venue).short+'，共'+game.lobby.venueVotes[venue]+'票');
+        }else if(hosted){
+          feedback(game,command,ballot.ignored==='already_voted'?'已投过该场地，可以改选':'回到客厅才能选场地','warn');
         }
         return success(ballot);
       }
-      if(game.lobby&&text!==JUMP_TEXT){
+      if((hosted||game.lobby) && playCommand(text)){
         if(id!==null)remember(seen,id,true,recentIds);
-        if(playCommand(text)){
-          const result=game.dispatch({...command,text});
-          if(result.ok && !result.ignored)visit(uid,name);
-          return success(result);
+        if(!game.lobby){
+          feedback(game,command,'回到客厅才能玩这项游戏','warn');
+          return success({ignored:'lobby_only'});
         }
+        const result=game.dispatch({...command,text});
+        if(result.ok && !result.ignored)visit(uid,name);
+        if(hosted)actionReceipt(game,command,result);
+        return success(result);
+      }
+      const pair=/^(取消贴贴$|贴贴(?=\s|@|＠|$)|同意(?=\s|@|＠|$))/.exec(text)?.[0];
+      if(hosted){
+        if(special?.action==='signup')action=command.text='加入';
+        else if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
+        else if(pair){
+          if(game.lobby||game.photo){
+            if(id!==null)remember(seen,id,true,recentIds);
+            feedback(game,command,'开跑后才可以贴贴','warn');
+            return success({ignored:'race_only'});
+          }
+          action=pair;
+          command.text=text;
+        }else{
+          if(id!==null)remember(seen,id,true,recentIds);
+          return hostedReply(command,text,special);
+        }
+      }else if(game.lobby&&text!==JUMP_TEXT){
+        if(id!==null)remember(seen,id,true,recentIds);
         const intent=classify(text);
         if(intent==='greet')return respond(intent,uid,null,name);
         if(intent && !['find','join','jump','like'].includes(intent))visit(uid,name);
         return success({ignored:'race_only'});
+      }else{
+        action = text===JUMP_TEXT || text==='定位小熊' || (!conversation && text==='找我') ? text : pair;
+        if (!action) {
+          const intent=conversation && classify(value.text);
+          if (intent && intent!=='jump' && intent!=='find') return respond(intent,uid,id,name);
+          return fail(422, 'unsupported_command');
+        }
+        command.text = text==='定位小熊' ? '找我' : text;
       }
-      action = text===JUMP_TEXT || text==='定位小熊' || (!conversation && text==='找我')
-        ? text : /^(取消贴贴$|贴贴(?=\s|@|＠|$)|同意(?=\s|@|＠|$))/.exec(text)?.[0];
-      if (!action) {
-        const intent=conversation && classify(value.text);
-        if (intent && intent!=='jump' && intent!=='find') return respond(intent,uid,id,name);
-        return fail(422, 'unsupported_command');
-      }
-      command.text = text==='定位小熊' ? '找我' : text;
     } else {
       if ('text' in value) return fail(400, 'invalid_event');
       const gift = canonicalGift(clean(value.gift, 32));
@@ -221,11 +288,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if (command.count > 9999) return fail(400, 'invalid_count');
     }
 
-    const queued = command.text!==JUMP_TEXT && game.queueForNext(uid,command.type,command.gift);
-    // During a portrait, only a preserved ride or an earlier queued gift
-    // gives the sender a place in the next roster.
+    const queued = command.text!==JUMP_TEXT && game.queueForNext(uid,command.type,command.gift,command.text);
+    // A photo can already contain a free sign-up or a preserved ride.
     const returning = queued
-      ? game.pending.some(c=>c.type==='gift' && c.uid===uid) || game.remainingRides().has(game.ids.get(uid)?.id)
+      ? waitingList(game).has(uid) || game.remainingRides().has(game.ids.get(uid)?.id)
       : game.ids.has(uid);
     const result = game.dispatch(command);
     if(command.gift==='墨镜'){
@@ -238,6 +304,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if(result.ignored){
       // Consume busy IDs now, so a later scan cannot replay them after landing.
       if(id!==null)remember(seen,id,true,recentIds);
+      if(hosted)actionReceipt(game,command,result);
       return success({ignored:result.ignored});
     }
     if(command.gift==='小心心'){
@@ -248,6 +315,11 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       else hearts.joined++;
     }
     if (!result.ok) {
+      if(hosted){
+        if(id!==null)remember(seen,id,true,recentIds);
+        feedback(game,command,result.message||'这个动作暂时无法完成','warn');
+        return fail(422,'action_rejected');
+      }
       // A rejected invitation used to vanish without any explanation. Only
       // display fixed game copy, never the received comment or an unknown name.
       if (value.type==='chat' && ['贴贴','同意'].includes(action) && !queued &&
@@ -268,6 +340,15 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (comboKey !== undefined) remember(combos, comboKey, { count: cumulative, at: clock() }, maxCombos);
     total++;
     lastAction = { type: value.type, action, ...(command.count && { count: command.count }), queued };
+    if(hosted){
+      if(command.gift)feedback(game,command,giftResult(game,command,queued,returning),'gift');
+      else if(command.text==='加入'){
+        feedback(game,command,signupResult(game,command,queued,returning),'join');
+        if(!queued&&!returning)notify({fact:'join',roomAnswer:game.lobby?'欢迎报名，等教练发令！':'新队员加入啦，跟上小熊！'});
+      }else if(command.text===JUMP_TEXT){
+        feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
+      }else feedback(game,command,action==='取消贴贴'?'回到队伍啦！':game.ids.get(uid)?.mate?'牵手成功，一起跑！':'已邀请，等对方同意');
+    }
     if (conversation && command.type==='gift') {
       const topic=giftTopics.get(command.gift);
       // Only the local narrator sees the nickname and the opaque dedup key.
@@ -285,7 +366,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   function summary() {
     return { source: source(), count: game.players.length, total, lastAction,hearts:{...hearts},
       room:game.roomInfo(),glasses:{...glasses,active:game.photo||game.lobby?0:game.effects.filter(e=>e.kind==='emperor'&&e.at<=game.now&&e.until>game.now).length},
-      waiting:new Set(game.pending.filter(cmd=>cmd.type==='gift').map(cmd=>cmd.uid)).size,
+      waiting:waitingList(game).size,
+      ...(hosted?{interaction:{...interaction,lastHandledMs:lastHandledAt===null?null:Math.max(0,Math.round(clock()-lastHandledAt))}}:{}),
       ...(readerHealth ? {reader:{...readerHealth}} : {}),
       allowChatJoin: game.allowChatJoin, carryPlayers: game.carryPlayers };
   }

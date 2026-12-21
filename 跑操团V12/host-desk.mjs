@@ -1,0 +1,155 @@
+import {venues} from './venues.mjs';
+const el=id=>document.getElementById(id);
+const failures={
+  empty:'先邀请一位观众发「报名」，有队员后才能开跑。',stale:'场次刚刚发生变化，请按当前场次操作。',
+  paused:'请先恢复主持。',offline:'消息还没有接通，请检查直播伴侣的评论和礼物面板。',output:'请先启动本机视频源，确认输出正常。',
+  roster:'本轮已有队员，不能中途切换身份来源。',pause_first:'切换消息来源前，请先暂停互动。',
+  no_reader:'读取器不可用，请使用手动代录。',input:'请核对真实昵称和口令。',unsupported_command:'未识别这条口令，请由主持人直接回应。',
+  unknown:'当前环节暂不支持这个操作。',closed:'本机活动已结束，重新启动程序可开新场。',invalid_identity:'请核对观众昵称。',
+  action_rejected:'这次操作未执行。请看回执，别重复赠礼。',unsupported:'未执行，请由主持人核对。'
+};
+const reasons={waiting:'等待主持',ready:'主持中',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断'};
+const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
+export function hostDesk(refresh){
+  const panel=el('hostPanel');
+  let frame,info,preview=false,busy=false,prior=-1,reading=false,topic='';
+  async function post(value){
+    const r=await fetch('/host',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(value),signal:AbortSignal.timeout(5000)});
+    return r.json();
+  }
+  async function act(action,value,name){
+    if(!frame||busy)return;
+    busy=true;
+    el('hostMessage').textContent='';
+    update();
+    try{
+      const r=await post({action,value,name,phase:frame.phase,round:frame.round});
+      if(!r.ok)el('hostMessage').textContent=failures[r.reason]||failures.unsupported;
+      else if(r.ignored)el('hostMessage').textContent='这次未重复执行，请看本局反馈。';
+      else if(action==='record'){
+        el('hostText').value='';
+        el('hostMessage').textContent='已处理，具体结果请看互动回执。';
+      }else if(action==='input')el('hostMessage').textContent='消息来源已切换。';
+      else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
+    }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
+    finally{busy=false;await refresh();update();}
+  }
+  function drawLog(seq){
+    if(reading||seq===prior)return;
+    reading=true;
+    post({action:'log'}).then(data=>{
+      if(!data.ok)return;
+      const items=data.items;
+      el('hostList').replaceChildren(...items.map(item=>{
+        const li=document.createElement('li');
+        li.dataset.kind=item.kind;li.textContent=item.text;
+        return li;
+      }));
+      prior=seq;
+    }).catch(()=>{}).finally(()=>{reading=false;});
+  }
+  function update(){
+    if(!frame?.host||!info?.director||document.documentElement.hasAttribute('data-window'))return;
+    const h=frame.host, d=info.director, a=info.interaction, live=h.ready, closed=h.reason==='closed';
+    const lobby=!!frame.lobby, count=frame.players.length;
+    const simulated=info.preview;
+    panel.hidden=false;
+    panel.dataset.live=String(live);
+    if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
+    el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
+    el('hostState').textContent=reasons[h.reason]||'准备中';
+    const attention=d.notices;
+    el('attention').hidden=closed||!(attention?.check||attention?.host);
+    el('attentionText').textContent=[
+      attention?.host?'有 '+attention.host+' 条询问主持或解说方式，请在现场回答。':'',
+      attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
+    ].filter(Boolean).join(' ');
+    el('hostHint').textContent=closed?'本机已停止互动。请确认直播伴侣已下播。':
+      live&&!d.output?'本机画面有延迟，请先核对输出，暂勿送礼。':
+      !live?(h.reason==='offline'?'请核对漏收的互动。连接恢复后请主动确认，再按需开启礼物。':
+        !d.output?'先启动本机画面，再核对麦克风、真人出镜与 AI 标识。':'请保持现场主持，确认画面、声音和输入，再继续。'):
+      h.mic?'小熊已让声，请用直播伴侣麦克风现场讲解。':lobby?
+        (count?'公布投票结果，决定何时发令。':'邀请大家先发「报名」，再选一个跑步场地。'):
+        frame.phase==='race'?'听听观众想慢走还是加速，带队改变节奏。':'回顾这场比赛，下一轮仍需教练发令。';
+    el('inputSelect').hidden=simulated||d.input==='external';
+    el('inputMode').value=d.input;
+    el('inputMode').disabled=busy||live||closed||!!count||!!frame.waiting;
+    el('inputExplain').textContent=d.input==='panel'?(d.available?'已定位本机消息面板，仍需核对观众端。':'尚未接通，请检查授权与面板是否展开。'):
+      '手动模式不读取直播伴侣。仅在未入队且暂停时可切换来源。';
+    for(const button of panel.querySelectorAll('[data-host]'))button.disabled=busy||closed;
+    panel.querySelector('[data-host="dismiss"]').disabled=!live||busy;
+    el('hostOpen').hidden=live||closed;
+    el('hostOpen').disabled=busy||!d.output||!d.available;
+    el('hostOpen').textContent=h.reason==='waiting'?'开始主持':'确认恢复';
+    el('hostPause').hidden=!live;
+    el('hostMic').disabled=!live||busy;
+    el('hostMic').textContent=h.mic?'恢复小熊解说':'主持人讲话';
+    toggle('hostMic',h.mic);
+    el('testSignal').hidden=!simulated;
+    el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
+    el('endHost').hidden=simulated;
+    el('hostGifts').hidden=h.manual||simulated||!live;
+    el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
+    toggle('hostGifts',h.gifts);
+    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'客厅集合':frame.phase==='race'?'跑操中':'合影中');
+    el('hostRoster').textContent=count+' 人入队'+(frame.waiting?' · '+frame.waiting+' 排队':'');
+    el('hostDepart').hidden=!lobby;
+    el('hostDepart').disabled=!live||busy||!count;
+    el('hostDepart').textContent=count?'教练发令开跑':'等第一位队员报名';
+    el('chooseActivity').hidden=!lobby;
+    el('paceActions').hidden=frame.phase!=='race';
+    el('hostPoll').hidden=frame.phase!=='race'||!!h.poll;
+    el('hostPoll').disabled=busy||!live;
+    el('pollStats').hidden=!h.poll;
+    if(h.poll)el('pollStats').textContent='慢走 '+h.poll.slow+' 票 · 常速 '+h.poll.normal+' 票 · 加速 '+h.poll.fast+' 票。选定下方步速结束投票，暂停将清票。';
+    el('routeVote').textContent=lobby?venues.map(v=>v.short+' '+frame.lobby.venueVotes[v.key]).join('　'):
+      '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
+    for(const b of panel.querySelectorAll('button[data-pick]')){
+      b.disabled=!live||busy;
+      b.setAttribute('aria-pressed',String(b.dataset.pick===(lobby?frame.lobby.activity.kind:h.pace)));
+    }
+    el('manualEntry').hidden=(!simulated&&!h.manual)||closed;
+    for(const b of el('manualEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
+    el('entryLabel').textContent=simulated?'模拟一条观众弹幕':'代录已看到的真实弹幕';
+    el('entryHelp').textContent=simulated?'可更换测试昵称。下方口令点选后执行。':'只代录真实评论，不能代录礼物。点击口令填入后执行。';
+    if(simulated&&!preview)el('hostName').value='试玩小熊';
+    preview=simulated;
+    const preset=h.poll?'poll':frame.phase;
+    if(topic!==preset){
+      topic=preset;
+      const words=h.poll?['慢走','常速','加速','报名','我在']:lobby?['报名','怎么加入','我在','海边','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['报名'];
+      el('hostPresets').replaceChildren(...words.map(word=>{
+        const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
+        b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
+      }));
+    }
+    const alert=d.disconnects?' · 断联 '+d.disconnects+' 次':'';
+    const elapsed=a?.lastHandledMs;
+    el('hostMetrics').textContent='已处理评论 '+(a?.comments||0)+' · 礼物 '+(a?.gifts||0)+alert+
+      '\n'+(Number.isFinite(elapsed)?'上次有效处理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚无有效互动')+
+      (d.grouped?' · '+d.grouped+' 条合并提示':'')+
+      (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
+      (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
+      (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'')+
+      (info.commentary?.merged?'\n已合并 '+info.commentary.merged+' 条同类感谢':'');
+    el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
+    drawLog(closed?-2:Math.max(d.seq,h.feedback?.seq??0));
+  }
+  el('manualEntry').onsubmit=e=>{
+    e.preventDefault();void act('record',el('hostText').value,el('hostName').value.trim());
+  };
+  el('inputMode').onchange=()=>{
+    const v=el('inputMode').value;
+    if(v==='panel'&&!confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论、礼物和点赞，礼物效果需另行开启。')){update();return;}
+    void act('input',v);
+  };
+  for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
+    const key=b.dataset.host;
+    if(key==='dismiss')return void act(key,info.director.notices.version);
+    if(key==='close'&&!confirm('结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
+    if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
+    void act(key,key==='testSignal'?!info.director.available:['mic','gifts'].includes(key)?!frame.host[key]:b.dataset.pick);
+  };
+  return {frame(s){frame=s;update();},status(x){info=x;update();}};
+}

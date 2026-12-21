@@ -35,6 +35,9 @@ test('Mac defaults to local speech. Preview controls and foreign writes cannot d
 
 test('Reader drops old gifts, chat imitations, permissions loss and reconnect replay',async t=>{
   const {stage}=await setup(t);
+  // Exercise the parser directly, with no real reader, desk or output.
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
   const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const finish=connectReader(stage.interactions,()=>fake);
   const send=(rows=[],connected=true)=>fake.stdout.write(JSON.stringify({connected,rows,reason:'permission'})+'\n');
@@ -138,6 +141,8 @@ test('Mac studio window shares the real stage, no dual encoder, always local spe
 
 test('Mac receipts after image removal skip history, count new hearts once and only credit combo increments',async t=>{
   const {stage}=await setup(t);
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
   const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const finish=connectReader(stage.interactions,()=>fake);
   const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');

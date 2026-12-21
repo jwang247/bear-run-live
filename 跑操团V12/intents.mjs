@@ -1,6 +1,52 @@
 // Only a fixed intent crosses the local language boundary. Never return a
 // substring, display name, link, or prompt extracted from an input message.
 import { ROUND, PHOTO, LAP, LIMIT, stripUnsafeText } from './gameplay/game.mjs';
+import {venueChoice} from './gameplay/venues.mjs';
+
+// Only explicit, whole comments may change a roster, an activity or a vote.
+// Questions such as “怎么加入” are never a registration request.
+export function hostedCommand(text) {
+  if (typeof text!=='string' || text.length>32) return;
+  if (/^(?:慢走|慢一点|慢点)$/.test(text))return {action:'paceSlow'};
+  if (/^(?:常速|保持原速|正常跑)$/.test(text))return {action:'paceNormal'};
+  if (/^(?:加速|快一点|快点)$/.test(text))return {action:'paceFast'};
+  if (/^(?:现在|这是|当前)?(?:是)?第几(?:轮|场|局)(?:了|呀|呢)?[？?]?$/.test(text))return {action:'roundNumber'};
+  // Declining and asking are not registration, even if the comment contains
+  // a keyword that would normally produce onboarding help.
+  if (/(?:不想|不愿|不要|别|不|取消)(?:再|给我|让我)?(?:报名|加入|入队|加我)/.test(text))return {action:'decline'};
+  if (/(?:录播|挂机|真人|机器人|是人还是|是[ Aa][iI]|人工智能|有人(?:在|吗)|谁在(?:说话|直播)|(?:看得见|看得到|看到).*(?:评论|弹幕))/.test(text))return {action:'hostQuestion'};
+  if (/^(?:小熊|一二|布布)?(?:你好|早上好|晚上好)(?:呀|啊|哇)?[！!]?$/.test(text))return {action:'sayHello'};
+  if (/^(?:我在哪[呢嘛]|我(?:的)?(?:小熊|熊|位置)(?:呢|在哪[里呢]?|上场了吗)|为啥(?:没有?我|找不到我)|我(?:已经)?(?:报名|排队)(?:了吗|了怎么没进来?|了怎么没进去))[？?]?$/.test(text))return {action:'locate'};
+  if (/^(?:我要跑(?:步|操)?|(?:怎么|如何)(?:才能|能|可以)?(?:上跑道|进队|进来|跑步)|(?:要)?发什么(?:才|能|可以)?(?:跑步|跑操|入队|参加|进队)|(?:能不能|可以)?带上我|(?:要|必须)?送礼(?:物)?才(?:能|可以).{1,5}吗)[啊呀呢]?[？?]?$/.test(text))return {action:'howTo'};
+  if (/^(?:刚才|刚刚)?(?:我的?)?(?:送过|送了|送的)?(?:礼物|小心心)(?:收到(?:了)?吗|到(?:了)?吗|呢|送了怎么没反应|怎么没反应)?[？?]?$/.test(text)&&/送过|送了|送的|收到|到了/.test(text))return {action:'receipt'};
+  if (/^(?:还差几个人(?:开始|开跑)|为什么不开始|为啥不(?:开始|开跑)|啥时候开跑)[啊呀呢]?[？?]?$/.test(text))return {action:'startHelp'};
+  if (/^(?:可以|能不能|怎么|还能)?(?:改票|换场地|改投|换个地方跑|换地方)(?:吗|呀|呢)?[？?]?$/.test(text))return {action:'venueHelp'};
+  if (/^(报名|加入|报到|我要报名|我要加入|报名跑步|加入跑步|加入跑操)$/.test(text)) return {action:'signup'};
+  if (/^(我在|我在这里|查队|我在哪[里啊呀]?|定位|定位小熊|找我|我排第几|我报名了吗|我已(?:经)?加入怎么找不到我)[？?]?$/.test(text)) return {action:'locate'};
+  if (/^(我)?(累了|跑累了|要休息|休息|喝水|补水|喝口水|来杯水|跑不动|好累)[呀啦啊]?$/.test(text)) return {action:'drink'};
+  if (text==='一二一' || text==='一二一二') return {action:'chant'};
+  if (/^(?:跳|小熊跳一下|小熊跳一跳|一起跳)$/.test(text)) return {action:'jump'};
+  const choice=/^(?:我想去|想去|我选|选|去|投|投票|投给|改投|我要改投|我要去)([\u3400-\u9fff]{2,6}?)吧?$/.exec(text);
+  const venue=venueChoice(choice?.[1]??text);
+  if(venue) return {action:'vote',venue};
+  if (/^(?:还剩|还有|还要跑|还得跑|还需要跑|剩)(?:下)?几圈(?:呀|啊|呢|啦|到终点|结束)?[？?]?$/.test(text)) return {action:'lapsLeft'};
+  if (/^(?:时间|剩余时间|还剩多久|还要多久|还要跑多久|还剩多少时间|本场时间|下一轮还有多久)[？?]?$/.test(text)) return {action:'timeLeft'};
+  if (/^(?:开跑|怎么还没开跑|为什么还没开始|开始了吗|什么时候开跑|还有多久开跑)[？?]?$/.test(text)) return {action:'startHelp'};
+  if (/^(?:下一场去哪里|接下来去哪里|两千赞之后去哪里|去哪儿跑|去哪跑|怎么选场地|在哪里跑|选场地|换地图)[？?]?$/.test(text)) return {action:'venueHelp'};
+  if (/^(?:本轮口令|口令|本轮怎么玩|玩什么|换|可以干什么)[？?]?$/.test(text)) return {action:'commands'};
+  if (/^(?:玩法|怎么玩|规则|一起跑吧|免费玩法)[？?]?$/.test(text)) return {action:'howTo'};
+  if (/^(?:这个礼物是做什么的|查看礼物|怎么查礼物|礼物玩法)[？?]?$/.test(text)) return {action:'giftHelp'};
+  if (/^抖音(?:有什么用|是做什么的|有什么效果)?[？?]?$/.test(text)) return {action:'waterHelp'};
+  if (/^加油鸭(?:有什么用|是做什么的|有什么效果)?[？?]?$/.test(text)) return {action:'leaderHelp'};
+  if (/^(?:想|我想|怎么|如何|我能不能)(?:参加|上台|一起)?(?:合影|拍照|合照)[？?]?$/.test(text)) return {action:'photoHelp'};
+  if (/^(?:收到我的小心心了吗|收到我的礼物了吗|我送的礼物呢|没看到小心心|我已经送了小心心怎么没进)[？?]?$/.test(text)) return {action:'receipt'};
+  if (/^(?:转弯|怎么转弯|什么跑道|跑道什么形状|这是什么跑道)[？?]?$/.test(text)) return {action:'course'};
+  if (/^(?:小熊|布布|一二)(?:今天|现在)?穿(?:的|的是|着)?(?:海盗装|冬装|雨衣|外套|什么|什么衣服|哪件衣服)(?:吗|呀|呢)?[？?]?$/.test(text)) return {action:'outfit'};
+  if (/^(?:为什么|怎么)(?:中间|这里|队伍里)?(?:全|都)是(?:一二|布布|白熊|棕熊)[？?]?$/.test(text)) return {action:'players'};
+  if (/^(?:我想|可以|想|能不能)?点歌(?:吗|呀)?[？?]?$/.test(text)) return {action:'musicRequest'};
+  if (/^(?:小熊|一二|布布)?(?:给个|求个|给我个|想要)?抱抱(?:吧|呀)?[！!]?$/.test(text)) return {action:'kindWords'};
+  if (/^(?:(?:不用|不想)(?:点歌|听歌|跑步)[，, ]?|小熊|布布|一二)?(?:陪我)?聊(?:聊|天|会儿|一会儿)(?:吧|呀)?[？?]?$/.test(text)) return {action:'talk'};
+}
 
 const votes = new Map([
   ['下雪', 'snow'], ['雪', 'snow'], ['雪天', 'snow'], ['下雪天', 'snow'],
@@ -53,8 +99,8 @@ const factRules = [
 // Keep the chat vocabulary separate from gift, weather and ambient scene
 // topics. A free-form comment may not announce a made-up on-screen event.
 const conversationRules = [
-  ['frontRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:最前面|第一排|前排|队伍前面)/],
-  ['backRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:最后面|最后一排|后排|队尾|队伍后面)/],
+  ['frontRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:队伍)?(?:最?前面|第一排|前排)/],
+  ['backRow', /我(?:的熊|的小熊)?(?:在|跑在|站在|排在)(?:队伍)?(?:最?后面|最后一排|后排|队尾)/],
   ['foundBear', /^(?:哈哈|嘿嘿)?(?:我|我也|终于|我终于)?(?:找到(?:自己|我自己|我的熊|我的小熊|自己的小熊)|看见我的小熊|找到)(?:了|啦)[呀啊耶]*$/],
   ['havingFun', /^(?!.*(?:音乐|伴奏|歌声|奶音|没意思|没有意思|不好玩|没什么)).*(?:挺好玩|蛮好玩|满好玩|好好玩|真好玩|太好玩|有意思|好有趣)/],
   ['musicIdea', /(?:换|加|建议|希望|能不能).{0,5}(?:音乐|伴奏|歌曲|首歌|配乐)|(?:音乐|伴奏|歌曲|配乐).{0,5}(?:换|小点|小一点|大点|太响|太吵)/],
@@ -63,7 +109,7 @@ const conversationRules = [
   ['windingDown', /下班|加班|忙了一天|工作好累|工作太累|累了一天|打工人|放学回家/],
   ['exam', /考试|备考|期末|期中|明天要考|复习|写作业/],
   ['goodnight', /晚安|睡觉[了啦去]|去睡了|困了|好困|困死了|先睡了/],
-  ['hungry', /肚子(?:饿|咕咕)|好饿|饿了|吃饭了吗|吃过饭|想吃什么|吃什么好/],
+  ['hungry', /肚子(?:饿|咕咕)|好饿|饿了|吃饭了吗|吃过饭|想吃什么|吃什么好|吃的?(?:啥|什么)|饼干吃/],
   ['running', /(?:我也|我刚|我在|今天我|我每天|我以前|我们|我们班|我们学校).{0,6}(?:跑步|跑了|跑完|晨跑|夜跑|跑操|跑圈|运动|锻炼)|(?:刚跑完|刚跑了几公里|一起晨跑|一起夜跑|体育课|课间操|操场跑步)|跑操.{0,6}(?:口号|喊的|喊一二)/],
   ['rest', /跑累|跑不动|不累吗|累不累|会不会累|好累|太累|歇(?:一歇|会|一下)|休息|口渴|喝水|补水|喘气/],
   ['careful', /小心(?:点|呀|啊|别|脚|摔|滑)|别摔|别滑|注意安全|鞋带|摔跤|摔倒|摔疼|摔了|跌倒|滑倒/],

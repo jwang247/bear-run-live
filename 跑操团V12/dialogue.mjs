@@ -225,7 +225,7 @@ export class Dialogue {
   }
   schedule(at,space,scene,{room=false,photo=false,urgent=false,waiting=false}={}){
     const now=this.ctx.currentTime;
-    if(!this.buffer || this.active?.end>now || at<this.audio.voiceUntil+.12)return;
+    if(this.audio.hosted || !this.buffer || this.active?.end>now || at<this.audio.voiceUntil+.12)return;
     const quiet=at-this.lastSoundEnd;
     const start=at+lead;
     const budget=space-lead-edge;
@@ -251,7 +251,12 @@ export class Dialogue {
     if(!this.liveWindow){this.reset();return;}
     const fresh=this.roomSerial!==a?.serial;
     if(this.active?.room && !this.active.kind && this.active.scene!=='bridge' &&
-       (fresh || !a || a.done))this.cut();
+       (fresh || !a || a.done)){
+      // The final caption can outlive its sound by 140 ms. Drop it when the
+      // scene changes, without issuing a second stop on completed audio.
+      if(this.active.end<=this.ctx.currentTime)this.active=null;
+      else this.cut();
+    }
     this.roomSerial=a?.serial;
     if(this.liveBusy)return;
     const time=r.time??0;
@@ -264,7 +269,9 @@ export class Dialogue {
     this.schedule(at,available<1.1?left:available,available<1.1?null:scene,{room:true,waiting});
   }
   update(s,at,{fresh,change,recent=[]}={}){
-    if(!this.level || this.audio.voiceMuted || s.paused || s.source?.connected===false){
+    const hosted=this.audio.hosted || s.hosted;
+    if(!this.level || this.audio.voiceMuted || s.paused || s.source?.connected===false ||
+        (hosted && (!s.source?.connected || s.host?.mic))){
       this.reset();
       return;
     }
@@ -272,6 +279,17 @@ export class Dialogue {
     if(this.active && now>=this.active.end+.14)this.active=null;
     if(this.overlay && now>=this.overlay.end)this.overlay=null;
     if(this.audio.voiceUntil>this.lastSoundEnd)this.noteVoice(this.audio.voiceUntil);
+    // Hosted shows only play viewer-triggered lines. A timer, new lap,
+    // pose, room activity or approaching finish never opens the mic.
+    if(hosted){
+      const lobby=this.audio.mode==='lobby';
+      if(!lobby && this.audio.mode!=='run'){this.reset();return;}
+      const end=at+(lobby ? 30 : ROUND-s.elapsed-.16);
+      this.liveWindow={at,voiceEnd:end,roundEnd:end,
+        seconds:Math.max(0,Math.ceil(ROUND-s.elapsed)),count:s.players.length,
+        lap:Math.floor(s.distance)+1,jumps:s.jumpsThisRound??0};
+      return;
+    }
     if(this.audio.mode==='lobby'){this.roomTalk(s,at);return;}
     const mode=this.audio.mode,lap=Math.floor(s.distance);
     const sleeping=s.effects.find(e=>e.kind==='sleep' && e.id!==s.leader);

@@ -2,6 +2,7 @@
 // All coordinates below are in the 540 x 960 logical stage. Scenery bleeds
 // to the four edges. Physics, name tags, props and runners share one camera.
 import {box,text,oval,grad,layer,clamp,seeded} from './field.mjs';
+import {hostMast,hostAssembly} from './host-display.mjs';
 import {drawRoom} from './room-art.mjs';
 import {venueFor} from './venues.mjs';
 
@@ -61,6 +62,8 @@ export function roomBackground(c){
 export function mast(c,s,clock,photo=false){
   if(!s.source)return;
   const home=!!s.lobby,v=venueFor(s.venue),trial=s.source.preview;
+  const title=home?'熊熊客厅':photo?'毕业合影':v.name+' · '+(s.trackShape==='square'?'方块':'椭圆');
+  if(s.hosted)return hostMast(c,s,title,clock);
   const paper='#fff9e9',ink=home?'#79441d':v.ink;
   const dark=home?'#663b26':v.ink, y=136;
   // Deliberately stop at x=393. The phone's upper-right room badge is
@@ -71,7 +74,6 @@ export function mast(c,s,clock,photo=false){
   text(c,trial?'北京时间 · 试玩':'北京时间',106.5,y+7.5,9.2,84,'#ffebad',700);
   c.font='bold 15px Consolas,monospace';c.fillStyle='#fffef8';
   c.fillText(clock,106.5,y+21,82);
-  const title=home?'熊熊客厅':photo?'毕业合影':v.name+' · '+(s.trackShape==='square'?'方块':'椭圆');
   if(home||photo){
     for(const x of [170,274]){
       for(let i=0;i<5;i++)oval(c,x+4.3*Math.cos(i*1.257),151+4.3*Math.sin(i*1.257),2.9,2.9,'#df7751');
@@ -81,13 +83,14 @@ export function mast(c,s,clock,photo=false){
   text(c,title,222,151,home||photo?18:14.7,126,ink,900);
   box(c,291,y+5,1,20,.5,'#cebeab');
   if(s.source.connected&&!s.paused&&!s.demo){
-    text(c,'正常直播无不良引导',343,y+8.5,10.3,93,dark,800);
-    text(c,'实时直播非录播',343,y+21,10.3,89,dark,800);
+    text(c,'互动已连接',343,y+8.5,10.3,93,dark,800);
+    text(c,'AI 辅助解说',343,y+21,10.3,89,dark,800);
   }else text(c,s.paused?'暂时休息':'互动连接中',343,y+15,12,90,'#8e432b',800);
   c.restore();
 }
 
 export function lobbyMeter(c,s,aside){
+  if(s.hosted)return hostAssembly(c,s);
   const r=s.lobby,ok=s.source.connected,known=r.likeSource!=='waiting'||r.likes>0;
   const amount=known?r.likes+' / '+r.goal:'— / '+r.goal;
   box(c,31,319,478,33,15,'#fffbee','#85492d',1.9,2);

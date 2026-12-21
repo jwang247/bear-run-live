@@ -127,7 +127,7 @@ function result(c,a,tab){
   }
   drawName(c,fitName(c,line,291,21,2,48),346,305,tab.color);
 }
-export function drawActivityBoard(c,a,t,online){
+export function drawActivityBoard(c,a,t,online,notice){
   const tab=tabs.find(item=>item.key===a.kind);
   c.save();c.translate(0,-27);c.lineCap='round';c.lineJoin='round';
   box(c,31.5,233,477,108.5,20,'#b87843',ink,2.5);
@@ -140,7 +140,7 @@ export function drawActivityBoard(c,a,t,online){
     if(online)commands(c,a,tab);
     else{
       box(c,92,305,356,26,10,'#ffe3cf');
-      text(c,'互动未接通，请勿送礼',270,317,19,324,rust,900);
+      text(c,notice||'互动未接通，请勿送礼',270,317,19,324,rust,900);
     }
   }
   c.restore();

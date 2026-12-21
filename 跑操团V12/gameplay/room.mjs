@@ -1,3 +1,4 @@
+import {ready,hostStatus,waterCup} from './host-display.mjs';
 import {drawActivityBoard} from './activity-board.mjs';
 import {drawVoteBoard} from './venue-board.mjs';
 import {venueFor} from './venues.mjs';
@@ -50,24 +51,33 @@ const hints={
   hide:['竖起耳朵，听听谁在偷笑','猜猜布布躲在哪儿？','窗帘、沙发、纸箱，挑一个猜吧'],
   pillow:['左边是一二，右边是布布','发「一二」帮左边扔枕头','发「布布」帮右边扔枕头']
 };
+const hostedTips=['教练发令后开跑','发「我在」找自己的小熊','发「累了」喝口水','弹幕发地名，选下一站','发「小熊跳一下」试试'];
 const shared=['点赞和大家一起玩吧！','换个地名就能改票哦！','发「小熊跳一下」试试','这一场，想去哪儿跑？','没人选场地就随机抽一张！'];
 // A live acknowledgement may also be in the room receipt. It belongs in
 // one place only, even if the voice player is showing just part of the line.
 export function roomLines(s,t){
   const r=s.lobby,a=r.activity;
+  if(s.hosted&&!ready(s))return {text:hostStatus(s),speaker:'',aside:''};
   if(!s.source?.connected)return {text:'等互动接通，再一起玩吧',speaker:'',aside:''};
   const cap=s.roomCaption;
   const ack=s.commentary?.room?s.commentary:null;
-  const receipt=feedback(r);
+  const receipt=s.hosted&&s.host.feedback?'':feedback(r);
   const current=ack&&(!cap||cap.ambient)?ack:cap;
   if(current?.text){
     const repeated=receipt===ack?.text || receipt.includes(current.text) || current.text.includes(receipt) ||
       ((ack?.thanks||current.thanks)&&r.receipt) || ((ack?.welcome||current.welcome)&&r.hello);
     return {text:current.text,speaker:current.speaker,aside:repeated?'':receipt};
   }
+  if(s.hosted&&r.locateUntil>t){
+    const p=s.players.find(p=>p.id===r.locateId);
+    if(p)return {text:p.name+'，找到你啦！',speaker:'',aside:''};
+  }
+  if(s.hosted&&r.drinkUntil>t)return {text:'喝口水，休息一下吧！',speaker:'',aside:''};
   if(receipt)return {text:receipt,speaker:'',aside:''};
+  if(s.hosted&&a.done)return {text:'等教练选下一项',speaker:'',aside:''};
   const turn=Math.floor(Math.max(0,t-a.start)/5.2);
-  const tip=turn%2?shared[(a.serial+(turn>>1))%shared.length]:hints[a.kind][(a.serial+(turn>>1))%3];
+  const words=s.hosted?hostedTips:shared;
+  const tip=turn%2?words[(a.serial+(turn>>1))%words.length]:hints[a.kind][(a.serial+(turn>>1))%3];
   return {text:a.done?'下一项活动马上来啦！':tip,speaker:'',aside:''};
 }
 
@@ -129,14 +139,21 @@ export function drawAway(c,s,t,drawBackdrop=null,mobile=false){
   else c.drawImage(backdrop(),0,0,540,960);
   if(!mobile)sign(c);
   const r=s.lobby,a=r.activity;
-  drawVoteBoard(c,r,t);
-  drawActivityBoard(c,a,t,s.source?.connected);
+  const active=s.hosted?ready(s):s.source?.connected;
+  drawVoteBoard(c,r,t,!s.hosted||active);
+  drawActivityBoard(c,a,t,active,s.hosted&&!active?'客厅活动暂停':null);
   if(a.kind==='hide')drawHide(c,s,t);
   else if(a.kind==='pillow')drawPillows(c,s,t);
-  else drawBalloons(c,s,t);
+  else if(s.hosted&&mobile){
+    // The two-line attendance card sits 39 units lower than the old
+    // meter. Fit all seven balloons below it, keeping the rug as anchor.
+    c.save();c.translate(270,660);c.scale(.86,.86);c.translate(-270,-660);
+    drawBalloons(c,s,t);c.restore();
+  }else drawBalloons(c,s,t);
+  if(s.hosted&&active&&r.drinkUntil>t)waterCup(c,270,588,t,2);
   const line=roomLines(s,t);
-  speech(c,s,t,line);
+  if(!s.hosted||active)speech(c,s,t,line);
   c.save();c.translate(0,56);drawRoomRides(c,s,t);c.restore();
-  if(!mobile)assembly(c,s,t,line.aside);
+  if(!mobile&&!s.hosted)assembly(c,s,t,line.aside);
   c.restore();
 }

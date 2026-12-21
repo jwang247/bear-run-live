@@ -12,6 +12,7 @@ import { Commentary } from './commentary.mjs';
 import { VIDEO_FPS } from './smooth-clock.mjs';
 import {likeSampler} from './studio-likes.mjs';
 import {createMirror} from './mirror.mjs';
+import {createDirector} from './director.mjs';
 
 const host = '127.0.0.1';
 const defaultPort = 8848;
@@ -19,8 +20,9 @@ const encoderTimeout = 12_000;
 const root = new URL('./', import.meta.url);
 const game = new URL('./gameplay/', root);
 const audioAssets = new URL('../yierbubu-live/public/', root);
-export const releaseId='interaction-20261220-12.1';
-const stageFiles = new Set(['/smooth-clock.mjs', '/dialogue.mjs', '/dialogue-caption.mjs',
+import {releaseId} from './release.mjs';
+export {releaseId};
+const stageFiles = new Set(['/host-desk.mjs','/smooth-clock.mjs', '/dialogue.mjs', '/dialogue-caption.mjs',
   '/dialogue-lines.mjs', '/dialogue.wav']);
 const search = ['../', '../试播工具/'].map(path => new URL(path, root));
 const find = name => search.map(path => new URL(name, path)).find(path => existsSync(path));
@@ -41,7 +43,7 @@ const mime = {
   mjs: 'text/javascript; charset=utf-8', html: 'text/html; charset=utf-8', svg: 'image/svg+xml', png: 'image/png',
   wav: 'audio/wav', mp3: 'audio/mpeg',
 };
-const assetPath = /^\/(?:phone-stage|room|room-art|activities|activity-board|room-rides|room-hide|room-play|preview-audio|venues|venue-board|summer-art|winter-art|venue-music|background|bears|effects|field|game|nametags|paint|rides|score|sound|spiral)\.mjs$|^\/(?:audio\/(?:yi|er|go|halt|wake|rest)\.wav|audio\/running\.mp3|gifts\/(?:banana|beer|candy|emperor|flowers|heart|hug|love|lovehand|popper|rose|swan|tycoon|wand)\.svg|gifts\/water\.png)$/;
+const assetPath = /^\/(?:host-display|phone-stage|room|room-art|activities|activity-board|room-rides|room-hide|room-play|preview-audio|venues|venue-board|summer-art|winter-art|venue-music|background|bears|effects|field|game|nametags|paint|rides|score|sound|spiral)\.mjs$|^\/(?:audio\/(?:yi|er|go|halt|wake|rest)\.wav|audio\/running\.mp3|gifts\/(?:banana|beer|candy|emperor|flowers|heart|hug|love|lovehand|popper|rose|swan|tycoon|wand)\.svg|gifts\/water\.png)$/;
 const mediaId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 const optionsForEncoder = [
@@ -123,24 +125,28 @@ async function renderedPaint() {
   return readFile(new URL('paint.mjs',game),'utf8');
 }
 
-export function createStage({ clock, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, mirror=false, mirrorFetch, windowMode=false } = {}) {
+export function createStage({ clock, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
   if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
     throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
   if(preview && (localPanel || upstream))throw Error('试玩与正式数据不能混用');
   const follower=mirror?createMirror(mirrorFetch,clock):null;
-  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview);
+  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,true);
   const { game: team, summary } = interactions??{};
   const previewBeat=()=>{if(preview)interactions.heartbeatUpdate({connected:true});};
   let testId=0;
   previewBeat();
   const viewers = new Set();
+  const desks = new Set();
   const relay = new FlvRelay();
   let encoder;
   let lastPacket = 0;
   const likes=localPanel?likeSampler(team,readLikes):null;
-  const emitting=()=>Boolean((windowMode || encoder) && lastPacket && Date.now()-lastPacket<1500);
-  const activeStage=()=>viewers.size>0&&(!localPanel||(windowMode?emitting():Boolean(encoder&&Date.now()-lastPacket<1800)));
+  // Freeze the simulation before ending a session for a short encoder stall.
+  // A disconnected source or closed desk still pauses immediately.
+  const inSession=()=>Boolean((windowMode || encoder) && lastPacket && Date.now()-lastPacket<4500);
+  const emitting=()=>inSession()&&Date.now()-lastPacket<1200;
+  const activeStage=()=>viewers.size>0&&(!localPanel||emitting());
   let session = '';
   let encoderWarning = '';
   let telemetry = {};
@@ -156,8 +162,11 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
-    connected:()=>(preview?activeStage():emitting()) && summary().source.connected});
+    connected:()=>team.host.ready && !team.host.mic && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
+  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,
+    output:()=>desks.size>0 && emitting(),
+    sessionAlive:()=>desks.size>0 && inSession(),clear:()=>narrator.clear()});
 
   function stopEncoder() {
     narrator?.setMode('off');
@@ -168,6 +177,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       if(job.pid>0)job.kill();
     }
     relay.reset();
+    if(!preview)director?.guard();
     session = '';
     initialPacket = false;
   }
@@ -199,8 +209,10 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         if(snapshot)res.write('data: '+JSON.stringify(snapshot)+'\n\n');
         return;
       }
+      director.guard();
       const {source,waiting}=summary();
       if(preview)source.preview=true;
+      source.connected=source.connected && team.host.ready;
       // A replacement encoder can warm up against the real outgoing stage
       // while the original reader alone processes events. Never mix two teams.
       const incoming=upstream?.();
@@ -264,9 +276,14 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         res.writeHead(204).end();
         return;
       }
-      if(mirror && ['/event','/source','/scene','/room'].includes(url.pathname)){
+      if(mirror && ['/event','/source','/scene','/room','/host'].includes(url.pathname)){
         req.resume();
         throw reject(403,'mirror_read_only');
+      }
+      if(url.pathname==='/host'){
+        requireRenderer(req);
+        const result=director.command(await readJson(req));
+        return send(res,result.ok?200:409,result);
       }
       if(url.pathname==='/room'){
         requireRenderer(req);
@@ -282,8 +299,10 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
           }
           return send(res,200,{ok:true});
         }
+        director.guard();
         if(!cmd || cmd.round!==team.round||cmd.phase!==team.phase)
           return send(res,409,{ok:false,reason:'stale'});
+        if(!team.host.ready)return send(res,409,{ok:false,reason:'paused',room:team.roomInfo()});
         let result={ok:false};
         if(preview && team.lobby && (cmd.kind==='play'||cmd.kind==='switch')){
           const r=team.lobby,a=r.activity;
@@ -311,7 +330,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
           const id=++testId;
           const item=cmd.kind==='heart'||cmd.kind==='glasses'?{type:'gift',gift:cmd.kind==='heart'?'小心心':'墨镜'}:
             {type:'chat',text:{jump:'小熊跳一下',hello:'你好'}[cmd.kind]};
-          result=interactions.event({...item,id,name:'试玩队员'+id}).body;
+          result=director.event({...item,id,name:'试玩队员'+id}).body;
         }
         return send(res,result.ok?200:409,{...result,room:team.roomInfo()});
       }
@@ -320,7 +339,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         if (localPanel) throw reject(403, 'reader_pipe_only');
         requireLocalWriter(req, url);
         const value = await readJson(req);
-        const result = url.pathname === '/event' ? interactions.event(value) : interactions.heartbeatUpdate(value);
+        const result = url.pathname === '/event' ? director.event(value) : director.heartbeatUpdate(value);
         return send(res, result.status, result.body);
       }
       if (['/frame', '/stop'].includes(url.pathname)) return await writeMedia(req, res, url);
@@ -342,10 +361,11 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       }
       if (url.search) throw reject(404, 'unknown_resource');
       if (url.pathname === '/status') {
+        director?.guard();
         const gameStatus=follower?follower.status():{...summary(), ...upstream?.()?.status,
           commentary:narrator.info(),votes:interactions.votes()};
         return send(res, 200, {
-          app: 'yierbubu-message-stage', release:releaseId, preview, mirror, ...gameStatus, ...relay.status(), ...telemetry,
+          app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
           ageMs: lastPacket ? Date.now() - lastPacket : null, encoder: encoder?.pid ?? null, encoderWarning,
         });
@@ -360,7 +380,14 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
         res.flushHeaders();
         viewers.add(res);
-        res.once('close', () => {viewers.delete(res);if(preview && !viewers.size)trialVoice.close();});
+        if(!windowMode||!req.headers['user-agent']?.includes('BearStage/1'))desks.add(res);
+      res.once('close', () => {
+        const player=windowMode&&!desks.has(res);
+        desks.delete(res);viewers.delete(res);
+        if(player&&desks.size===viewers.size)lastPacket=0;
+        director?.guard();
+        if(preview && !viewers.size)trialVoice.close();
+      });
         frame(res);
         return;
       }
@@ -393,12 +420,12 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         return;
       }
       const current = performance.now();
-      if(preview && ticks%40===0)previewBeat();
+      if(ticks%40===0)director.refresh();
+      director.guard();
       const active=activeStage();
-      likes?.update(active,current);
-      // One shared clock across every open copy of the desk. Loss of likes
-      // or of the chat reader must not prevent an active room from leaving.
-      if(active)team.tick((current-previous)/1000);
+      likes?.update(active && director.pollLikes(),current);
+      // A transport recovery alone must never resume a hosted round.
+      if(active)team.tick(Math.min(.25,(current-previous)/1000));
       narrator.tick();
       previous = current;
       // Snapshot the exact instant advanced by the game, never a stale tick
@@ -409,6 +436,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
   });
 
   function stop() {
+    director?.close();
     likes?.close();
     [clockTimer, encoderTimer].forEach(clearInterval);
     stopEncoder();

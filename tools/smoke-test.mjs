@@ -77,7 +77,9 @@ async function testStage() {
     await read(port, '/stage.flv', 'application/json', 403);
     const home = (await read(port, '/', 'text/html')).toString();
     assert.match(home, /<canvas\b[^>]*width="1080"[^>]*height="1920"/);
-    for (const name of ['phone-stage', 'paint', 'room', 'venues', 'dialogue-lines', 'smooth-clock']) {
+    assert.equal(status.director.input,'preview');
+    assert.equal(status.director.ready,true);
+    for (const name of ['phone-stage','host-desk','host-display', 'paint', 'room', 'venues', 'dialogue-lines', 'smooth-clock']) {
       await read(port, '/' + name + '.mjs', 'text/javascript');
     }
     for (const path of ['/dialogue.wav', '/audio/yi.wav', '/audio/er.wav']) {

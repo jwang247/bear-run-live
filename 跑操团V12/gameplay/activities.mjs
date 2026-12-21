@@ -36,13 +36,13 @@ export class RoomActivities {
     a.done=true;
     a.finish=at;
   }
-  update(r){
+  update(r,cycle=true){
     let a=r.activity;
     // After a sleeping tab wakes, advance to the current game without
     // replaying any old action, timer or sound.
     while(true){
       if(!a.done && r.time>=a.end)this.finish(a,a.end);
-      if(!a.done||r.time<a.finish+hold)break;
+      if(!cycle||!a.done||r.time<a.finish+hold)break;
       this.start(r,a.finish+hold);
       a=r.activity;
     }

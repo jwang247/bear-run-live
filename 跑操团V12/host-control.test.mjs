@@ -1,0 +1,206 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter,once} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {createInteractions} from './events.mjs';
+import {createDirector} from './director.mjs';
+import {createStage} from './stage-feed.mjs';
+import {connectReader} from './start.mjs';
+import {ROUND,PHOTO} from './gameplay/game.mjs';
+
+function setup(t,pipe=false){
+  let now=0, output=true, starts=0, cleared=0, link;
+  const rx=createInteractions(()=>now,null,()=>{},false,true);
+  const g=rx.game;
+  const reader=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const stage=createDirector({interactions:rx,localPanel:true,preview:false,output:()=>output,clear(){cleared++;},
+    readerFactory(receiver){
+      starts++;link=receiver;
+      return pipe?connectReader(receiver,()=>reader):()=>{};
+    }});
+  t.after(()=>stage.close());
+  const command=(action,value,name='小乐')=>stage.command({action,value,name,round:g.round,phase:g.phase});
+  const send=(rows,connected=true)=>reader.stdout.write(JSON.stringify({connected,rows})+'\n');
+  return {g,rx,stage,command,send,output:v=>output=v,advance:n=>now+=n,started:()=>starts,flush:()=>cleared,reader:()=>link};
+}
+
+test('正式场未就绪不收消息，代录不能给礼物，结束不可逆，回执不含原评论',t=>{
+  const {g,stage,output,command,started}=setup(t);
+  assert.equal(stage.status().input,'manual');
+  assert.equal(command('record','报名').reason,'paused');
+  output(false);
+  assert.equal(command('open').reason,'output');
+  output(true);
+  assert.ok(command('open').ok);
+  assert.equal(command('depart').reason,'empty');
+  assert.equal(command('input','panel').reason,'pause_first');
+  assert.equal(command('testSignal',true).ok,false);
+  assert.equal(command('gifts',true).ok,false);
+  assert.equal(command('record','送出小心心').ok,false);
+  assert.equal(command('record','报名',{}).ok,false);
+  assert.ok(command('record','报名').ok);
+  assert.equal(command('record','报名').ok,true);
+  assert.equal(g.players.length,1);
+  assert.equal(started(),0);
+  assert.doesNotMatch(JSON.stringify(command('log')),/送出小心心|observer:/);
+  assert.equal(command('close').ok,true);
+  assert.equal(command('open').reason,'closed');
+  assert.deepEqual(command('log').items,[]);
+});
+
+test('加速模拟 8 小时无观众，点赞满、倒计时完毕均不自行开跑。人来发令只跑一轮',t=>{
+  const {g,stage,command}=setup(t);
+  assert.ok(command('open').ok);
+  assert.ok(command('activity','pillow').ok);
+  const serial=g.lobby.activity.serial;
+  g.observeTotal(333,g.round);g.observeTotal(2333,g.round);
+  for(let i=0;i<28800;i++)g.tick(1);
+  assert.equal(g.lobby.likes,2000);
+  assert.equal(g.lobby.activity.serial,serial);
+  assert.equal(g.lobby.activity.done,true);
+  assert.equal(g.round,1);assert.equal(g.phase,'lobby');
+  assert.equal(stage.status().seq,0);
+  assert.ok(command('record','报名').ok);
+  assert.ok(command('record','海边').ok);
+  assert.equal(g.host.queue.length,1);
+  assert.ok(command('depart').ok);
+  assert.equal(g.host.current,null);assert.equal(g.host.queue.length,0);
+  assert.equal(stage.command({action:'depart',round:1,phase:'lobby'}).reason,'stale');
+  assert.ok(command('pace','fast').ok);
+  assert.equal(g.snapshot().host.paceFactor,1.24);
+  g.tick(ROUND-1);assert.equal(g.phase,'race');
+  command('record','我在');
+  g.tick(1);assert.equal(g.phase,'photo');assert.equal(g.host.current,null);
+  assert.ok(command('record','报名','下场队员').ok);
+  g.tick(PHOTO);
+  assert.equal(g.players.length,1);
+  assert.equal(g.snapshot().host.paceFactor,1);
+  g.tick(28800);
+  assert.equal(g.phase,'lobby');assert.equal(g.round,2);
+  assert.equal(g.host.current,null);
+  assert.ok(command('log').items.length>=4);
+});
+
+test('面板完整链路，历史基线、连送增量、暂停与掉线、重新授权，均不补打旧礼物',t=>{
+  const {g,command,stage,send,rx,started}=setup(t,true);
+  const heart=n=>({area:'gift',structured:true,parts:['小花','送出','小心心','x'+n]});
+  const hearts=()=>rx.summary().hearts.received;
+  assert.ok(command('input','panel').ok);
+  assert.equal(started(),1);
+  assert.equal(command('open').reason,'offline');
+  send([heart(1)]);
+  assert.ok(command('open').ok);
+  assert.equal(command('record','报名').reason,'panel_active');
+  send([heart(2)]);assert.equal(hearts(),0);
+  assert.equal(stage.status().unopenedGifts,1);
+  assert.ok(command('gifts',true).ok);
+  send([heart(3)]);send([heart(6)]);send([heart(6)]);
+  assert.equal(hearts(),4);
+  assert.ok(command('depart').ok);
+  g.tick(8);const at=g.now;
+  send([],false);
+  assert.equal(stage.status().reason,'offline');
+  assert.equal(g.host.gifts,false);
+  g.tick(42);assert.equal(g.now,at);
+  send([heart(6)]);send([heart(7)]);
+  assert.equal(stage.status().ready,false);
+  assert.equal(command('input','manual').reason,'roster');
+  assert.equal(stage.status().rejectedWhilePaused,1);
+  assert.ok(command('open').ok);
+  send([heart(8)]);assert.equal(hearts(),4);
+  assert.equal(stage.status().unopenedGifts,2);
+  assert.ok(command('gifts',true).ok);
+  send([heart(9)]);assert.equal(hearts(),5);
+  assert.equal(g.players.length,1);assert.equal(stage.status().disconnects,1);
+  assert.equal(command('close').ok,true);
+});
+
+test('心跳过期、画面中断及讲话释放均清空声音，恢复必须主动确认',t=>{
+  const {advance,reader,command,stage,flush,output}=setup(t);
+  command('input','panel');
+  const beat=()=>reader().heartbeatUpdate({connected:true});
+  beat();command('open');command('gifts',true);
+  command('mic',true);command('mic',false);
+  assert.equal(flush(),2);
+  advance(10001);beat();
+  assert.equal(stage.status().reason,'offline');
+  assert.equal(stage.status().gifts,false);
+  assert.ok(command('open').ok);
+  output(false);stage.guard();output(true);
+  assert.equal(stage.status().reason,'output');
+  assert.equal(stage.status().ready,false);
+  assert.equal(flush(),4);
+});
+
+test('主持端保留最近 60 条，观众端排队有上限，暂停后不会重播积压提示',t=>{
+  const {g,stage,command}=setup(t);
+  command('open');
+  for(let n=0;n<90;n++)assert.ok(command('record','怎么加入','测试'+n).ok);
+  assert.equal(g.host.queue.length,1);
+  assert.equal(g.host.batch.count,88);
+  g.tick(4);
+  assert.match(g.host.current.text,/合并 88 条回执/);
+  assert.equal(stage.status().grouped,88);
+  assert.equal(command('log').items.length,60);
+  command('pause');command('open');g.tick(5);
+  assert.equal(g.host.current,null);assert.equal(stage.status().overflow,1);
+  assert.equal(command('log').items[0].seq,90);
+});
+
+test('本机正式 HTTP 默认只允许同源主持控制，不接受试玩或自行拼接的礼物',async t=>{
+  const s=createStage({localPanel:true,readLikes:async()=>null});
+  t.after(()=>s.stop());
+  s.server.listen(0,'127.0.0.1');await once(s.server,'listening');
+  const base='http://127.0.0.1:'+s.server.address().port;
+  const post=(body,path='/host',origin=base)=>fetch(base+path,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
+  const body={phase:'lobby',round:1,action:'open'};
+  assert.equal((await post(body,'/host','https://example.invalid')).status,403);
+  assert.equal((await post(body)).status,409);
+  assert.equal((await post({type:'gift',gift:'小心心'},'/event')).status,403);
+  assert.equal((await post({...body,action:'testSignal',value:true})).status,409);
+  assert.equal((await post({...body,kind:'heart'},'/room')).status,409);
+  assert.equal(s.interactions.game.players.length,0);
+});
+
+test('步速投票明示开启，同一人可改票，只有主持人能改变实际跑速',t=>{
+  const {g,command}=setup(t);
+  command('open');
+  command('record','报名');
+  assert.equal(command('poll').ok,false);
+  command('depart');
+  command('record','慢走');
+  assert.equal(g.snapshot().host.poll,null);
+  assert.ok(command('poll').ok);
+  assert.equal(command('poll').ok,false);
+  for(const text of ['慢走','慢走','加速'])command('record',text);
+  command('record','快一点','第二位');
+  command('record','常速','第三位');
+  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:1,fast:2});
+  assert.equal(g.host.recent[0].kind,'vote');
+  assert.equal(g.snapshot().host.paceFactor,1);
+  assert.ok(command('pace','fast').ok);
+  assert.match(g.host.current.text,/收到 3 票/);
+  assert.equal(g.snapshot().host.poll,null);
+  assert.equal(g.snapshot().host.paceFactor,1.24);
+  command('poll');command('pause');command('open');
+  assert.equal(g.snapshot().host.poll,null);
+  command('poll');g.tick(ROUND);
+  assert.equal(g.snapshot().host.poll,null);
+});
+
+test('主持问题和礼物疑问交给真人，不自动声称在播或收到，不因否定、转述、疑问入队',t=>{
+  const {g,command,stage}=setup(t);
+  command('open');
+  for(const text of ['不报名','别人说报名','我要加入吗','怎么才能上跑道','我不选海边','别送东西','你是真人吗'])command('record',text);
+  assert.equal(g.players.length,0);assert.equal(g.venueVoters.size,0);
+  assert.match(g.host.recent[0].text,/AI 辅助解说/);
+  const prior=stage.status().notices;
+  assert.equal(prior.host,1);
+  command('record','收到我的礼物了吗');
+  assert.equal(stage.status().notices.check,1);
+  assert.equal(command('dismiss',prior.version).reason,'stale');
+  assert.ok(command('dismiss',stage.status().notices.version).ok);
+  assert.equal(stage.status().notices.host,0);
+  assert.equal(stage.status().notices.check,0);
+  assert.match(g.host.recent[0].text,/核实/);
+});

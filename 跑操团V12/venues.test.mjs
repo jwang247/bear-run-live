@@ -320,6 +320,11 @@ for(const preview of [true,false]){
       }
       for(const key of ['sun','rain','snowfall'])await post(key,false);
       g.tick(180);
+      assert.equal(g.phase,'lobby');
+      if(preview){
+        await post('heart',true);
+        assert.equal(g.host.control('depart').ok,true);
+      }
       for(const [key] of courses)await post(key,false);
       for(const [kind,sky] of [['sun','sun'],['rain','rain'],['snowfall','snow']]){
         for(let i=1;i<=3;i++){
@@ -329,7 +334,7 @@ for(const preview of [true,false]){
         if(preview)assert.equal(g.weather,sky);
       }
       assert.equal(g.weatherPicks,preview?3:0);
-      assert.equal(g.players.length,0);
+      assert.equal(g.players.length,preview?1:0);
       assert.equal((await (await fetch(origin+'/status')).json()).encoder,null);
     }finally{await stage.stop()}
   });

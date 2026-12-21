@@ -138,9 +138,11 @@ export class Game {
 
   // Don't let a brand-new heart entry disappear in the final animation
   // frames. Later gifts for that same queued runner stay in order.
-  queueForNext(uid,type,gift) {
-    return this.photo || (!this.carryPlayers && type==='gift' && this.elapsed>=ROUND-2 &&
-      !this.ids.has(uid) && (gift==='小心心' || this.pending.some(cmd=>cmd.uid===uid)));
+  queueForNext(uid,type,gift,text) {
+    const signup=this.hosted && type==='chat' && text==='加入';
+    return this.photo || (!this.carryPlayers && this.elapsed>=ROUND-2 &&
+      !this.ids.has(uid) && (signup || (type==='gift' &&
+        (gift==='小心心' || this.pending.some(cmd=>cmd.uid===uid)))));
   }
 
   // The portrait replaces the track for PHOTO seconds. Freeze the remaining
@@ -249,7 +251,12 @@ export class Game {
       target=cleanNickname(rawTarget);
       if (rawTarget && !target) return fail('请输入有效的目标昵称（最多 '+MAX_NICKNAME_LENGTH+' 个字符）');
     }
-    if (this.queueForNext(uid,type,gift)) {
+    if (this.hosted && type==='chat' && text!=='加入' && (this.photo || !this.ids.has(uid)))
+      return fail(this.photo?'请在跑道上互动':'请先发「报名」入队');
+    if (this.queueForNext(uid,type,gift,text)) {
+      if (this.hosted && type==='chat' &&
+          (this.pending.some(cmd=>cmd.uid===uid) || this.remainingRides().has(this.ids.get(uid)?.id)))
+        return {ok:true,ignored:'already_queued'};
       if (this.pending.length>=500) return fail('合照期间等待人数过多');
       if (!this.hasNextSeat(uid)) return fail('下一场已满，暂时无法排队');
       this.pending.push({...input,uid,name});
@@ -530,7 +537,7 @@ export class Game {
         continue;
       }
       this.elapsed+=dt;
-      this.distance+=Math.max(0,this.now-Math.max(before,this.frozenUntil))/LAP;
+      this.distance+=Math.max(0,this.now-Math.max(before,this.frozenUntil))/LAP*(this.paceFactor??1);
       for (const e of this.effects) if (e.kind==='trip' && !e.hit && this.now>=e.at) {
         e.hit=true;
         const p=this.players.find(q=>q.id===e.id);

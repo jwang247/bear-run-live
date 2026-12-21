@@ -39,17 +39,24 @@ export class RunAudio {
       bus.connect(limiter);
     }
     this.bed=ctx.createGain();
-    this.bed.connect(this.channels.music);
+    // Keep presenter ducking downstream of dialogue fades. Cancelling a
+    // decoded line resets its own automation but must not amplify the music.
+    this.hostMusic=ctx.createGain();
+    this.bed.connect(this.hostMusic);
+    this.hostMusic.connect(this.channels.music);
+    this.hosted=false;
+    this.hostTalking=false;
     this.startCue=this.cue=clipStart;
     this.stop();
   }
-  async load({recording=false,signal}={}) {
+  async load({recording=false,signal,hosted=false}={}) {
+    this.hosted=hosted;
     const missing=[];
     const bg=new Background();
     const song=bg.load(this.ctx,this.bed,recording,signal).then(()=>{
       if(signal?.aborted)bg.dispose();else this.bg=bg;
     }).catch(()=>{bg.dispose();missing.push('music');});
-    await Promise.all(voices.map(async name=>{
+    if(!this.hosted)await Promise.all(voices.map(async name=>{
       try {
         const r=await fetch('/audio/'+name+'.wav',{signal,mode:'same-origin',redirect:'error'});
         if (!r.ok) throw new Error('HTTP '+r.status);
@@ -128,7 +135,7 @@ export class RunAudio {
     this.lastTrip=this.lastChime=-Infinity;
   }
   speak(sample,at,rate=1) {
-    if (!this.bank[sample] || this.voiceMuted || this.channels.voice.gain.value<.001) return;
+    if (this.hosted || !this.bank[sample] || this.voiceMuted || this.channels.voice.gain.value<.001) return;
     if (at<this.voiceUntil && ['rest','yi','er'].includes(sample)) return;
     this.dialogue?.yieldToCue(at);
     this.voiceUntil=at+this.bank[sample].duration/rate;
@@ -209,6 +216,15 @@ export class RunAudio {
     }
   }
   update(s) {
+    if(s.hosted && !this.hosted){
+      this.stop();
+      this.hosted=true;
+    }
+    const talking=this.hosted && !!s.host?.mic;
+    if(talking!==this.hostTalking){
+      this.hostTalking=talking;
+      this.hostMusic.gain.setTargetAtTime(talking ? .22 : 1,this.ctx.currentTime,.045);
+    }
     if(s.lobby){
       // The Mac desk can check its soundtrack before the message panel
       // connects. Keep receipts, dialogue and activity sounds gated.

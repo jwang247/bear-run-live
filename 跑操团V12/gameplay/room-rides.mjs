@@ -41,11 +41,15 @@ function slots(c,s,t,roster) {
   for(const [id,record] of list)if(!record.player)list.delete(id);
   // At most one ride per person on screen. New arrivals go first, then
   // the least recently seen. Simultaneous joins keep their original order.
+  const locate=s.hosted&&s.lobby.locateUntil>t?s.lobby.locateId:null;
   while(desk.last+gap<=t){
     let next=null,due=Infinity;
     for(const r of list.values()){
       const at=Math.max(desk.last+gap,r.joined,r.start+pass);
       if(at>t)continue;
+      // Put a requested rider in the next free slot, even when a full
+      // roster takes longer to rotate than the four-second locator.
+      if(r.player.id===locate){next=r;due=at;break;}
       // Keep the roster in rotation even when entirely new visitors come
       // in faster than this single lane can display them.
       const priority=next && desk.guestStreak>=3 && (r.player.id>0)!==(next.player.id>0);
@@ -170,7 +174,7 @@ function dino(c,p,t,d){
 }
 const toys=[trike,pony,dino,car];
 const trims=['#c7882e','#cc7764','#4b9a75','#d8654c'];
-function label(c,p,x,kind){
+function label(c,p,x,kind,found){
   // Plate widths are smaller than the 136px spacing. Move only the edge
   // plates inward and fade the complete name, never a clipped substring.
   const a=clamp(Math.min(x-48,492-x)/17);
@@ -180,7 +184,7 @@ function label(c,p,x,kind){
   const center=clamp(x,w/2+3,537-w/2),bottom=713;
   c.save();c.globalAlpha*=a;
   box(c,center-w/2,bottom-h+1.5,w,h,8,'#9c62375c');
-  box(c,center-w/2,bottom-h,w,h,8,'#fffef6',trims[kind],1.55);
+  box(c,center-w/2,bottom-h,w,h,8,found?'#ffeb81':'#fffef6',found?'#ae681c':trims[kind],found?2.4:1.55);
   const ptr=clamp(x,center-w/2+12,center+w/2-12);
   at(c,ptr,bottom);
   paint(c,'M-5 -.7L0 4L5 -.7','#fffef6',trims[kind],1.45);
@@ -209,7 +213,7 @@ export function drawRoomRides(c,s,t){
     line(c,'M-53 -12H-46M-57 -19H-49','#fffef0d9',2);
     toys[kind](c,p,phase,d);
     c.restore();
-    label(c,p,x,kind);
+    label(c,p,x,kind,s.hosted&&s.lobby.locateId===p.id&&s.lobby.locateUntil>t);
   }
   c.restore();
 }

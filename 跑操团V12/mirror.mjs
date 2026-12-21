@@ -1,13 +1,14 @@
 // This process owns its own media encoder, never a second game or message
 // reader. Only GETs to the original local stage are possible. Do not forward
 // request headers, user-controlled URLs, commands or media sessions.
+import {releaseId} from './release.mjs';
 const origin='http://127.0.0.1:8799';
 const counters=['count','total','waiting','hearts','glasses','room','reader','votes',
   'commentary','lastAction','allowChatJoin','carryPlayers'];
-const validStage=s=>s?.app==='yierbubu-message-stage' && s.preview===false && !s.mirror &&
+const validStage=s=>s?.app==='yierbubu-message-stage' && s.release===releaseId && typeof s.director?.ready==='boolean' && s.preview===false && !s.mirror &&
   s.ready===true && Number.isInteger(s.encoder) && s.encoder>0 &&
   Number.isFinite(s.ageMs) && s.ageMs>=0 && s.ageMs<1800;
-const validFrame=f=>f && f.demo===false && f.source && !f.source.preview &&
+const validFrame=f=>f && f.hosted===true && typeof f.host?.ready==='boolean' && f.demo===false && f.source && !f.source.preview &&
   typeof f.source.connected==='boolean' && Array.isArray(f.players) &&
   Number.isFinite(f.now) && Number.isSafeInteger(f.round) &&
   ['lobby','race','photo'].includes(f.phase) && (f.phase!=='lobby'||!!f.lobby?.activity) &&

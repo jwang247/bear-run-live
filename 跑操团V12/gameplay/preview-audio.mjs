@@ -30,7 +30,7 @@ export function previewAudio(button,onListening=()=>{}) {
   }
   function current(trial,entry){
     return session===trial && trial.line===entry && trial.ready && !button.hidden &&
-      latest?.source?.preview && latest.source.connected && !latest.paused &&
+      latest?.source?.preview && latest.source.connected && !latest.paused && !latest.host?.mic &&
       latest.commentary?.seq===entry.seq && latest.commentary.hasAudio && scene(latest)===entry.scene;
   }
   function offer(trial,entry){
@@ -70,7 +70,7 @@ export function previewAudio(button,onListening=()=>{}) {
       if(trial.line.offered)trial.audio.dialogue.cancelLive();
       trial.line=null;
     }
-    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused)return;
+    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused||s.host?.mic)return;
     if(!trial.line){
       if(line.seq<=trial.lastSeq)return;
       trial.lastSeq=line.seq;
@@ -116,9 +116,10 @@ export function previewAudio(button,onListening=()=>{}) {
         if(!response.ok)throw new Error('missing clip');
         return ctx.decodeAudioData(await response.arrayBuffer());
       }
+      const hosted=!!latest?.hosted;
       const [lines,missing]=await Promise.all([
-        clip('/dialogue.wav'),
-        audio.load({recording,signal:trial.abort.signal}),
+        hosted?null:clip('/dialogue.wav'),
+        audio.load({recording,signal:trial.abort.signal,hosted}),
       ]);
       if(session!==trial)return;
       if(!latest?.source?.preview||button.hidden){stop();return}

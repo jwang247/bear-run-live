@@ -1,3 +1,4 @@
+import {ready,showGifts,hostBanners,commandBoard,photoResult,waterCup} from './host-display.mjs';
 import {venueFor,venues} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
@@ -115,31 +116,30 @@ export function racePrompt(s,t){
 const menuItems=['heart','love','swan','flowers','hug','water','emperor','tycoon','beer','candy','rose','popper']
   .map(key=>gifts.find(g=>g.icon===key));
 const menuColors=['#ffdee8','#ffefc9','#eaf3ff','#ffe7ed','#ffe5ee','#daf5ff','#ffebd6','#eee8ff','#fff1d4','#f4e9ff','#ffe9e5','#e2f6e5'];
-export function menu(c,s,t) {
-  if(s.source?.connected!==true) {
-    box(c,156,328,228,50,24,'#fff1df','#a65a35',1.8,3);
-    text(c,'互动未接通，请勿送礼',270,353,19,214,'#873f25',800);
-    box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
-    drawBear(c,227,540,74,{pose:'run',white:true,time:t,strideTime:t});
-    drawBear(c,313,540,74,{pose:'run',time:t,strideTime:t,dir:-1});
-    text(c,'等待直播间互动接入',270,627,21,213,'#735b42',800);
-    return;
-  }
-  const latest=s.feed[0],active=latest&&t<latest.until;
+function invitation(s,t){
+  const pending=(s.invites||[]).filter(invite=>invite.until>t);
+  if(!pending.length)return;
+  const waiting=pending[Math.floor(t/4)%pending.length];
+  const from=s.players.find(p=>p.id===waiting.from);
+  const to=s.players.find(p=>p.id===waiting.to);
+  if(!from||!to)return;
+  const multiple=pending.filter(v=>v.to===to.id).length>1;
+  return {
+    title:from.name+' 邀请 '+to.name,
+    action:'回「'+(multiple?'同意@'+from.name:'同意')+'」牵手 · '+Math.ceil(waiting.until-t)+'秒'
+  };
+}
+function raceMessage(c,s,t){
+  const latest=s.feed?.[0],active=latest&&t<latest.until;
   // A browser refresh can load these assets before the old server restarts.
   const hints=hintsFor(s.liveReplies===undefined ? [] : s.players);
-  const pending=(s.invites||[]).filter(invite=>invite.until>t);
-  const waiting=pending[Math.floor(t/4)%Math.max(1,pending.length)];
-  const from=waiting&&s.players.find(p=>p.id===waiting.from);
-  const to=waiting&&s.players.find(p=>p.id===waiting.to);
-  const invite=!active&&from&&to, hot=active||invite;
+  const invite=!active&&invitation(s,t),hot=active||invite;
   const title=active?latest.message:hints[Math.floor(t/6)%hints.length];
   const prompt=!hot && racePrompt(s,t);
   box(c,156,328,228,50,24,hot?'#fff1aa':'#f5ffe3',hot?'#eea039':'#526128',1.8,3);
   if(invite){
-    const multiple=pending.filter(v=>v.to===to.id).length>1;
-    text(c,from.name+' 邀请 '+to.name,270,342,16,215,'#783914',800);
-    text(c,'回「'+(multiple?'同意@'+from.name:'同意')+'」牵手 · '+Math.ceil(waiting.until-t)+'秒',270,363,16,215,'#932c4a');
+    text(c,invite.title,270,342,16,215,'#783914',800);
+    text(c,invite.action,270,363,16,215,'#932c4a');
   }else if(prompt){
     text(c,prompt[0],270,342,17,211,forest);
     text(c,prompt[1],270,363,17,211,'#aa3755',900);
@@ -152,6 +152,22 @@ export function menu(c,s,t) {
     text(c,first+'，',270,342,17,212,forest);
     text(c,second,270,363,17,216,'#aa3755',900);
   }else drawName(c,fitName(c,title,214,18,2,42),270,353,active?'#783914':forest);
+}
+
+export function menu(c,s,t) {
+  if(s.hosted){
+    if(!ready(s))return hostBanners(c,s,t);
+    hostBanners(c,s,t,invitation(s,t));
+    if(!showGifts(s))return commandBoard(c,s);
+  }else if(s.source?.connected!==true){
+    box(c,156,328,228,50,24,'#fff1df','#a65a35',1.8,3);
+    text(c,'互动未接通，请勿送礼',270,353,19,214,'#873f25',800);
+    box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
+    drawBear(c,227,540,74,{pose:'run',white:true,time:t,strideTime:t});
+    drawBear(c,313,540,74,{pose:'run',time:t,strideTime:t,dir:-1});
+    text(c,'等待直播间互动接入',270,627,21,213,'#735b42',800);
+    return;
+  }else raceMessage(c,s,t);
   // Keep every gift visible on the infield. The two hand-holding gifts
   // share one row, as do the two one-minute rides.
   box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
@@ -166,7 +182,7 @@ export function menu(c,s,t) {
     icon(c,key,x+15,y,key==='water'?28:23);
     const tx=x+32, isHeart=key==='heart';
     text(c,gift,tx,y-8,11.5,79,isHeart?'#a6395d':'#765d49',500,'left');
-    text(c,action,tx,y+7.5,action.length>5?13:13.5,79,isHeart?'#ab2450':'#214833',600,'left');
+    text(c,s.hosted&&isHeart?'入队或打卡':action,tx,y+7.5,action.length>5?13:13.5,79,isHeart?'#ab2450':'#214833',600,'left');
   });
 }
 
@@ -199,7 +215,7 @@ function skyIcon(c,key,x,y) {
 // A small, quiet weather strip below the outer lane, in screen space.
 // It stays outside the track and never replaces a player's event or a gift.
 export function forecast(c,s) {
-  if(!s.source?.connected)return;
+  if(!s.source?.connected||s.hosted&&!ready(s))return;
   c.save();
   box(c,87,810,366,28,13,'#fffdf0dd','#ffffff7d',.9,1);
   text(c,'弹幕换天气 · 3人同选',161,824,12.6,135,'#3a5247',700);
@@ -299,6 +315,11 @@ export function cast(s,front,t,slots,order) {
     let pose=freeze?'stand':'run', size=dressed ? 32 : 35, progress=0;
     if (p.pacer || isLeader) size+=10;
     const high=p.highlight>t;
+    // Follow the selected runner in place. Moving the full camera loses the
+    // opposite edge of the track on a 9:20 screen.
+    if(s.hosted&&high&&!p.companion&&!p.pacer&&p.joined+1<t){
+      size+=9*ease((p.highlight-t)/.45)*ease((t-p.joined-1)/.45);
+    }
     if (p.giant>t) {
       const u=ease((p.giant-t)/.5);
       size=mix(size,3*(dressed ? 34 : 38),u);
@@ -363,7 +384,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   }
   group.sort((a,b)=>Number(!!a.vortex)-Number(!!b.vortex)||Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
   const tags=[],obstacles=[
-    {x:midX,y:353,w:234,h:46},{x:midX,y:572.5,w:244,h:251},
+    {x:midX,y:353,w:234,h:52,weight:18},{x:midX,y:572.5,w:244,h:251,weight:8},
     {x:coachX,y:teacherY+7,w:62,h:62}
   ];
   for (const a of group) {
@@ -384,6 +405,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
       paired:!!p.mate,costume,weather:s.weather});
     if(a.tilt)c.restore();
+    if(s.hosted && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='sleep') text(c,'Z z',x+17,y-30+Math.sin(t*5)*3,17,40,'#36253e');
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
     if(a.vortex) windColumn(c,a,true,crowded);
@@ -406,7 +428,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   drawBadges(c,tags,obstacles);
 }
 
-export function portrait(album) {
+export function portrait(album,hosted=false) {
   const c=layer();
   const {players,round}=album;
   c.fillStyle=grad(c,0,H,'#85d4fd','#fdfbdd','#ceec76','#9fd44e'); c.fillRect(0,0,W,H);
@@ -418,10 +440,13 @@ export function portrait(album) {
       (album.jumps?'  ·  跳跃 '+album.jumps+' 次':album.weatherPicks?'  ·  选天气 '+album.weatherPicks+' 次':'') :
     '第 '+round+' 场    /    '+players.length+' 位小伙伴';
   text(c,recap,270,162,19,420,'#718056');
-  const cols=Math.min(7,Math.max(2,Math.ceil(Math.sqrt(players.length*.88))));
+  // Give a first-time or small team a proper close-up without inserting
+  // extra runners into the real participants' graduation picture.
+  const small=hosted&&players.length<=4;
+  const cols=small&&players.length===1?1:Math.min(7,Math.max(2,Math.ceil(Math.sqrt(players.length*.88))));
   const rows=Math.ceil(players.length/cols);
-  const cw=448/cols,rh=Math.min(175,520/Math.max(1,rows));
-  const names=players.map(p=>fitName(c,p.name,cw-6,14,4,Math.min(46,rh*.49)));
+  const cw=448/cols,rh=Math.min(small?346:175,520/Math.max(1,rows));
+  const names=players.map(p=>fitName(c,p.name,cw-6,small?20:14,4,Math.min(small?60:46,rh*.49)));
   const caption=Math.max(15,...names.map(n=>n.height));
   const h=Math.min(cw*.8,rh*.63,rh-caption-5);
   players.forEach((p,i)=>{
@@ -435,7 +460,7 @@ export function portrait(album) {
     drawBear(c,345,444,171,{pose:'photo',white:true,dir:-1,time:2.6});
   }
 
-  text(c,'今天也一起跑过啦！',270,822,22,360,forest);
+  if(!hosted)text(c,'今天也一起跑过啦！',270,822,22,360,forest);
   const random=seeded(round);
   for(let i=0;i<55;i++) {
     const x=random()*W,y=random()*H;
@@ -483,8 +508,10 @@ export function renderer(canvas) {
       card=surface.getContext('2d');
       card.setTransform(2,0,0,2,-280,-636);
     }
-    const msg=s.feed[0];
-    const key=(msg && t<msg.until?'msg:'+msg.message:s.invites?.length
+    const msg=s.feed?.[0],h=s.host;
+    const hostKey=s.hosted?[h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,
+      h?.poll?.slow,h?.poll?.normal,h?.poll?.fast,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
+    const key=hostKey+(!s.hosted && msg && t<msg.until?'msg:'+msg.message:s.invites?.length
       ? 'invite:'+Math.floor(t/4)+':'+s.invites.map(v=>[v.from,v.to,Math.ceil(v.until-t)].join('/')).join(',')
       : [Math.floor(t/6),Math.floor(s.elapsed/6),s.liveReplies,s.players.length,s.players.some(p=>p.mate)].join('/'));
     if (key!==cardKey) {
@@ -510,20 +537,24 @@ export function renderer(canvas) {
       return;
     }
     if(s.photoUntil>s.now && s.album) {
-      if(lastPhoto!==s.album.round) {photoImage=portrait(s.album);lastPhoto=s.album.round;}
+      if(lastPhoto!==s.album.round) {photoImage=portrait(s.album,s.hosted);lastPhoto=s.album.round;}
       paintAlbum(c,photoImage);
       paintShade(c,'photo');
       c.save();playSpace(c,photoCam);
-      if(!s.photoCaption)box(c,76,751,388,43,18,s.source?.connected?'#e1f2c8':'#fff1df');
-      const join=s.waiting?'已登记 '+s.waiting+' 人 · 下一场出发':'合照时间 · 可以截图留念啦';
-      if(!s.photoCaption)text(c,s.source?.connected?join:'互动未接通，请勿送礼',270,773,18,358,forest);
-      text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅集合',270,860,17,390,forest);
+      if(s.hosted){
+        photoResult(c,s,t);
+      }else{
+        if(!s.photoCaption)box(c,76,751,388,43,18,s.source?.connected?'#e1f2c8':'#fff1df');
+        const join=s.waiting?'已登记 '+s.waiting+' 人 · 下一场出发':'合照时间 · 可以截图留念啦';
+        if(!s.photoCaption)text(c,s.source?.connected?join:'互动未接通，请勿送礼',270,773,18,358,forest);
+        text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅集合',270,860,17,390,forest);
+      }
       c.restore();
-      if(t-s.album.at<.35) {
+      if((!s.hosted||ready(s))&&t-s.album.at<.35) {
         c.fillStyle='rgba(255,255,255,'+clamp(1-(t-s.album.at)/.35)+')'; c.fillRect(0,0,W,H);
       }
       liveNotice(c,s);
-      text(c,'AI 辅助解说',421,828,13,120,forest,700);
+      if(!s.hosted)text(c,'AI 辅助解说',421,828,13,120,forest,700);
       return;
     }
     const v=venueFor(s.venue);
@@ -533,15 +564,15 @@ export function renderer(canvas) {
     (winter(v.key)?winterMotion:summerMotion)(c,v.key,t);c.restore();
     weather(c,s.weather,t,v.key);
     paintShade(c,v.key);
-    const travel=s.distance+Math.max(0,t-Math.max(s.frozenUntil,s.now))/LAP;
+    const travel=s.distance+Math.max(0,t-Math.max(s.frozenUntil,s.now))/LAP*(s.host?.paceFactor??1);
     c.save();playSpace(c);
     drawMenu(s,t);
     drawTeam(c,s,t,s.front+travel-s.distance,slots,paintRunner);
     c.restore();
     header(c,s,travel,t);
     liveNotice(c,s);
-    if(s.source){forecast(c,s);disclosure(c);}
-    if (s.paused) {
+    if(s.source){forecast(c,s);if(!s.hosted)disclosure(c);}
+    if (s.paused&&!s.hosted) {
       box(c,176,220,188,34,17,'#233e32eb');
       text(c,'跑操已暂停',270,237,19,146,'#fff');
     }

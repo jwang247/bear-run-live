@@ -52,6 +52,15 @@ function setup(){
   };
   return {d,g,ctx,starts,stops,volume,tick};
 }
+test('旧版客厅揭晓时只清理已结束的字幕尾帧，不打断已播完的声源',()=>{
+  const {d,g,ctx,tick,stops}=setup();
+  tick();tick(2.3);
+  ctx.currentTime=d.active.end+.04;
+  g.lobby.activity.done=true;
+  tick();
+  assert.equal(stops.length,0);
+  assert.equal(d.caption(),null);
+});
 test('三分钟客厅持续对白，短句衔接揭晓，逐句动作、不抢转场',()=>{
   for(let trial=0;trial<6;trial++){
     const {d,g,starts,stops,tick}=setup();
