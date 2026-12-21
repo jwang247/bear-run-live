@@ -54,10 +54,8 @@ body.phoneView #field{width:min(43vh,89vw);height:auto;aspect-ratio:1206 / 2622;
 #framing{padding:6px 10px;border-radius:8px;font-size:13px;color:#d8fbe4;background:#29543f;border:1px solid #73a68b}
 #framingHint{margin-left:8px;display:inline}
 #macDesk button{padding:6px 10px;font-size:13px;border-radius:8px}
-#macDesk small,#macDesk details,#macDesk .bar+.bar{margin-top:8px}
-#macDesk summary{cursor:pointer;font-size:13px;color:#ffdf99}
+#macDesk small,#macDesk small+.bar{margin-top:8px}
 #macDesk label{font-size:13px;gap:4px}#macDesk input{min-width:0}
-#macDesk details .bar{margin-top:8px}
 html[data-window] body {display:block;padding:0;overflow:hidden;background:#11231e;cursor:none}
 html[data-window] .desk {display:none!important}
 html[data-window] body #field {display:block;width:100vw;height:100vh;aspect-ratio:9/16;object-fit:contain;border-radius:0}
@@ -222,14 +220,12 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 <div id="localLine" hidden></div>
 <button id="start" disabled hidden>启动本机视频源</button><button id="standby" hidden>预备接替视频源</button><output id="status">正在连接游戏</output>
 <div id="macDesk" class="music" hidden>
-  <div class="bar"><b>Mac 素材</b><button id="copySource">复制视频地址</button></div>
+  <div class="bar"><b>直播伴侣素材</b><button id="copySource">复制视频地址</button></div>
   <input id="copyAddress" aria-label="手动复制本机视频地址" readonly hidden>
   <small id="macTip"></small>
-  <details><summary>找不到「在线视频」</summary>
-    <small>启动视频源后，捕获单独的竖屏窗口，裁去边框。要采集 Chrome 声音，请开启窗口声音，避免重复采集。</small>
-    <div class="bar"><button id="openScreen" disabled>打开纯画面</button>
-      <label><input id="monitorSound" type="checkbox">窗口声音</label></div>
-  </details>
+  <div class="bar"><button id="openScreen" disabled>打开纯画面</button>
+    <label><input id="monitorSound" type="checkbox" disabled>窗口声音</label></div>
+  <small id="screenTip">采集「一二布布 · 竖屏画面」并裁去浏览器顶栏。开启窗口声音会在本机播放，使用在线视频时请关闭。</small>
 </div>
 <div class="music" id="replyPanel">
   <div class="bar"><label for="reply">互动解说</label></div>
@@ -442,11 +438,26 @@ async function roomCommand(kind){
 }
 for(const b of document.querySelectorAll('[data-room]'))b.onclick=()=>void roomCommand(b.dataset.room);
 const isMac=document.documentElement.hasAttribute('data-mac');
-let screenWindow, screenVideo;
+let screenWindow, screenVideo, monitorGain;
+// Keep the popup muted. Chrome can pause background video when it becomes audible.
+// Monitor the same mix as the encoder without changing its output or timing.
+function prepareMonitor(audioContext,meter){
+  monitorGain=audioContext.createGain();
+  monitorGain.gain.value=0;
+  meter.connect(monitorGain);
+  monitorGain.connect(audioContext.destination);
+}
+function releaseMonitor(){
+  monitorGain?.disconnect();
+  monitorGain=null;
+}
 function closeScreen(){
-  if(screenWindow && !screenWindow.closed)screenWindow.close();
+  const popup=screenWindow;
   screenWindow=screenVideo=null;
+  if(monitorGain)monitorGain.gain.value=0;
   el('monitorSound').checked=false;
+  el('monitorSound').disabled=true;
+  if(popup && !popup.closed)popup.close();
 }
 el('copySource').onclick=async()=>{
   const address=el('copyAddress');
@@ -462,23 +473,42 @@ el('copySource').onclick=async()=>{
     address.select();
   }
 };
+function playScreen(){
+  const video=screenVideo;
+  video.play().catch(()=>{
+    if(screenVideo===video)el('screenTip').textContent='纯画面暂停，请点「恢复纯画面」重试。';
+  });
+}
 el('openScreen').onclick=()=>{
   if(!recorder)return;
-  if(screenWindow && !screenWindow.closed){screenWindow.focus();return;}
-  screenWindow=window.open('','_blank','popup,width=405,height=720');
-  if(!screenWindow){status.value='请允许控制台打开纯画面窗口';return;}
+  if(screenWindow && !screenWindow.closed){
+    screenWindow.focus();
+    if(screenVideo?.paused)playScreen();
+    return;
+  }
+  if(screenWindow)closeScreen();
+  // Size the content in CSS pixels, leaving room for the browser's title bar.
+  const scale=Math.min(1/(window.devicePixelRatio||1),(screen.availHeight-100)/1920,(screen.availWidth-32)/1080);
+  const width=Math.round(1080*scale),height=Math.round(1920*scale);
+  screenWindow=window.open('','_blank','popup,width='+width+',height='+height+',left=12,top=8');
+  if(!screenWindow){el('screenTip').textContent='请允许控制台打开纯画面窗口';return;}
+  const popup=screenWindow;
+  popup.addEventListener('pagehide',()=>{if(screenWindow===popup)closeScreen();},{once:true});
   const doc=screenWindow.document;
   doc.title='一二布布 · 竖屏画面';
-  doc.body.style.cssText='margin:0;background:black;overflow:hidden';
+  doc.body.style.cssText='margin:0;background:black;overflow:hidden;cursor:none';
   screenVideo=doc.createElement('video');
   screenVideo.style.cssText='width:100vw;height:100vh;display:block;object-fit:contain';
-  screenVideo.muted=!el('monitorSound').checked;
+  screenVideo.muted=true;
   screenVideo.playsInline=true;
   screenVideo.srcObject=recorder.stream;
   doc.body.replaceChildren(screenVideo);
-  screenVideo.play().catch(()=>status.value='纯画面无法播放，请重新打开。');
+  el('monitorSound').disabled=!monitorGain;
+  playScreen();
 };
-el('monitorSound').onchange=e=>{if(screenVideo)screenVideo.muted=!e.target.checked;};
+el('monitorSound').onchange=e=>{
+  if(monitorGain)monitorGain.gain.value=screenWindow&&!screenWindow.closed&&e.target.checked?1:0;
+};
 window.addEventListener('pagehide',closeScreen);
 function controls(){
   el('standby').hidden=location.hash!=='#standby'||!mirrored||!inUse||starting||!!recorder||
@@ -529,9 +559,15 @@ async function updateRelay(){
     const data=await (await fetch('/status')).json();
     if(savingReply||revision!==replyRevision)return;
     mirrored=!!data.mirror;
-    coach.status(data);
+    const screenOpen=!!screenWindow&&!screenWindow.closed&&!!screenVideo&&!screenVideo.paused;
+    coach.status({...data,screenOpen});
     windowMode=nativeWindow||!!data.windowMode;
-    el('macDesk').hidden=!isMac||data.preview||windowMode;
+    el('macDesk').hidden=data.preview||windowMode;
+    if(!data.preview&&!windowMode){
+      if(screenWindow?.closed)closeScreen();
+      el('openScreen').textContent=screenOpen?'显示纯画面':screenWindow?'恢复纯画面':'打开纯画面';
+      el('macTip').hidden=!isMac;
+    }
     if(windowMode){
       start.hidden=true;
       for(const item of document.querySelectorAll('.desk>.music'))item.hidden=item.id!=='replyPanel';
@@ -580,6 +616,7 @@ async function updateRelay(){
     connection.textContent=data.encoder&&(!Number.isFinite(data.encodedAgeMs)||!outputFresh(0,data.encodedAgeMs))?'等待本机编码器输出新的视频帧':data.ready?
       (data.activeClients?'本机视频流 · '+data.activeClients+' 个接收端':'本机视频流暂无接收端，请核对伴侣')+' · 数据延迟 '+data.ageMs+' 毫秒':
       data.encoderWarning || '等待本机视频流';
+    if(screenOpen&&data.ready)connection.textContent='竖屏窗口已打开 · 请在伴侣核对画面和声音 · 在线视频接收端 '+data.activeClients+' 个';
     if(windowMode)connection.textContent='Mac 独立窗口 · 无需添加在线视频';
     if(inUse) connection.textContent='本机视频源已由另一个页面启动，请保留原页面。';
   } catch {connection.textContent='本机视频源未连接';}
@@ -750,6 +787,7 @@ async function begin(id,standby=false){
   const destination=nativeWindow?ctx.destination:ctx.createMediaStreamDestination();
   const meter=ctx.createAnalyser();
   meter.connect(destination);
+  if(!nativeWindow)prepareMonitor(ctx,meter);
   const buffer=new Float32Array(meter.fftSize);
   const audio=new RunAudio(ctx,meter);
   await audio.load({recording:true});
@@ -869,6 +907,7 @@ async function begin(id,standby=false){
 }
 function stop(message) {
   closeScreen();
+  releaseMonitor();
   discardReply();
   releaseFrameClock();
   if(recorder && recorder.state!=='inactive') recorder.stop();

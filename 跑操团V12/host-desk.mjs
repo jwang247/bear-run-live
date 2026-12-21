@@ -101,7 +101,7 @@ export function hostDesk(refresh){
     el('hostState').textContent=reasons[h.reason]||'准备中';
     const safe=el('safetyHint');
     safe.hidden=simulated||closed;
-    const noClient=!info.windowMode&&info.ready&&info.activeClients===0;
+    const noClient=!info.windowMode&&!info.screenOpen&&info.ready&&info.activeClients===0;
     const stopped=!live&&h.reason!=='waiting';
     safe.dataset.alert=String(stopped||noClient);
     safe.textContent=stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
