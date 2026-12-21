@@ -14,8 +14,8 @@ const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
 const spectating='仅观赛 · 未开放入队';
 const acceptsGifts=s=>ready(s)&&s.host.gifts===true&&!s.host.reviewGifts;
-export const giftsActive=s=>acceptsGifts(s) &&
-  s.players.length<LIMIT && !nextOnly(s) && !noSeats(s) && s.giftWindow!=='mixed';
+const canJoin=s=>acceptsGifts(s) && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s);
+export const giftsActive=s=>canJoin(s) && s.giftWindow!=='mixed';
 function reminder(s){
   if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
   if(noSeats(s))return '下场已满，暂勿送礼';
@@ -69,8 +69,11 @@ export function signUp(s){
   return '任意礼物都可以加入跑操哦！';
 }
 
-const quickHints=['队员发「我在」查位置','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
-const spectatorHints=['发「跳」让小熊起跳','发「累了」给布布递水','发「找找」找图标','发「一二加油」点亮爱心'];
+const defaultHints=[
+  ['发「找我」','点亮自己的小熊吧～'],
+  ['发「小熊跳一下」','随机一只小熊跳起来～'],
+  ['双击屏幕点赞','和大家一起玩吧！'],
+];
 export const activityCue=s=>ready(s)&&!s.host.poll&&!s.host.reviewGifts?s.activity:null;
 export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
 // The roster is always on the infield. Only its status changes. A live
@@ -103,15 +106,13 @@ export function hostBanners(c,s,t){
   }else if(cue?.title&&cue.hint){
     text(c,cue.title,270,342,18,217,green,900);
     text(c,cue.hint,270,364,16.8,217,red,900);
-  }else if(atStart(s)&&giftsActive(s)){
-    text(c,'任意礼物都可以',270,342,19,217,green,900);
-    text(c,'加入跑操哦！',270,364,20,217,red,900);
+  }else if(canJoin(s)){
+    const [title,hint]=defaultHints[Math.floor(t/5)%defaultHints.length];
+    text(c,title,270,342,19,217,green,900);
+    text(c,hint,270,364,19,217,red,900);
   }else{
-    text(c,signUp(s),270,342,giftsActive(s)?16.5:19.2,217,red,900);
-    const hint=atStart(s)?'热身结束自动开跑':
-      !s.players.length&&!s.host.reviewGifts&&!nextOnly(s)&&!noSeats(s)?spectatorHints[Math.floor(t/5)%spectatorHints.length]:
-      giftsActive(s)?quickHints[Math.floor(t/5)%quickHints.length]:
-      '弹幕可换天气';
+    text(c,signUp(s),270,342,19.2,217,red,900);
+    const hint=atStart(s)?'热身结束自动开跑':'弹幕可换天气';
     text(c,hint,270,364,16.8,215,green);
   }
   const chips=atStart(s)?[[193,'起跑线'],[347,'热身中']]:

@@ -80,7 +80,7 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
   assert.doesNotMatch(board(s).text,/距离开跑|热身中/);
   assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|等待发令|马上出发|05:00|第 1 圈/);
   assert.equal(capture(c=>forecast(c,s)).text,'');
-  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/任意礼物都可以加入跑操哦！/);
+  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/发「找我」点亮自己的小熊吧～/);
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));
   assert.doesNotMatch(title(s),/客厅/);
@@ -129,10 +129,10 @@ test('中央十二种礼物全程固定，候跑、投票、礼物关闭、核�
       }
     }
   }
-  assert.match(board(s).text,/任意礼物都可以加入跑操哦！/);
+  assert.match(board(s).text,/发「小熊跳一下」随机一只小熊跳起来～/);
   assert.match(result(s).text,/今天也一起跑过啦！.*6 秒后回起跑线/);
   assert.doesNotMatch(result(s).text,/礼物排下场|暂勿送礼|入队已结束|系统陪跑/);
-  assert.match(board({...s,source:{connected:true,preview:true}}).text,/任意礼物都可以加入跑操哦！/);
+  assert.match(board({...s,source:{connected:true,preview:true}}).text,/发「小熊跳一下」随机一只小熊跳起来～/);
   const full={...s,players:Array(LIMIT).fill(s.players[0])};
   assert.equal(giftsActive(full),false);
   assert.deepEqual(fixedList(board(full)),positions);
@@ -389,7 +389,24 @@ test('正式画面直接标明五只陪跑熊的身份，昵称碰撞只改系�
 });
 
 const seek={kind:'seek',title:'找一找，谁带着小星星？',hint:'发「一二」或「布布」',target:-1,mark:'star',age:1};
-test('互动复用气泡，礼物回执、投票、警告优先，固定礼物表和原有入队说明不丢失',()=>{
+test('热身和跑操的默认气泡只轮播三句，每五秒切换，人数和长特效排队不影响文案',()=>{
+  const s=state();
+  s.host.gifts=true;
+  const hints=['发「找我」点亮自己的小熊吧～','发「小熊跳一下」随机一只小熊跳起来～','双击屏幕点赞和大家一起玩吧！'];
+  for(const phase of [s,race(s),{...race(s),giftWindow:'mixed'}]){
+    for(const players of [[],s.players]){
+      for(const [t,i] of [[0,0],[4.99,0],[5,1],[9.99,1],[10,2],[14.99,2],[15,0]]){
+        const frame=capture(c=>menu(c,{...phase,players},t));
+        const bubble=frame.labels.filter(l=>l.y>=327&&l.y<=378);
+        assert.equal(bubble.length,2);
+        assert.equal(bubble.map(l=>l.label).join(''),hints[i]);
+        inFrame(frame,phone);
+      }
+    }
+  }
+});
+
+test('互动复用气泡，礼物回执、投票、警告优先，固定礼物表不移动',()=>{
   const s=state();
   s.host.gifts=true;
   const slots=fixedList(board(s));
@@ -397,7 +414,7 @@ test('互动复用气泡，礼物回执、投票、警告优先，固定礼物�
     const active={...s,activity:seek};
     assert.ok(show(active).text.includes(seek.title+seek.hint));
     assert.deepEqual(fixedList(show(active)),slots);
-    assert.match(show(s).text,/任意礼物都可以加入跑操哦！/);
+    assert.doesNotMatch(show(s).text,/任意礼物都可以|加入跑操哦/);
     for(const [flags,priority] of [[{feedback:{text:'小树入队啦',kind:'gift'}},'小树入队啦'],
       [{poll:{}},'下一段怎么跑'],[{reviewGifts:true},'礼物记录不清'],[{ready:false},'暂勿送礼']]){
       const frame=show({...active,host:{...s.host,...flags}});
@@ -406,12 +423,9 @@ test('互动复用气泡，礼物回执、投票、警告优先，固定礼物�
       assert.deepEqual(fixedList(frame),slots);
     }
   }
-  for(const gifts of [true,false]){
-    const solo={...race(s),players:[],host:{...s.host,gifts}};
-    const loop=[0,5,10,15].map(t=>capture(c=>menu(c,solo,t)).text).join('');
-    assert.match(loop,/发「跳」/);
-    assert.doesNotMatch(loop,/查位置|我在/);
-  }
+  const closed={...race(s),players:[],host:{...s.host,gifts:false}};
+  assert.match(board(closed).text,/仅观赛 · 未开放入队/);
+  assert.doesNotMatch(board(closed).text,/发「跳」|查位置|我在/);
 });
 
 test('无人入队的热身与开跑都可递水，寻物图标跟随两只领队，长屏不裁切',()=>{
