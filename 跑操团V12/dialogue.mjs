@@ -96,7 +96,7 @@ export class Dialogue {
   }
   offerLive({speaker,text,buffer,kind,seconds,fact,thanks,welcome,room=false}={}){
     const now=this.ctx.currentTime, window=this.liveWindow;
-    if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') || (room && kind!=='local') ||
+    if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') || (room && kind!=='local' && !window?.singleChat) ||
        !window || now-window.at>1.2 || (this.ctx.state && this.ctx.state!=='running') ||
        !['一二','布布'].includes(speaker) || !['ai','local'].includes(kind) ||
        typeof text!=='string' || !text.trim() || text.length>48) return false;
@@ -285,7 +285,7 @@ export class Dialogue {
       const lobby=this.audio.mode==='lobby';
       if(!lobby && this.audio.mode!=='run'){this.reset();return;}
       const end=at+(lobby ? 30 : ROUND-s.elapsed-.16);
-      this.liveWindow={at,voiceEnd:end,roundEnd:end,
+      this.liveWindow={at,voiceEnd:end,roundEnd:end,singleChat:!!s.trackOnly,
         seconds:Math.max(0,Math.ceil(ROUND-s.elapsed)),count:s.players.length,
         lap:Math.floor(s.distance)+1,jumps:s.jumpsThisRound??0};
       return;

@@ -128,7 +128,8 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
   if(preview && (localPanel || upstream))throw Error('试玩与正式数据不能混用');
   const follower=mirror?createMirror(mirrorFetch,clock):null;
-  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,true);
+  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,true,
+    localPanel?(...args)=>narrator.single(...args):undefined);
   const { game: team, summary } = interactions??{};
   const previewBeat=()=>{if(preview)interactions.heartbeatUpdate({connected:true});};
   let testId=0;
@@ -144,6 +145,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   let encoderWarning = '';
   let telemetry = {};
   let initialPacket = false;
+  let windowSpeech='local';
   let clockTimer, encoderTimer;
   // Only a listening preview tab can start speech. No remote API, panel
   // reader or encoder is attached to the preview.
@@ -216,6 +218,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       // while the original reader alone processes events. Never mix two teams.
       const incoming=upstream?.();
       res.write('data: ' + JSON.stringify(incoming?.frame ?? { ...team.snapshot(), source,waiting,
+        ...(windowMode?{singleChat:narrator.mode==='chat'}:{}),
         votes:interactions.votes(),liveReplies:narrator.mode!=='off',commentary:narrator.frame() }) + '\n\n');
       if(!incoming?.frame)interactions.markFrame();
     }
@@ -240,7 +243,8 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     markOutput();
     const mode=url.searchParams.get('reply');
     if(narrator){
-      narrator.setMode(mode==='ai' && localPanel?'ai':mode==='local'||mode==='ai'?'local':'off');
+      const cloud=mode==='chat'||mode==='ai';
+      narrator.setMode(cloud && localPanel?mode:mode==='local'||cloud?'local':'off');
       narrator.voiceGap=url.searchParams.has('gap') ? Math.max(0,Number(url.searchParams.get('gap'))||0) : Infinity;
     }
     telemetry = {
@@ -262,6 +266,15 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       const url = requestUrl(req);
       if(windowMode && ['/stage.flv','/stop','/frame','/scene'].includes(url.pathname))
         throw reject(403,'window_only');
+      if(windowMode && url.pathname==='/window-reply'){
+        requireRenderer(req);
+        if(!desks.size || req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'desk_required');
+        const {mode}=await readJson(req)??{};
+        if(mode!=='local' && mode!=='chat')throw reject(400,'invalid_mode');
+        windowSpeech=mode;
+        narrator.setMode(mode);
+        return send(res,200,{ok:true,mode});
+      }
       if(windowMode && url.pathname==='/window-meter'){
         requireRenderer(req);
         if(!req.headers['user-agent']?.includes('BearStage/1') || !viewers.size)throw reject(403,'player_required');
@@ -269,7 +282,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
           throw reject(400,'invalid_meter');
         markOutput();
-        narrator.setMode('local');
+        narrator.setMode(windowSpeech);
         narrator.voiceGap=Math.min(120,info.gap);
         telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted};
         res.writeHead(204).end();
@@ -366,6 +379,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
         if(player&&desks.size===viewers.size)lastPacket=null;
+        if(windowMode && !desks.size && windowSpeech==='chat'){
+          windowSpeech='local';
+          narrator.setMode('local');
+        }
         director?.guard();
         if(preview && !viewers.size)trialVoice.close();
       });

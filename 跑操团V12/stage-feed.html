@@ -19,6 +19,9 @@ button:disabled{opacity:.52;cursor:default}h2{margin:0 0 6px}p,output{margin:8px
 .desk small{display:block;color:#cbdfd6;line-height:1.6}
 .music+.music{margin-top:10px}#scene{padding:6px 11px;font-size:13px;border-radius:8px}
 #reply{margin-bottom:8px}#replyStatus{margin:6px 0 0}
+#replyPanel:focus-within{border-color:#91e2b2}
+#replyPanel #replyPrivacy{margin-top:5px;color:#ffdfa5}
+#hostPanel #openReply{padding:5px 0;color:#b5f1c8;background:none;text-decoration:underline;text-underline-offset:3px}
 .bar{display:flex;justify-content:space-between;align-items:center}
 @media(min-width:820px){.desk{max-height:94vh;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#486658 transparent}}
 .roomDesk{background:#fff7e5;color:#433126;border:1px solid #f4e7c8;border-radius:19px;padding:18px;margin:14px 0}
@@ -121,7 +124,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.0</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.1</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -145,6 +148,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
       <button data-host="mic" id="hostMic" aria-pressed="false">主持人讲话</button>
     </div>
     <small>讲话时小熊让声，话筒和真人画面请在直播伴侣配置。</small>
+    <button type="button" id="openReply" aria-controls="reply" hidden>互动解说与单句聊天设置</button>
     <div class="row2">
       <button id="hostGifts" data-host="gifts" hidden>开启礼物反馈</button>
       <button id="endHost" data-host="close">结束本机活动</button>
@@ -219,15 +223,17 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
       <label><input id="monitorSound" type="checkbox">窗口声音</label></div>
   </details>
 </div>
-<div class="music">
+<div class="music" id="replyPanel">
   <div class="bar"><label for="reply">互动解说</label><button hidden id="scene" disabled>解说当前跑况</button></div>
-  <select id="reply">
+  <select id="reply" disabled autocomplete="off" aria-describedby="replyHelp replyPrivacy">
     <option value="local">只用本机台词与问答</option>
-    <option value="ai">DeepSeek 辅助解说 + 本机问答</option>
+    <option value="chat">DeepSeek 单句聊天</option>
+    <option value="ai">DeepSeek 解说（仅预设话题）</option>
     <option value="off">关闭语音解说，保留互动回执</option>
   </select>
-  <small id="replyHelp">礼物点名在本机完成。只向模型发送预设话题和场景。人数、圈数和倒计时显示实时字幕。</small>
-  <small id="replyStatus">DeepSeek 按互动触发，不限累计次数，按实际用量计费。</small>
+  <small id="replyHelp">默认使用本机问答。单句聊天每次只回答当前一句，报名、礼物和口令由本机处理。</small>
+  <small id="replyPrivacy">选择单句聊天后，本机会将筛选通过的单条聊天内容发送给 DeepSeek，不附昵称或对话历史。DeepSeek 按用量计费。</small>
+  <small id="replyStatus" role="status">正在读取解说状态…</small>
 </div>
 <div class="music">
   <label for="track">跑操原曲起点</label>
@@ -279,14 +285,61 @@ const dialogueStatus=document.querySelector('#dialogueStatus');
 const reply=document.querySelector('#reply'),scene=document.querySelector('#scene');
 const replyStatus=document.querySelector('#replyStatus');
 const replyHelp=document.querySelector('#replyHelp'),defaultHelp=replyHelp.textContent;
-let previousRelease;
+let previousRelease,replyConfigured=false,savingReply=false,replyRevision=0;
 let lastSeq=0,accepted=0,spoken=0,epoch=0;
-const replyMode=()=>sound?.dialogue?.level?reply.value:'off';
+// The browser encoder starts locally even if the browser restores form
+// values. Only an explicit selection can change what /frame requests.
+let selectedReply='local';
+reply.value=selectedReply;
+const replyMode=()=>!sound?.dialogue?.level?'off':
+  nativeWindow?(state?.singleChat===true?'chat':'local'):selectedReply;
+function acceptsReply(line){
+  const mode=replyMode();
+  return mode!=='off' && (line.kind!=='ai'||mode==='ai'||mode==='chat');
+}
 function discardReply(){
   epoch++;
   sound?.dialogue?.cancelLive();
 }
-reply.onchange=()=>{discardReply();controls();};
+document.getElementById('openReply').onclick=()=>{
+  reply.scrollIntoView({block:'center'});
+  reply.focus({preventScroll:true});
+};
+reply.onchange=async()=>{
+  const mode=reply.value;
+  if(reply.disabled||nativeWindow||mirrored||state?.source?.preview||
+      (windowMode&&!['local','chat'].includes(mode))){
+    reply.value=selectedReply;
+    return;
+  }
+  discardReply();
+  if(!windowMode){
+    selectedReply=mode;
+    controls();
+    return;
+  }
+  // Only the Mac control page can change the independent window's mode.
+  // Its audio renderer reads the confirmed mode from the event stream.
+  savingReply=true;
+  replyRevision++;
+  controls();
+  replyStatus.textContent='正在切换竖屏窗口的解说模式…';
+  try{
+    const response=await fetch('/window-reply',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mode}),signal:AbortSignal.timeout(2500)});
+    const result=await response.json();
+    if(!response.ok||!result.ok||result.mode!==mode)throw Error();
+    selectedReply=mode;
+    replyStatus.textContent=mode==='chat'?'已切换为单句聊天':'已切换为本机问答';
+  }catch{
+    replyStatus.textContent='切换未确认，请核对当前解说模式。';
+  }finally{
+    replyRevision++;
+    savingReply=false;
+    reply.value=selectedReply;
+    controls();
+  }
+};
 scene.onclick=async()=>{
   if(!sourceId||replyMode()==='off')return;
   scene.disabled=true;
@@ -298,7 +351,7 @@ scene.onclick=async()=>{
 };
 async function receiveLine(line){
   if(state?.host?.mic || state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !state.source?.connected ||
-      replyMode()==='off' || (line.kind==='ai' && replyMode()!=='ai'))return;
+      !acceptsReply(line))return;
   lastSeq=line.seq;
   const active=ctx,version=epoch;
   let buffer=null;
@@ -311,7 +364,7 @@ async function receiveLine(line){
     }
   }
   if(active!==ctx || version!==epoch || state.commentary?.seq!==line.seq ||
-      state.host?.mic || state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || replyMode()==='off')return;
+      state.host?.mic || state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
     if(sound.dialogue.liveBusy)spoken++;
@@ -424,7 +477,7 @@ function controls(){
   el('openScreen').disabled=!recorder;
   start.disabled=starting || (!recorder && (!state || inUse));
   track.disabled=volume.disabled=dialogueVolume.disabled=starting || inUse;
-  reply.disabled=mirrored || starting || inUse;
+  reply.disabled=!replyConfigured||savingReply||nativeWindow||mirrored||!!state?.source?.preview||starting||inUse;
   scene.disabled=mirrored||state?.phase!=='race'||!recorder||!state?.source?.connected||replyMode()==='off'||state?.paused||state?.photoUntil>state?.now;
 }
 function musicStatus(){
@@ -458,16 +511,19 @@ volume.oninput=()=>{
 };
 setInterval(musicStatus,1000);
 async function updateRelay(){
+  const revision=replyRevision;
   try {
     const data=await (await fetch('/status')).json();
+    if(savingReply||revision!==replyRevision)return;
     mirrored=!!data.mirror;
     coach.status(data);
     windowMode=nativeWindow||!!data.windowMode;
     el('macDesk').hidden=!isMac||data.preview||windowMode;
     if(windowMode){
       start.hidden=true;
-      for(const item of document.querySelectorAll('.desk>.music'))item.hidden=true;
-      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。仅使用本机解说。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
+      for(const item of document.querySelectorAll('.desk>.music'))item.hidden=item.id!=='replyPanel';
+      for(const option of reply.options)option.hidden=option.disabled=!['local','chat'].includes(option.value);
+      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。解说模式在主持台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
       status.value=data.windowReady?'竖屏输出中 · '+data.fps+' 帧/秒 · 音频峰值 '+data.peak.toFixed(2):'等待竖屏窗口';
     }
     if(isMac&&!data.preview){
@@ -478,24 +534,30 @@ async function updateRelay(){
       el('macTip').textContent=data.director?.input==='manual'?'手动代录，无需面板读取权限。':mirrored?'正在同步原主持台。':data.source?.connected?
         '已定位消息分区，实际互动请在直播间核对。':(help[data.reader?.lastIssue]||'尚未读取到直播伴侣，请检查辅助功能权限和面板布局。');
     }
-    if(mirrored && data.commentary?.mode)reply.value=data.commentary.mode;
+    if(mirrored||windowMode){
+      const mode=data.commentary?.mode;
+      selectedReply=windowMode?(mode==='chat'?'chat':'local'):(mode||'off');
+      reply.value=selectedReply;
+    }
     if(data.release!==previousRelease){
       previousRelease=data.release;
       const version=/^interaction-\d{8}-(\d+\.\d+)$/.exec(data.release)?.[1];
       const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏主持台');
       document.title=heading+' · 现场主持';
       document.querySelector('.desk h2').textContent=heading;
-      replyHelp.textContent=mirrored?'正在同步原主持台的弹幕、礼物和解说，请同时保留原主持台。':version && document.querySelector('.deskVersion').textContent.endsWith('V'+version) ? defaultHelp :
-        '请先停播，重启本机服务以加载当前版本。';
+      replyConfigured=!!version&&document.querySelector('.deskVersion').textContent.endsWith('V'+version);
+      replyHelp.textContent=mirrored?'只读同步原主持台的解说。切换模式请在原主持台操作。':
+        replyConfigured?defaultHelp:'请先停播，重启本机服务以加载当前版本。';
     }
     const c=data.commentary;
     if(c){
       const why={voice:'配音未就绪，使用字幕',invalid:'生成结果未通过校验，已用本机台词',
         key:'密钥不可用，使用本机台词',balance:'余额不足，使用本机台词',
         timeout:'请求超时，使用本机台词',rate:'请求受限，使用本机台词',unavailable:'服务暂不可用，使用本机台词'};
-      const mode=c.mode==='ai'?'AI 辅助':c.mode==='local'?'本机问答':'解说待机';
-      replyStatus.textContent=mode+' · 请求 '+c.used+' 次 · 模型回复 '+(c.ai||0)+' 条 · 本机回复 '+(c.local||0)+' 条 · 开始播放 '+(data.spoken||0)+' 条 · 跳过口播 '+(c.discarded||0)+' 条'+
-        (c.mode==='ai'&&why[c.reason]?' · '+why[c.reason]:'');
+      const mode=c.mode==='chat'?'单句聊天':c.mode==='ai'?'预设话题解说':c.mode==='local'?'本机问答':'解说待机';
+      const chat=c.mode==='chat'||c.chats?' · 单句回复 '+(c.chats||0)+' 条（其中本机接替 '+(c.fallbacks||0)+' 条）':'';
+      replyStatus.textContent=mode+chat+' · 请求 '+(c.used||0)+' 次 · 模型回复 '+(c.ai||0)+' 条 · 本机回复 '+(c.local||0)+' 条 · 开始播放 '+(data.spoken||0)+' 条 · 跳过口播 '+(c.discarded||0)+' 条'+
+        ((c.mode==='ai'||c.mode==='chat')&&why[c.reason]?' · '+why[c.reason]:'');
     }
     if(data.hearts){
       const h=data.hearts;
@@ -633,6 +695,7 @@ events.onmessage=e=>{
   const last=state;
   state=JSON.parse(e.data);
   if(!state.source?.connected || state.host?.mic || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
+      (nativeWindow && last?.singleChat!==state.singleChat) ||
       (last?.commentary && !state.commentary))discardReply();
   roomDesk();
   coach.frame(state);

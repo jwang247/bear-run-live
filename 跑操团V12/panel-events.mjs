@@ -2,7 +2,7 @@ import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, stripUnsafeText} from './gameplay/game.mjs';
-import {classify, hostedCommand} from './intents.mjs';
+import {classify, hostedCommand, singleMessage} from './intents.mjs';
 const giftNames = new Set(gifts.map(({gift})=>gift));
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
@@ -71,7 +71,7 @@ function stripMeta(parts,area){
 }
 // The source must distinguish the gift area from comments. A typed comment
 // cannot create a gift, even if it contains the same words as a gift notice.
-export function parseRow(row,{conversation=false}={}) {
+export function parseRow(row,{conversation=false,singleChat=false}={}) {
   if(!['chat','gift'].includes(row?.area) || !Array.isArray(row.parts) || row.parts.length>45) return;
   // Only an identified picture *after* a complete gift phrase can be
   // redundant. Never strip a nickname, a plain text token or a different gift.
@@ -123,7 +123,7 @@ export function parseRow(row,{conversation=false}={}) {
     const target=mention.exec(text)?.[1];
     if(!name || (target!==undefined && !panelName(target))) return;
     if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && !instruction.test(text) && !(!conversation && text==='找我') &&
-       !(conversation && (hostedCommand(text) || classify(text))))return;
+       !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && singleMessage(text)))))return;
     return {type:'chat',name,text};
   }
   return parseGiftRow(row,parts,line);
@@ -139,7 +139,7 @@ function overlap(oldRows,newRows) {
   }
   return 0;
 }
-export function tracker({seed=randomUUID(),conversation=false}={}) {
+export function tracker({seed=randomUUID(),conversation=false,singleChat=false}={}) {
   const previous=new Map();
   let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null,hadGiftRows=false;
   const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
@@ -154,7 +154,7 @@ export function tracker({seed=randomUUID(),conversation=false}={}) {
       health.visible=health.readable=health.identified=0;
       for(const row of rows) {
         if(row?.area==='gift')health.visible++;
-        const action=parseRow(row,{conversation});
+        const action=parseRow(row,{conversation,singleChat});
         if(!action){
           if(row?.area==='gift' && Array.isArray(row.parts) && row.parts.length<=45 &&
              /(?:送出|赠送|送给主播|投喂|送了).*(?:墨镜|thuglife)/iu.test(giftText(row.parts.map(clean).join('')))){

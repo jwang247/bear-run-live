@@ -27,7 +27,7 @@ try{
   process.once('SIGINT',quit);
   process.once('SIGTERM',quit);
   console.log('Mac 竖屏 · 在直播伴侣中添加窗口「跑操团竖屏」，使用系统扬声器采集音乐和对白。');
-  console.log('在 http://127.0.0.1:8810/ 主持，保持控制页开启，默认手动代录。仅本机解说。不会公开开播。按 Ctrl+C 关闭窗口与服务。');
+  console.log('在 http://127.0.0.1:8810/ 主持，保持控制页开启，默认手动代录。默认本机问答，可在主持台选择 DeepSeek 单句聊天。不会公开开播。按 Ctrl+C 关闭窗口与服务。');
   const [code,signal]=await once(player,'close');
   if(code && !closing)throw Error('画面窗口意外退出 '+(signal||code));
 }catch(e){

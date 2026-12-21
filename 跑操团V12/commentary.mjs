@@ -1,10 +1,11 @@
-import {Companion,topics,speechText,validFocus} from './companion.mjs';
+import {createHash} from 'node:crypto';
+import {Companion,topics,speechText,validFocus,oneSentence,validChatLine} from './companion.mjs';
 import {LocalVoice} from './local-voice.mjs';
-import {localLine,isFactIntent,isConversationTopic} from './intents.mjs';
+import {localLine,isFactIntent,isConversationTopic,singleMessage} from './intents.mjs';
 import {giftLine,lobbyLine,publicName,GIFT_VARIANTS} from './gift-lines.mjs';
 import {replyOptions} from './reply-options.mjs';
 import {Variety} from './variety.mjs';
-import {approvedTalk} from './track-talk.mjs';
+import {approvedTalk,nextTalk} from './track-talk.mjs';
 import {VenueMemory,openingLines,isVenue,venueFacts,venueOptions,shapeOptions} from './venue-voice.mjs';
 import {ROUND,PHOTO,gifts} from './gameplay/game.mjs';
 
@@ -23,7 +24,7 @@ export class Commentary {
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null};
-    if(game.hosted)this.stats.merged=0;
+    if(game.hosted)Object.assign(this.stats,{merged:0,chats:0,fallbacks:0});
     this.recent=new Map();
     this.pending=[];
     this.voiceGap=Infinity;
@@ -46,6 +47,7 @@ export class Commentary {
     this.voiceGap=Infinity;
     if(this.job){
       this.job.expired=true;
+      this.job.cancel?.abort();
       // The worker may finish asynchronously. Detach its expired output
       // immediately so the desk shows an empty queue during takeover.
       if(this.game.hosted)this.job=null;
@@ -71,7 +73,10 @@ export class Commentary {
       if(this.pending.length||this.job||this.prepared||this.current||this.recent.size)this.clear();
       return;
     }
-    if(this.job && !this.valid(this.job))this.job.expired=true;
+    if(this.job && !this.valid(this.job)){
+      this.job.expired=true;
+      this.job.cancel?.abort();
+    }
     if(this.current && !this.valid(this.current))this.current=null;
     if(this.prepared && !this.valid(this.prepared)){
       this.prepared=null;
@@ -100,7 +105,11 @@ export class Commentary {
       if(p.stillTrue && !p.stillTrue()){this.stats.discarded++;}
       else {
         const line={...p.line,seq:++this.seq};
-        if(!p.gift && !line.fact && !p.captionOnly)this.variety.note(line.text);
+        if(p.single){
+          this.stats.chats++;
+          if(line.kind==='local')this.stats.fallbacks++;
+          p.publish(line.text);
+        }else if(!p.gift && !line.fact && !p.captionOnly)this.variety.note(line.text);
         if(!p.gift && isConversationTopic(p.topic))this.memory.note(g,p.topic);
         this.current={round:p.round,room:p.room,venue:p.venue,shape:p.shape,sky:p.sky,tag:p.tag,line,bytes:p.bytes,until:now+line.seconds*1000+420};
         this.stats[line.kind]++;
@@ -140,6 +149,25 @@ export class Commentary {
   }
   audio(seq){
     return String(this.frame()?.seq)===seq ? this.current?.bytes : null;
+  }
+  // Only an explicitly selected chat desk offers viewer text. Keep a tiny
+  // live queue, discard late answers, and never include a prior exchange.
+  single(message,key,publish){
+    if(this.mode!=='chat'||!this.game.trackOnly)return;
+    const g=this.game,now=this.now();
+    const discard=()=>{this.stats.discarded++;return false;};
+    if(!message||singleMessage(message)!==message||typeof publish!=='function'||
+       this.blocked()||g.photo||secondsLeft(g)<2)return discard();
+    const tag=g.round+':chat:'+createHash('sha256').update(message).digest('hex');
+    for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
+    if(this.recent.has(tag)||this.job?.tag===tag||this.prepared?.tag===tag||
+       this.current?.tag===tag||this.pending.some(j=>j.tag===tag))return discard();
+    const occupied=this.prepared||this.job;
+    if(this.pending.filter(j=>!j.gift).length+Number(!!occupied&&!occupied.gift)>=3)return discard();
+    this.pending.push({single:true,message,key,publish,tag,round:g.round,room:!!g.lobby,
+      waitable:true,since:now,until:now+14500});
+    this.tick();
+    return true;
   }
   cue(input,gift){
     const {topic,fact}=input??{},g=this.game;
@@ -222,7 +250,8 @@ export class Commentary {
   }
   async prepare(job){
     const {topic,fact,gift,roomAnswer}=job;
-    const g=this.game,speaker=this.seq%2?'布布':'一二';
+    const g=this.game;
+    const speaker=job.single && /^(一二|布布)/.test(job.message)?job.message.slice(0,2):this.seq%2?'布布':'一二';
     const context=()=>({round:g.round,count:g.players.length,jumps:g.jumpsThisRound,previous:g.previousRace,
       seconds:secondsLeft(g),distance:g.distance,photo:g.photo,paused:g.paused,weather:g.weather});
     const personalized=isVenue(g.venue);
@@ -232,7 +261,24 @@ export class Commentary {
     const immediate=!gift && !roomAnswer && counters.has(fact);
     let captionOnly=false;
     let answer;
-    if(job.reserved){
+    if(job.single){
+      const message=job.message;
+      delete job.message;
+      job.cancel=new AbortController();
+      let reply;
+      try{reply=await this.api.chat(message,speaker,job.cancel.signal);}
+      catch{reply={reason:'unavailable'};}
+      delete job.cancel;
+      if(!this.valid(job)){this.stats.discarded++;return;}
+      if(reply?.source==='deepseek' && validChatLine(reply.text,message)){
+        this.stats.reason=null;
+        answer=reply;
+      }else{
+        this.stats.reason=reply?.reason??(reply?.error?'rate':'invalid');
+        const local=oneSentence(nextTalk(g,job.key))||'小熊这次没听明白呀。';
+        answer={text:local,source:'local'};
+      }
+    }else if(job.reserved){
       const {display,voice}=publicName(gift.name);
       const line=who=>(job.units?'':who+'，')+gift.gift+'已排到下一场。';
       answer={text:line(display),spoken:line(voice),source:'local'};
@@ -273,7 +319,7 @@ export class Commentary {
     // Keep its immediate visual response, and try the wider topic library.
     const repeat=job.trackLine && answer.source==='local' && this.variety.seen(answer.text);
     if(repeat && !topic){this.stats.discarded++;return;}
-    if(!gift && !immediate && !roomAnswer && (!job.trackLine || repeat) && answer.source==='local'){
+    if(!gift && !job.single && !immediate && !roomAnswer && (!job.trackLine || repeat) && answer.source==='local'){
       const relevant=fact ? rules : venueOptions(g.venue,topic,phase(g));
       let options=[...relevant,answer.text,...replyOptions({topic,fact},context())];
       if(rules.length || (personalized && topic==='scene'))options=relevant;

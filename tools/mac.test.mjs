@@ -151,7 +151,7 @@ test('画面停更后，面板在线或下一次窗口上报均不能恢复礼�
   assert.equal(stage.interactions.summary().hearts.received,0);
 });
 
-test('Mac studio window shares the real stage, no dual encoder, always local speech', {skip:!mac}, async t=>{
+test('Mac studio window defaults to local, only the desk can opt into single-turn chat', {skip:!mac}, async t=>{
   const stage=createStage({localPanel:true,windowMode:true,readLikes:async()=>null,
     commentaryOptions:{voice:{warm(){},close(){}},api:{used:0,reply(){assert.fail()}}}});
   stage.server.listen(0,'127.0.0.1');
@@ -178,6 +178,17 @@ test('Mac studio window shares the real stage, no dual encoder, always local spe
   assert.equal(info.commentary.used,0);
   assert.equal(info.encoder,null);
   assert.equal(info.peak,.31);
+  const choose=(mode,extra={})=>fetch(origin+'/window-reply',{method:'POST',
+    headers:{origin,'Content-Type':'application/json',...extra},body:JSON.stringify({mode})});
+  assert.equal((await choose('chat',{'user-agent':'BearStage/1'})).status,403);
+  assert.equal((await choose('chat',{origin:'https://example.invalid'})).status,403);
+  assert.equal((await choose('ai')).status,400);
+  assert.deepEqual(await (await choose('chat')).json(),{ok:true,mode:'chat'});
+  assert.equal((await post({...meter,reply:'local'})).status,204);
+  const opted=await fetch(origin+'/status').then(r=>r.json());
+  assert.equal(opted.commentary.mode,'chat');
+  assert.equal(opted.commentary.used,0);
+  assert.deepEqual(await (await choose('local')).json(),{ok:true,mode:'local'});
   await new Promise(resolve=>setTimeout(resolve,1550));
   assert.equal((await fetch(origin+'/status').then(r=>r.json())).windowReady,false);
 });

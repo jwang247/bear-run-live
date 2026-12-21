@@ -13,7 +13,7 @@ const readerIssues=new Set(['permission','login','window','panel','layout','read
 const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
 const phases=['idle','locate','layout','gift','chat'];
 export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL(mac?'../.mac-runtime/StudioPanel':'./StudioPanel-v8.exe',import.meta.url)),
-    ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true})) {
+    ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true,singleChat:true})) {
   let connected = false, closing = false, child, retry, last = 0;
   const health=track.health??{};
   Object.assign(health,{goodReads:0,peakReadMs:0,failures:0,lastIssue:null,lastIssueAt:null,

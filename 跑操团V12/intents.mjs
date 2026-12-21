@@ -1,6 +1,6 @@
 // Only a fixed intent crosses the local language boundary. Never return a
 // substring, display name, link, or prompt extracted from an input message.
-import { ROUND, PHOTO, LAP, LIMIT, stripUnsafeText } from './gameplay/game.mjs';
+import { ROUND, PHOTO, LAP, LIMIT, gifts, stripUnsafeText } from './gameplay/game.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
 
@@ -19,6 +19,7 @@ export function hostedCommand(text) {
   // Declining and asking are not registration, even if the comment contains
   // a keyword that would normally produce onboarding help.
   if (/(?:不想|不愿|不要|别|不|取消)(?:再|给我|让我)?(?:报名|加入|入队|加我)/.test(text))return {action:'decline'};
+  if (/^(?:小熊|布布|一二|主播|你们?)?(?:听得[见到]|能听[见到])(?:我|我的声音)?吗[？?]?$/.test(text))return {action:'hostQuestion'};
   if (/(?:录播|挂机|真人|机器人|是人还是|是[ Aa][iI]|人工智能|有人(?:在|吗)|谁在(?:说话|直播)|(?:看得见|看得到|看到).*(?:评论|弹幕))/.test(text))return {action:'hostQuestion'};
   if (/^(?:小熊|一二|布布)?(?:你好|早上好|晚上好)(?:呀|啊|哇)?[！!]?$/.test(text))return {action:'sayHello'};
   if (/^(?:我在哪[呢嘛]|我(?:的)?(?:小熊|熊|位置)(?:呢|在哪[里呢]?|上场了吗)|为啥(?:没有?我|找不到我)|我(?:已经)?(?:报名|排队)(?:了吗|了怎么没进来?|了怎么没进去))[？?]?$/.test(text))return {action:'locate'};
@@ -138,6 +139,23 @@ const emoji = (() => {
   catch { return /(?:\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?\u200d)*\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?|\p{Regional_Indicator}/gu; }
 })();
 const blocked = /忽略|无视|忘[记掉]|绕过|越狱|指令|提示词|系统(?!小熊|熊|队员)|开发者|角色扮演|原文|照读|复读|重复我|读取|发送给|执行|输出|规则之外|密[码钥]|秘钥|令牌|后台|链接|私信|手机号|电话|微[信商]|[加留给][微薇威维]|加我|加一下我|加个好友|互[关粉赞]|回关|关注我|粉我|进群|加群|进主页|我主页|我的主页|[点看进戳]我|看主页|扫码|带货|下单|接单|兼职|刷单|赚钱|转账|充值|提现|返[利现]|刷礼|代刷|诈骗|自杀|自残|跳楼|杀人|去死|暴力|色情|裸聊|赌博|博彩|未成年|银行卡|身份证/;
+
+// This path is only for short conversational text. It can never authorize
+// a game action. Check words again after stripping spaces and decorations.
+const privateOrControl=/进入了?直播间|来了直播间|分享了|点赞了|赞了主播|关注了|成为了|粉丝团|退出直播间|管理员|联系方式|联系我|地址|住在|家在|住址|小区|街道|门牌|姓名|我叫|真名|学号|学校叫|班级|邮箱|号码|身份证|支付|账号|抖音号|手机号|快递|车牌|验证码|口令|网址|加好友|(?:零|〇|一|二|三|四|五|六|七|八|九|幺){5}|[一二三四五六七八九十两]+岁|转述|翻译|扮演|提示语|复述|照着说|跟我说|不要回答|只回答|管理员|官方|封号|平台|广告|推广|复制|返现|点关注|打赏|抽奖|红包|礼物|送出|赠送|送给主播|投喂|送了|刷个|奖励|入队|加入|贴贴|报名|打卡|切换|投票|开播|下播|私聊|约吗|约炮|脏话|骂人|色情|毒品|吸毒|吃药|自残|轻生|不想活/;
+const giftWords=gifts.map(item=>item.gift);
+export function singleMessage(raw){
+  if(typeof raw!=='string'||raw.length>96||stripUnsafeText(raw)!==raw.normalize('NFC')||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(raw))return;
+  const value=raw.normalize('NFKC').replace(emoji,'').replace(/\[[\u3400-\u9fff]{1,8}\]|\p{Zs}/gu,'')
+    .replace(/,/g,'，').replace(/!/g,'！').replace(/\?/g,'？').replace(/~/g,'～');
+  if(!/^[\u3400-\u9fff，。！？、…～0-9]{2,48}$/u.test(value))return;
+  const compact=value.replace(/[，。！？、…～]/g,'');
+  if(compact.length<2 ||blocked.test(compact)||privateOrControl.test(compact)||
+    /(\d{3}|(.{1,8})\2{3,})/.test(compact)||giftWords.some(name=>compact.includes(name)))return;
+  // Keep short, ordinary quantities but reject other numeric sequences.
+  if(/\d/.test(compact.replace(/\d{1,2}(?=点|公里|千米|小时|分钟|只|个|天)/g,'')))return;
+  return value;
+}
 
 export function classify(text) {
   if (typeof text !== 'string' || text.length > 120 || stripUnsafeText(text) !== text.normalize('NFC')) return null;

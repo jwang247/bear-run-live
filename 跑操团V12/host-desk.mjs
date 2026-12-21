@@ -28,10 +28,11 @@ export function hostDesk(refresh){
     try{
       const r=await post({action,value,name,phase:frame.phase,round:frame.round});
       if(!r.ok)el('hostMessage').textContent=failures[r.reason]||failures.unsupported;
+      else if(r.ignored==='chat_busy')el('hostMessage').textContent='上一句还在处理中。这条没有排队，请主持人直接回应。';
       else if(r.ignored)el('hostMessage').textContent='这次未重复执行，请看本局反馈。';
       else if(action==='record'){
         el('hostText').value='';
-        el('hostMessage').textContent='已处理，具体结果请看互动回执。';
+        el('hostMessage').textContent=r.intent==='singleChat'?'单句聊天已接收，正在准备回复，请稍后查看互动回执。':'已处理，具体结果请看互动回执。';
       }else if(action==='input')el('hostMessage').textContent='消息来源已切换。';
       else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
     }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
@@ -56,6 +57,9 @@ export function hostDesk(refresh){
     const h=frame.host, d=info.director, a=info.interaction, live=h.ready, closed=h.reason==='closed';
     const lobby=!!frame.lobby, count=frame.players.length;
     const simulated=info.preview;
+    const chat=!simulated&&(frame.singleChat??(info.commentary?.mode==='chat'));
+    el('openReply').hidden=simulated||closed;
+    el('openReply').textContent=chat?'单句聊天已开启 · 解说设置':'互动解说与单句聊天设置';
     panel.hidden=false;
     panel.dataset.live=String(live);
     if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
@@ -120,7 +124,12 @@ export function hostDesk(refresh){
     el('manualEntry').hidden=(!simulated&&!h.manual)||closed;
     for(const b of el('manualEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
     el('entryLabel').textContent=simulated?'模拟一条观众弹幕':'代录已看到的真实弹幕';
-    el('entryHelp').textContent=simulated?'可更换测试昵称。下方口令点选后执行。':'只代录真实评论，不能代录礼物。点击口令填入后执行。';
+    const prompt=chat?'口令或单句聊天':'弹幕口令';
+    const input=el('hostText');
+    if(input.placeholder!==prompt){input.placeholder=prompt;input.setAttribute('aria-label',prompt);}
+    el('entryHelp').textContent=simulated?'可更换测试昵称。下方口令点选后执行。':chat?
+      '只代录真实评论。单句聊天经本机筛选后发给 DeepSeek，按量计费。请勿输入个人隐私。':
+      '仅代录真实弹幕，不能代录礼物。普通聊天可在互动解说设置中开启。';
     if(simulated&&!preview)el('hostName').value='试玩小熊';
     preview=simulated;
     const preset=h.poll?'poll':frame.phase;

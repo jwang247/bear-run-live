@@ -6,7 +6,7 @@ import {nextTalk,talkKey} from './track-talk.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, skies } from './gameplay/game.mjs';
-import { classify, hostedCommand, isConversationTopic } from './intents.mjs';
+import { classify, hostedCommand, isConversationTopic, singleMessage } from './intents.mjs';
 import {feedback,waitingList,signupResult,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const knownGifts = new Set(gifts.map(({ gift }) => gift));
@@ -38,7 +38,7 @@ function remember(map, key, value, limit) {
   if (map.size > limit) map.delete(map.keys().next().value);
 }
 
-export function createInteractions(clock = () => performance.now(), priorStats, onCue, preview=false, hosted=false) {
+export function createInteractions(clock = () => performance.now(), priorStats, onCue, preview=false, hosted=false, offerChat) {
   const game = new LobbyGame({ preview, hosted, demo: false, allowChatJoin: hosted, carryPlayers: false, runningOrder });
   const seen = new Map();
   const greetings = new Map();
@@ -157,7 +157,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       else if(!ignored){
         interaction[value.type==='gift'?'gifts':'comments']++;
         lastHandledAt=clock();
-      }else if(!['duplicate','unchanged_combo'].includes(ignored))interaction.ignored++;
+      }else if(!['duplicate','unchanged_combo','chat_off'].includes(ignored))interaction.ignored++;
     }
     return result;
   }
@@ -165,7 +165,6 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   function hostedReply(command,text,special) {
     const {uid,name}=command;
     const intent=special?null:classify(text);
-    if(!special && !intent)return fail(422,'unsupported_command');
     if(intent==='greet'||special?.action==='sayHello'){
       const response=respond('greet',uid,null,name);
       feedback(game,command,game.photo?'欢迎来看合影！':nextTalk(game,'greet'));
@@ -179,13 +178,26 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       feedback(game,command,receipt,reason?'warn':'chat');
       return response;
     }
-    if(special?.action==='aside'||isConversationTopic(intent)){
-      const key=special?.key??talkKey(intent,text);
+    const conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
+    // All game commands, factual questions and greetings stay on their
+    // original local paths. Only a published answer creates a chat receipt.
+    if(offerChat && !game.photo && !['remember','schedule'].includes(conversationKey) &&
+        (conversationKey || (!special && !intent))){
+      const message=singleMessage(text);
+      if(message){
+        const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line));
+        if(accepted===true)return success({intent:'singleChat'});
+        if(accepted===false)return success({ignored:'chat_busy'});
+        if(!special && !intent && !game.host.manual)return success({ignored:'chat_off'});
+      }
+    }
+    if(!special && !intent)return fail(422,'unsupported_command');
+    if(conversationKey){
+      const key=conversationKey;
       const line=nextTalk(game,key);
       if(!line)return fail(422,'unsupported_command');
       feedback(game,command,line);
-      // Only existing running conversations are eligible for a model call.
-      // Short questions and pre-start replies always stay on this machine.
+      // The original topic-only mode never receives viewer text.
       if(!game.photo){
         const cue={trackLine:line};
         if(intent && !game.lobby){
