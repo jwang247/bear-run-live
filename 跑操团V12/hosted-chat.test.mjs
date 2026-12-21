@@ -273,7 +273,7 @@ for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条�
   t.mock.method(Math,'random',seeded(43000+n)); // Also seed the first activity selected during construction.
   const random=seeded(130000+n),pick=a=>a[Math.floor(random()*a.length)];
   const {api,g,cues,advance}=boot();
-  let receipts=0,duplicates=0;
+  let receipts=0,duplicates=0,unmatched=0;
   g.random=g.activities.random=random;
   for(let step=0;step<3000;step++){
     api.heartbeatUpdate({connected:true});
@@ -282,9 +282,17 @@ for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条�
     if(g.phase==='race' && step%105===0)g.host.control('pace',pick(['slow','fast','normal']));
     const id=Math.floor(random()*75);
     const name=id%10===0?'微信123456789':'小雨'+id;
-    const event=read(random()>.17?row(pick(cases),name):{
+    const input=random()>.17?row(pick(cases),name):{
       area:'gift',structured:true,parts:[name,'送出了',pick(gifts).gift,'×'+(1+Math.floor(random()*5))],
-    });
+    };
+    const event=read(input);
+    if(!event){
+      // Deliberately ambiguous chatter must not turn into a flower gift.
+      // No structured gift or other command in this fixture may vanish.
+      assert.equal(input.area,'chat');
+      assert.equal(input.parts.at(-1),'来点花花');
+      unmatched++;
+    }else assert.equal(event.type,input.area);
     if(event){
       const seq=g.host.seq;
       const sent={...event,id:++receipts,uid:'test-'+id};
@@ -307,6 +315,8 @@ for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条�
   const {comments,gifts:giftEvents,ignored,failed}=api.summary().interaction;
   assert.equal(comments+giftEvents+ignored+failed,receipts);
   assert.ok(receipts>2800 && duplicates>600 && g.round>=7);
+  assert.equal(receipts+unmatched,3000);
+  t.diagnostic('仅过滤含糊弹幕「来点花花」'+unmatched+' 条，模拟结构化礼物解析遗漏 0 条。');
   assert.ok(g.host.grouped>0 && g.host.skipped<receipts/10);
   t.diagnostic('生成 '+receipts+' 条，去重 '+duplicates+' 条，合并 '+g.host.grouped+' 条，跳过 '+g.host.skipped+' 条。');
 });

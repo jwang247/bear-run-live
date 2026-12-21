@@ -220,6 +220,10 @@ export class RunAudio {
       this.stop();
       this.hosted=true;
     }
+    if(s.hosted && (!s.host?.ready || !s.source?.connected || s.paused)){
+      if(this.mode || this.dialogue?.liveBusy)this.stop();
+      return;
+    }
     const talking=this.hosted && !!s.host?.mic;
     if(talking!==this.hostTalking){
       this.hostTalking=talking;

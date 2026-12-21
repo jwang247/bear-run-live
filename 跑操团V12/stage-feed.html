@@ -129,7 +129,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V13.1</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V13.2</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -282,7 +282,7 @@ import {captionParts} from './dialogue-caption.mjs';
 import {renderer} from './paint.mjs';
 import {gifts} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
-import {VIDEO_FPS,motionClock} from './smooth-clock.mjs';
+import {VIDEO_FPS,motionClock,outputFresh} from './smooth-clock.mjs';
 import {Dialogue} from './dialogue.mjs';
 import {drawDialogue} from './dialogue-caption.mjs';
 const displayTime=motionClock();
@@ -343,7 +343,7 @@ async function receiveLine(line){
     }
   }
   if(active!==ctx || version!==epoch || state.commentary?.seq!==line.seq ||
-      state.host?.mic || state.paused || !state.source?.connected || performance.now()-received>=1200 || replyMode()==='off')return;
+      state.host?.mic || state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || replyMode()==='off')return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
     if(sound.dialogue.liveBusy)spoken++;
@@ -587,7 +587,7 @@ async function updateRelay(){
 setInterval(updateRelay,1500);
 updateRelay();
 const events=new EventSource('/events');
-let painted=0, fps=0, peak=0, sampleAt=performance.now();
+let painted=0, fps=0, peak=0, sampleAt=performance.now(), lastDraw;
 // Drive canvas updates from the same audio clock used by the recorded track.
 // Timers in a background browser page may otherwise drop to one tick per second.
 let frameClock=null;
@@ -677,9 +677,10 @@ function releaseFrameClock(){
 function draw(frameIndex){
   if (!state) return;
   const now=performance.now();
+  if(state.source?.connected && !outputFresh(received,now))lostFeed();
   const away=state.lobby;
   const t=away?away.time+(state.source?.connected?Math.max(0,Math.min(.24,(now-received)/1000)):0):displayTime(state,received,now,frameIndex);
-  const online=state.source?.connected===true && now-received<1200;
+  const online=state.source?.connected===true && outputFresh(received,now);
   if(!online && sound?.dialogue?.liveBusy)discardReply();
   const display=online?state:{...state,source:{...state.source,connected:false}};
   let caption=sound?.dialogue?.caption();
@@ -694,6 +695,7 @@ function draw(frameIndex){
   const photo=!!display.album && display.photoUntil>display.now;
   paint(online&&caption&&away ? {...display,roomCaption:caption} : online&&caption&&photo ? {...display,photoCaption:true} : display,t);
   if (caption && online && !away) drawDialogue(canvas.getContext('2d'),{...caption,photo});
+  lastDraw=now;
   painted++;
   if(now-sampleAt>=1000) {
     fps=Math.round(1000*painted/(now-sampleAt));
@@ -723,15 +725,21 @@ events.onmessage=e=>{
   }
   void receiveLine(state.commentary);
 };
-events.onerror=()=>{
+function lostFeed(){
   discardReply();
-  received=performance.now()-1200;
+  received=-Infinity;
+  if(state){
+    state={...state,paused:true,source:{...state.source,connected:false}};
+    if(state.host)state.host={...state.host,ready:false,gifts:false,feedback:null,reason:'offline'};
+    coach.frame(state);
+  }
   source.textContent='互动未接通，请勿送礼';
   trialSound.stop();
   sound?.stop();
   status.value='正在重新连接游戏';
   controls();
-};
+}
+events.onerror=lostFeed;
 // Optional handover on the mirror desk. Preload sound with a real user
 // gesture. Never terminate another encoder or send frames while it is live.
 async function waitForRelease(id){
@@ -741,7 +749,7 @@ async function waitForRelease(id){
   while(sourceId===id && performance.now()<until){
     const data=await read();
     if(!data.mirror || !data.upstreamReady || !data.source?.connected || data.preview ||
-        !state?.source?.connected || performance.now()-received>1200)throw Error('同步台互动未就绪');
+        !state?.source?.connected || !outputFresh(received,performance.now()))throw Error('同步台互动未就绪');
     if(!data.encoder)return;
     if(original && original!==data.encoder)throw Error('已有其他页面接替');
     original=data.encoder;
@@ -805,6 +813,7 @@ async function begin(id,standby=false){
       for(const value of buffer)high=Math.max(high,Math.abs(value));
       if(busy || performance.now()-at<300 || !frameClock || ctx.state!=='running')return;
       at=performance.now();
+      if(!outputFresh(lastDraw,at)||!outputFresh(received,at))return;
       busy=true;
       const gap=audio.dialogue.voiceGap;
       const stats={fps,peak:+high.toFixed(4),gap:Number.isFinite(gap)?gap:120,accepted,spoken};
@@ -833,6 +842,9 @@ async function begin(id,standby=false){
   let firstBytes = 0;
   media.ondataavailable=e=>{
     if(!e.data.size || media!==recorder) return;
+    const now=performance.now();
+    if(!outputFresh(received,now) || (lastDraw!==undefined&&!outputFresh(lastDraw,now)))
+      return stop('画面更新中断，本机输出已停止。请检查画面后再启动。');
     // A browser may split the initial EBML header between blobs, especially
     // when the first capture is requested before video encoding is ready.
     let piece=e.data;

@@ -6,6 +6,7 @@ import {hostStatus,ready,showGifts,photoResult} from './gameplay/host-display.mj
 import {lobbyMeter,phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {roomLines} from './gameplay/room.mjs';
 import {drawRoomRides} from './gameplay/room-rides.mjs';
+import {runningOrder} from './gameplay/field.mjs';
 
 globalThis.Image=class {};
 globalThis.Path2D=class {};
@@ -205,4 +206,17 @@ test('临近合影、下场占满与主持人即将超时，均隐藏礼物牌�
   assert.doesNotMatch(full.text,/报名/);
   assert.match(full.text,/已占 51 席/);
   inFrame(full,photoCam);
+});
+
+test('正式画面直接标明五只陪跑熊的身份，昵称碰撞只改系统牌，真实队员与试玩不变',()=>{
+  const player={id:1,name:'陪跑2号',row:0,lane:1};
+  const state={players:[player],now:30,hosted:true,source:{connected:true}};
+  const labels=s=>runningOrder(s).team.filter(p=>p.companion).map(p=>p.name);
+  const names=['陪跑1号','陪跑2号·2','陪跑3号','陪跑4号','陪跑5号'];
+  assert.deepEqual(labels(state),names);
+  assert.deepEqual(labels({...state,round:13,source:{connected:false}}),names);
+  assert.equal(runningOrder(state).team.find(p=>p.id===1).name,'陪跑2号');
+  assert.equal(state.players.length,1);
+  assert.deepEqual(labels({...state,source:{connected:true,preview:true}}),labels({...state,hosted:false}));
+  assert.notDeepEqual(labels({...state,source:{connected:true,preview:true}}),names);
 });

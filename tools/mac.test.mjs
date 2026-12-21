@@ -108,6 +108,49 @@ test('Native window requires the local reader and excludes previews and mirror s
     assert.throws(()=>createStage({...mode,windowMode:true}));
 });
 
+test('画面停更后，面板在线或下一次窗口上报均不能恢复礼物与互动', {skip:!mac}, async t=>{
+  let now=0,panel;
+  const stage=createStage({localPanel:true,windowMode:true,outputClock:()=>now,
+    readLikes:async()=>null,readerFactory(r){panel=r;return ()=>{};},
+    commentaryOptions:{voice:{close(){},warm(){},render:async()=>null},api:{used:0}}});
+  stage.server.listen(0,'127.0.0.1');await once(stage.server,'listening');
+  const origin='http://127.0.0.1:'+stage.server.address().port;
+  const studio=await fetch(origin+'/events');
+  const player=await fetch(origin+'/events',{headers:{'user-agent':'BearStage/1'}});
+  t.after(async()=>{await Promise.all([studio.body.cancel(),player.body.cancel()]);await stage.stop();});
+  const post=(path,obj)=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json',
+    'user-agent':path==='/window-meter'?'BearStage/1':'Host'},body:JSON.stringify(obj)});
+  const meter=async()=>assert.equal((await post('/window-meter',{fps:45,peak:.3,gap:3,accepted:0,spoken:0})).status,204);
+  const command=async(action,value)=>assert.equal((await post('/host',{action,value,phase:'lobby',round:1})).status,200,action);
+  const status=()=>fetch(origin+'/status').then(r=>r.json());
+  await command('input','panel');panel.heartbeatUpdate({connected:true});
+  await meter();await command('open');await command('gifts',true);
+  now=1199;
+  assert.equal((await status()).director.gifts,true);
+  now=1200;
+  const stale=await status();
+  assert.equal(stale.windowReady,false);
+  assert.equal(stale.director.reason,'output');
+  assert.equal(stale.director.available,true);
+  assert.equal(stale.director.gifts,false);
+  assert.equal(stage.interactions.game.snapshot().paused,true);
+  await meter();
+  assert.equal((await status()).director.ready,false);
+  await command('open');
+  assert.equal((await status()).director.gifts,false);
+  await command('gifts',true);
+  // No status query in the gap. The first returning packet must check it.
+  now+=1500;
+  await meter();
+  const recovered=await status();
+  assert.equal(recovered.windowReady,true);
+  assert.equal(recovered.director.ready,false);
+  assert.equal(recovered.director.gifts,false);
+  assert.equal(recovered.director.reason,'output');
+  assert.equal(panel.event({type:'gift',name:'小雨',gift:'小心心',id:1}).status,409);
+  assert.equal(stage.interactions.summary().hearts.received,0);
+});
+
 test('Mac studio window shares the real stage, no dual encoder, always local speech', {skip:!mac}, async t=>{
   const stage=createStage({localPanel:true,windowMode:true,readLikes:async()=>null,
     commentaryOptions:{voice:{warm(){},close(){}},api:{used:0,reply(){assert.fail()}}}});

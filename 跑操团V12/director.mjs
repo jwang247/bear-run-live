@@ -9,7 +9,7 @@ export const unattendedMs=180_000, alertBeforeMs=45_000;
 
 // Transport, event and speaker health are deliberately separate. Keep
 // host controls out of the mock gift path, including in manual entry.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, sessionAlive=output, clear,clock=Date.now}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, clear,clock=Date.now}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'manual':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
@@ -34,7 +34,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   };
   function guard(){
     if(!h.ready)return;
-    if(!preview && !sessionAlive())pause('output');
+    if(!preview && !output())pause('output');
     else if(!available())pause('offline');
     else if(!preview && lastControl!==null){
       const idle=idleMs();
@@ -50,7 +50,6 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function event(item){
     guard();
-    if(!preview && h.ready && !output())pause('output');
     if(!h.ready||h.manual){
       rejectedWhilePaused++;
       return {status:409,body:fail('not_live')};

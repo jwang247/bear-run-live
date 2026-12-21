@@ -9,11 +9,12 @@ import {createMirror} from './mirror.mjs';
 // Never contact a live room. The original encoder intentionally has no
 // remaining FLV viewers, as is normal after Studio switches to the mirror.
 function fixture(){
-  const status={app:'yierbubu-message-stage',release:releaseId,director:{ready:true},preview:false,ready:true,encoder:700,
+  const status={app:'yierbubu-message-stage',release:releaseId,director:{ready:true,available:true,
+    output:true,mic:false,gifts:true,input:'panel'},preview:false,ready:true,encoder:700,
     activeClients:0,clients:0,ageMs:5,source:{connected:true},fps:45,accepted:22,
     room:{phase:'lobby',round:3},hearts:{received:4},reader:{goodReads:850},
     commentary:{mode:'ai',used:2},waiting:2,privateData:'must not be exposed'};
-  const frame={hosted:true,host:{ready:true},round:3,now:20,phase:'lobby',demo:false,
+  const frame={hosted:true,host:{ready:true,manual:false,gifts:true,mic:false},paused:false,round:3,now:20,phase:'lobby',demo:false,
     lobby:{activity:{kind:'balloon',serial:4},likeSource:'studio',time:4,likes:45},
     players:[{id:1,name:'测试名字'}],source:{connected:true,ageMs:7},
     waiting:2,commentary:{room:true,seq:123,hasAudio:true,text:'欢迎测试队员'}};
@@ -47,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261221-13.1');
+  assert.equal(releaseId,'interaction-20261221-13.2');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -107,6 +108,8 @@ test('镜像只读同步原场次和当前配音，媒体状态属于新编码�
     assert.equal(stale.source.connected,false);assert.deepEqual(stale.players,race.players);
     assert.equal(stale.commentary,null);assert.equal((await status()).upstreamReady,false);
     f.publish(race);await settle();
+    assert.equal((await status()).upstreamReady,false);
+    f.publish({...race,now:race.now+.1});await settle();
     assert.equal((await status()).upstreamReady,true);
     assert.ok(f.calls.every(c=>c.method==='GET' && c.redirect==='error' &&
       /^http:\/\/127\.0\.0\.1:8799\/(?:status|events|commentary\.wav\?seq=123)$/.test(c.url)));
@@ -133,4 +136,138 @@ test('试玩、失效编码器、模拟画面及镜像链不能冒充真实数�
       assert.equal(mirror.frame(),null);assert.equal(mirror.status().source.connected,false);
     }finally{mirror.close();}
   }
+});
+
+function paused(mirror){
+  const f=mirror.frame();
+  assert.equal(f.paused,true);
+  assert.equal(f.source.connected,false);
+  assert.equal(f.host.ready,false);
+  assert.equal(f.host.gifts,false);
+  assert.equal(f.host.feedback,null);
+  assert.equal(f.commentary,null);
+  assert.equal(f.liveReplies,false);
+  assert.equal(mirror.status().upstreamReady,false);
+  assert.equal(mirror.status().source.connected,false);
+}
+
+test('缺少导演、输出或消息状态的镜像不能启用，缺关键帧字段也不接收',async()=>{
+  for(const key of ['ready','available','output','input','mic','gifts','source']){
+    const f=fixture();
+    if(key==='source')delete f.status.source;
+    else delete f.status.director[key];
+    const m=createMirror(f.request);
+    try{
+      await m.start();await settle();
+      assert.equal(m.frame(),null);assert.equal(m.status().upstreamReady,false);
+      assert.equal(f.calls.length,1);
+    }finally{m.close();}
+  }
+  for(const key of ['paused','manual','mic','gifts','time']){
+    const f=fixture();
+    if(key==='time')delete f.frame.lobby.time;
+    else if(key==='paused')delete f.frame.paused;
+    else delete f.frame.host[key];
+    const m=createMirror(f.request);
+    try{
+      await m.start();await settle();
+      assert.equal(m.frame(),null);assert.equal(m.status().upstreamReady,false);
+    }finally{m.close();}
+  }
+});
+
+test('即便帧显示在线，导演暂停、输出故障、消息掉线、手动路径冲突均冻结画面和配音',async()=>{
+  for(const change of [{ready:false},{output:false},{available:false},{input:'manual'},{lost:true},{stalled:true}]){
+    const f=fixture();
+    if(change.lost)f.status.source.connected=false;
+    else if(change.stalled)f.status.ageMs=1300;
+    else Object.assign(f.status.director,change);
+    const m=createMirror(f.request);
+    try{
+      await m.start();await settle();
+      paused(m);
+      assert.equal(await m.audio('123'),null);
+      assert.equal(f.calls.some(c=>c.url.includes('.wav')),false);
+    }finally{m.close();}
+  }
+});
+
+test('活跃主台短时抖动不影响镜像。掉线后旧帧、旧时钟及仅恢复健康检查不能解锁',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let now=0;
+  const f=fixture(),m=createMirror(f.request,()=>now);
+  const beat=async()=>{now+=800;t.mock.timers.tick(800);await settle()};
+  const publish=async(time,extra={})=>{
+    f.publish({...f.frame,lobby:{...f.frame.lobby,time},...extra});await settle();
+  };
+  try{
+    await m.start();await settle();
+    await beat();await publish(4);assert.equal(m.status().upstreamReady,true);
+    await publish(4.1,{source:{connected:false}});paused(m);
+    await publish(4.2);paused(m);
+    await beat();paused(m);
+    await publish(4.1);await publish(4.2);paused(m);
+    await publish(4.3);assert.equal(m.status().upstreamReady,true);
+    f.status.director.output=false;
+    await beat();paused(m);
+    await publish(4.4);paused(m);
+    f.status.director.output=true;
+    await beat();paused(m);
+    await publish(4.4);paused(m);
+    await publish(4.5);assert.equal(m.frame().paused,false);
+    await publish(4.5,{paused:true,host:{...f.frame.host,ready:false,reason:'unattended'}});
+    paused(m);assert.equal(m.frame().host.reason,'unattended');
+    await publish(4.5);paused(m);
+    assert.equal(f.calls.filter(c=>c.url.endsWith('/events')).length,1);
+  }finally{m.close();}
+});
+
+test('健康信息超时后必须收到新健康信息和更新的画面，手动代录不会恢复礼物，接管关闭配音',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let now=0;
+  const f=fixture(),m=createMirror(f.request,()=>now);
+  f.status.director.input='manual';f.frame.host.manual=true;
+  try{
+    await m.start();await settle();
+    assert.equal(m.status().upstreamReady,true);
+    assert.equal(m.frame().host.gifts,false);
+    now=2600;
+    f.publish({...f.frame,lobby:{...f.frame.lobby,time:5}});await settle();
+    paused(m);
+    f.status.director.mic=true;
+    t.mock.timers.tick(800);await settle();paused(m);
+    f.publish({...f.frame,lobby:{...f.frame.lobby,time:5.2}});await settle();
+    const live=m.frame();
+    assert.equal(live.paused,false);
+    assert.equal(live.host.manual,true);
+    assert.equal(live.host.gifts,false);
+    assert.equal(live.host.mic,true);
+    assert.equal(live.commentary,null);
+    assert.equal(await m.audio('123'),null);
+  }finally{m.close();}
+});
+
+test('断开重连后保留旧名单，当前编码器不能靠重复最后一帧恢复，切换新编码器可重置时钟',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let now=0;
+  const f=fixture(),m=createMirror(f.request,()=>now);
+  const beat=async()=>{now+=800;t.mock.timers.tick(800);await settle()};
+  try{
+    await m.start();await settle();
+    assert.equal(m.status().upstreamReady,true);
+    f.status.ageMs=5000;await beat();paused(m);
+    assert.deepEqual(m.frame().players,f.frame.players);
+    f.status.ageMs=30;await beat();paused(m);
+    f.publish({...f.frame,lobby:{...f.frame.lobby,time:4.1}});await settle();
+    assert.equal(m.frame().host.gifts,true);
+    f.status.director.gifts=false;await beat();
+    assert.equal(m.status().upstreamReady,true);
+    assert.equal(m.frame().host.gifts,false);
+    f.status.encoder++;
+    f.frame.round=1;f.frame.lobby.time=.1;
+    await beat();
+    assert.equal(m.status().upstreamReady,true);
+    assert.equal(m.frame().round,1);
+    assert.equal(m.frame().host.gifts,false);
+  }finally{m.close();}
 });

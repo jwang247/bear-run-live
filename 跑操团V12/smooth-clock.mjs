@@ -1,6 +1,12 @@
 // One cadence for the canvas, the encoder and Studio's 45 Hz video output.
 export const VIDEO_FPS = 45;
 
+// An audio packet alone isn't evidence that the canvas is still rendering.
+export const outputTimeoutMs=1200;
+export function outputFresh(last,now){
+  return Number.isFinite(last) && now>=last && now-last<outputTimeoutMs;
+}
+
 export function motionClock() {
   let time, previousIndex, previousDraw, round, paused;
   return function sample(state, received, now, frameIndex) {

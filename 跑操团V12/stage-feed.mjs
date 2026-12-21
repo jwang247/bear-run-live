@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
-import { VIDEO_FPS } from './smooth-clock.mjs';
+import { VIDEO_FPS, outputFresh } from './smooth-clock.mjs';
 import {likeSampler} from './studio-likes.mjs';
 import {createMirror} from './mirror.mjs';
 import {createDirector} from './director.mjs';
@@ -125,7 +125,7 @@ async function renderedPaint() {
   return readFile(new URL('paint.mjs',game),'utf8');
 }
 
-export function createStage({ clock, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
+export function createStage({ clock, outputClock=Date.now, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
   if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
     throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
@@ -140,12 +140,9 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
   const desks = new Set();
   const relay = new FlvRelay();
   let encoder;
-  let lastPacket = 0;
+  let lastPacket = null;
   const likes=localPanel?likeSampler(team,readLikes):null;
-  // Freeze the simulation before ending a session for a short encoder stall.
-  // A disconnected source or closed desk still pauses immediately.
-  const inSession=()=>Boolean((windowMode || encoder) && lastPacket && Date.now()-lastPacket<4500);
-  const emitting=()=>inSession()&&Date.now()-lastPacket<1200;
+  const emitting=()=>Boolean((windowMode || encoder) && outputFresh(lastPacket,outputClock()));
   const activeStage=()=>viewers.size>0&&(!localPanel||emitting());
   let session = '';
   let encoderWarning = '';
@@ -165,8 +162,14 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
     connected:()=>team.host.ready && !team.host.mic && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
   const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
-    output:()=>desks.size>0 && emitting(),
-    sessionAlive:()=>desks.size>0 && inSession(),clear:()=>narrator.clear()});
+    output:()=>desks.size>0 && emitting(),clear:()=>narrator.clear()});
+
+  function markOutput(){
+    // A stalled event loop can deliver the next packet before the watchdog.
+    // Inspect the old timestamp before replacing it. Never re-arm on receipt.
+    director?.guard();
+    lastPacket=outputClock();
+  }
 
   function stopEncoder() {
     narrator?.setMode('off');
@@ -238,7 +241,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       throw reject(409, 'encoder_session_conflict');
     }
     initialPacket = false;
-    lastPacket = Date.now();
+    markOutput();
     const mode=url.searchParams.get('reply');
     if(narrator){
       narrator.setMode(mode==='ai' && localPanel?'ai':mode==='local'||mode==='ai'?'local':'off');
@@ -269,7 +272,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         const info=await readJson(req);
         if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
           throw reject(400,'invalid_meter');
-        lastPacket=Date.now();
+        markOutput();
         narrator.setMode('local');
         narrator.voiceGap=Math.min(120,info.gap);
         telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted};
@@ -367,7 +370,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
-          ageMs: lastPacket ? Date.now() - lastPacket : null, encoder: encoder?.pid ?? null, encoderWarning,
+          ageMs: lastPacket===null ? null : outputClock() - lastPacket, encoder: encoder?.pid ?? null, encoderWarning,
         });
       }
       if (url.pathname === '/stage.flv') {
@@ -384,7 +387,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       res.once('close', () => {
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
-        if(player&&desks.size===viewers.size)lastPacket=0;
+        if(player&&desks.size===viewers.size)lastPacket=null;
         director?.guard();
         if(preview && !viewers.size)trialVoice.close();
       });
@@ -432,7 +435,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
       // from a second, independently drifting interval.
       if (++ticks % 2 === 0) for (const viewer of viewers) frame(viewer);
     }, mirror?100:50);
-    encoderTimer = setInterval(() => { if (encoder && Date.now() - lastPacket > encoderTimeout) stopEncoder(); }, 2000);
+    encoderTimer = setInterval(() => { if (encoder && lastPacket!==null && outputClock() - lastPacket > encoderTimeout) stopEncoder(); }, 2000);
   });
 
   function stop() {

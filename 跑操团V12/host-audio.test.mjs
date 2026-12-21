@@ -60,6 +60,29 @@ function player(t){
   return {audio,ctx,starts,requests};
 }
 
+test('即使网络给了旧的可播放标记，断线、主持中断和暂停都让音乐与音效停止',async t=>{
+  const {game,depart,step}=desk(t);
+  const {audio,starts}=player(t);
+  await audio.load({hosted:true,recording:true});
+  audio.standbyMusic=true;
+  for(const phase of ['lobby','race','photo']){
+    if(phase==='race')depart();
+    if(phase==='photo')step(ROUND);
+    const s={...game.snapshot(),source:{connected:true}};
+    assert.equal(s.phase,phase);
+    for(const patch of [{source:{connected:false}},{host:{...s.host,ready:false}},{paused:true}]){
+      audio.update(s);
+      assert.ok(audio.mode);
+      const n=starts.length;
+      audio.update({...s,...patch});
+      assert.equal(audio.mode,undefined);
+      assert.equal(audio.active.size,0);
+      audio.update({...s,...patch});
+      assert.equal(starts.length,n);
+    }
+  }
+});
+
 test('主持场客厅与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
   const {game,depart,step,narrator,calls,spoken}=desk(t);
   const {audio,ctx,starts,requests}=player(t);

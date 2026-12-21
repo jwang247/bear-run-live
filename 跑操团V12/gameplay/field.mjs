@@ -148,8 +148,11 @@ const roster = [
   ["桂花乌龙茶","下楼晒被子","球衣07","追云去","半朵棉花糖"],
   ["煎个荷包蛋","六月吹过风","慢慢走吧","阿圆呀","等个大晴天"],
 ];
-function companionRow(round, extra, players) {
-  const group=roster[(round-1)%roster.length];
+// In a hosted race every system character identifies itself even if the
+// legend is obscured by the phone's live controls. Keep nicknames offline.
+const companionLabels=companions.map((_,i)=>'陪跑'+(i+1)+'号');
+function companionRow(round, extra, players, labelSystem) {
+  const group=labelSystem?companionLabels:roster[(round-1)%roster.length];
   return companions.map(([lane, offset],i)=>{
     let name=group[i],suffix=1;
     // Never rename a viewer when a character happens to share their name.
@@ -160,7 +163,7 @@ function companionRow(round, extra, players) {
 
 // The two mascot pairs have their own rows. Reserve a full slot for each
 // large effect, so a passenger and their old place are never both drawn.
-export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=0,effects=[]}) {
+export function runningOrder({players,leader,now,source,hosted=false,round=1,yiMate=0,buMate=0,effects=[]}) {
   const special=new Map(), carried=new Set(), pairLinks=new Map();
   const active=effects.filter(e=>e.until>now && e.at<=now);
   for(const e of active)if(e.kind==='hug')carried.add(e.partner);
@@ -180,7 +183,7 @@ export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=
     if(!carried.has(p.id) && paired)r+=1.18;
   }
   const offset=(paired?Math.max(start,r-1.18):start)-gap;
-  const escorts=source?companionRow(round,offset,players):[];
+  const escorts=source?companionRow(round,offset,players,hosted && !source.preview):[];
   const tail=escorts.length?escorts.at(-1).row:gap+offset;
   const rides=active.filter(e=>e.kind==='emperor'||e.kind==='tycoon'||e.kind==='hug')
     .sort((a,b)=>a.at-b.at || a.id-b.id);
