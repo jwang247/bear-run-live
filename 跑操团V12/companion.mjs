@@ -75,11 +75,24 @@ export async function readKey(){
     return keys?.length===1?keys[0]:null;
   }catch{return null;}
 }
+// Narrow an existing topic without accepting free text or changing its rate limit.
+const focusRules=Object.freeze({
+  yiCute:['cute','有人夸一二可爱，回应一二的小细节'],
+  buCute:['cute','有人夸布布可爱，回应布布的小细节'],
+  yiCheer:['cheer','有人单独给一二加油，回应这声鼓励'],
+  buCheer:['cheer','有人单独给布布加油，回应这声鼓励'],
+  overtime:['windingDown','有人提到加班，体贴地接话，不假设已经下班'],
+  afterWork:['windingDown','有人提到下班，聊下班后的小乐趣'],
+  finishedRun:['running','有人刚跑完步，好奇路上有什么小细节']
+});
+export const validFocus=(topic,focus)=>typeof focus==='string' &&
+  Object.hasOwn(focusRules,focus) && focusRules[focus][0]===topic;
 export function validInput(v){
   return v!==null && typeof v==='object' && !Array.isArray(v) &&
-    Object.keys(v).every(k=>['topic','weather','phase','speaker','venue','angle'].includes(k)) &&
+    Object.keys(v).every(k=>['topic','weather','phase','speaker','venue','angle','focus'].includes(k)) &&
     ['topic','weather','phase','speaker'].every(k=>typeof v[k]==='string'&&Object.hasOwn(v,k)) &&
     (!('venue' in v) || (Object.hasOwn(v,'venue') && isVenue(v.venue))) &&
+    (!('focus' in v) || (Object.hasOwn(v,'focus') && validFocus(v.topic,v.focus))) &&
     (!('angle' in v) || (Object.hasOwn(v,'angle') && ['fresh','followup'].includes(v.angle))) &&
     Object.hasOwn(topics,v.topic) && Object.hasOwn(sky,v.weather) && Object.hasOwn(phase,v.phase) &&
     ['一二','布布'].includes(v.speaker);
@@ -96,7 +109,7 @@ function prompt(v,turn) {
     messages:[
       {role:'system',content:'为卡通小熊运动会写一句普通话对白。只写八到十七个汉字的自然口语和中文标点，不写角色名开头、解释、动作括号或表情。亲切俏皮，具体好懂。只描述给出的事实，不能编造比分、人数、昵称、奖励、规则、活动或没发生的操作。不承诺改变速度，不引导消费、关注、送礼或刷屏，不扮演真人。'},
       {role:'user',content:'角色：'+(first?'一二，活泼，善用拟声词。':'布布，憨厚，喜欢打趣自己。')+
-        place+sky[v.weather]+'，'+phase[v.phase]+'。'+topics[v.topic][0]+'。'+memory+angles[turn%angles.length]+'。'}
+        place+sky[v.weather]+'，'+phase[v.phase]+'。'+(v.focus?focusRules[v.focus][1]:topics[v.topic][0])+'。'+memory+angles[turn%angles.length]+'。'}
     ]
   };
 }

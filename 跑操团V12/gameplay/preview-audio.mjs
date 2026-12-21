@@ -3,7 +3,7 @@ import {Dialogue} from '../dialogue.mjs';
 
 // The preview has an opt-in local destination, no recorder and no second clock.
 // Only fetch a spoken line while its exact scene and sequence are still visible.
-const scene=s=>s.round+':'+(s.lobby?'lobby:'+s.lobby.activity?.serial:
+const scene=s=>s.round+':'+(s.lobby?(s.trackOnly?'start':'lobby:'+s.lobby.activity?.serial):
   s.photoUntil>s.now?'photo':s.phase??'race');
 export function previewAudio(button,onListening=()=>{}) {
   let latest=null,session=null;
@@ -131,7 +131,7 @@ export function previewAudio(button,onListening=()=>{}) {
       trial.venue=latest.venue;
       trial.round=latest.round;
       update(latest);
-      label('关闭试听',true,'仅本机播放，客厅轻音乐和跑操原曲自动切换，音量 22%');
+      label('关闭试听',true,'仅本机播放，操场伴奏和跑操原曲自动切换，音量 22%');
       if(!audio.bg)musicError();
       onListening(true);
     }catch{

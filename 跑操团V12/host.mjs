@@ -1,5 +1,3 @@
-import {games} from './gameplay/activities.mjs';
-
 const pace={slow:['放慢脚步',.76],normal:['恢复常速',1],fast:['加快脚步',1.24]};
 const wishes={slow:'慢走',normal:'常速',fast:'加速'};
 const no=reason=>({ok:false,reason});
@@ -78,8 +76,6 @@ export class HostSession {
       if(!g.lobby)return no('stale');
       if(g.players.length===0)return no('empty');
       return g.depart('host');
-    }else if(action==='activity' && g.lobby && Object.hasOwn(games,value)){
-      g.activities.start(g.lobby,g.lobby.time,value);
     }else if(action==='poll' && g.phase==='race' && !this.poll){
       this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
     }else if(action==='pace' && g.phase==='race' && Object.hasOwn(pace,value)){

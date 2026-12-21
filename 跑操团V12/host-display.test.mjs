@@ -1,17 +1,16 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame} from './lobby.mjs';
-import {LIMIT,ROUND,gifts} from './gameplay/game.mjs';
+import {LIMIT,ROUND,gifts,PACER_ROW} from './gameplay/game.mjs';
 import {hostStatus,ready,showGifts,photoResult} from './gameplay/host-display.mjs';
-import {lobbyMeter,phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
-import {roomLines} from './gameplay/room.mjs';
-import {drawRoomRides} from './gameplay/room-rides.mjs';
+import {phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
+import {arrangeEffects} from './gameplay/effects.mjs';
 import {runningOrder} from './gameplay/field.mjs';
 
 globalThis.Image=class {};
 globalThis.Path2D=class {};
 after(()=>{delete globalThis.Path2D});
-const {liveNotice,menu,forecast,cast}=await import('./gameplay/paint.mjs');
+const {liveNotice,menu,forecast,cast,header,startingLine}=await import('./gameplay/paint.mjs');
 delete globalThis.Image;
 
 function state(){
@@ -34,7 +33,7 @@ function capture(draw){
 }
 const race=s=>({...s,lobby:null,elapsed:39,now:39});
 const photo=s=>({...race(s),album:{at:ROUND},elapsed:ROUND,now:ROUND+2,photoUntil:ROUND+8,waiting:2});
-const meter=s=>capture(c=>lobbyMeter(c,s));
+const meter=s=>capture(c=>{header(c,s,0,s.lobby.time);menu(c,s,s.lobby.time)});
 const board=s=>capture(c=>menu(c,s.lobby?race(s):s,39));
 const result=s=>capture(c=>photoResult(c,photo(s),ROUND+2));
 function inFrame({labels},cam={x:0,scale:1}){
@@ -63,22 +62,23 @@ test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉�
   inFrame(capture(c=>forecast(c,race(s))));
 });
 
-test('客厅由主持人发令，满赞和活动结束不许诺自动开跑，查队及递水有对应反馈',()=>{
-  const s=state(),r=s.lobby;
-  r.likes=r.goal;
+test('起跑线沿用本场操场和报名牌，没有旧场景、场地投票或开跑倒计时',()=>{
+  const s=state();
+  assert.equal(s.trackOnly,true);
+  assert.equal(s.lobby.activity,null);
   const lines=meter(s).text;
   assert.match(lines,/发「报名」免费入队/);
-  assert.match(lines,/2 人已入队/);
+  assert.match(lines,/观众入队 2 人/);
+  assert.match(lines,/等待发令/);
   assert.match(lines,/教练发令后开跑/);
-  assert.ok(lines.includes('赞 '+r.goal+'/'+r.goal));
-  assert.doesNotMatch(lines,/集满|自动|马上出发/);
-  r.activity.done=true;
-  assert.equal(roomLines(s,5).text,'等教练选下一项');
-  r.locateId=1;r.locateUntil=9;
-  assert.match(roomLines(s,6).text,/小树，找到你啦/);
-  r.drinkUntil=13;
-  assert.match(roomLines(s,10).text,/喝口水/);
+  assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|自动|马上出发|05:00|第 1 圈/);
+  assert.equal(capture(c=>forecast(c,s)).text,'');
+  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/礼物特效开跑后生效/);
+  const title=v=>capture(c=>liveNotice(c,v,0)).text;
+  assert.equal(title(s),title(race(s)));
+  assert.doesNotMatch(title(s),/客厅/);
   assert.match(result(s).text,/发「报名」排下一场 · 已排队 2 人/);
+  assert.match(result(s).text,/秒后回起跑线/);
   assert.match(board({...race(s),elapsed:ROUND-1}).text,/排下一场/);
 });
 
@@ -120,7 +120,6 @@ test('每种暂停和面板失联时三阶段都停掉互动引导，不显示�
       assert.ok(panel.text.includes(hostStatus(halted)));
       assert.doesNotMatch(panel.text,/免费入队|小心心|口令|报名|送你花花/);
     }
-    assert.equal(roomLines(halted,0).text,hostStatus(halted));
     assert.equal(capture(c=>forecast(c,race(halted))).text,'');
   }
 });
@@ -138,15 +137,47 @@ test('36 字回执完整可见，合影发声时回执移至字幕下方',()=>{
   inFrame(board(s),phone);
 });
 
-test('客厅满员时查队的观众优先乘车，定位结束后按原名单轮换',()=>{
-  const s=state();
-  s.players=Array.from({length:LIMIT},(_,i)=>({name:'队员'+(i+1),id:i+1}));
-  Object.assign(s.lobby,{riders:s.players,locateId:LIMIT,locateUntil:4});
-  const first=capture(c=>drawRoomRides(c,s,.9));
-  assert.equal(first.text,'队员'+LIMIT);
-  const later=capture(c=>drawRoomRides(c,s,9));
-  assert.ok(later.labels.length>0);
-  assert.ok(!later.text.includes('队员'+LIMIT));
+test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不会在发令时重复入场',()=>{
+  for(const preview of [false,true]){
+    const g=new LobbyGame({hosted:true,demo:false,preview});
+    g.host.open();
+    const snapshot=()=>({...g.snapshot(),source:{connected:true,preview}});
+    for(const gift of ['墨镜','棒棒糖','小心心']){
+      assert.ok(g.dispatch({type:'gift',name:gift,uid:gift,gift}).ok);
+    }
+    const sample=(s,t)=>{
+      const line=startingLine(s),front=PACER_ROW/20;
+      const team=cast(line,front,t,new Map(),runningOrder(line));
+      arrangeEffects(team,line,t,front);
+      return team;
+    };
+    const first=snapshot(),effects=structuredClone(first.effects);
+    assert.ok(effects.length>0);
+    const before=sample(first,0);
+    assert.ok(before.every(p=>p.pose==='stand'&&!p.feature));
+    assert.equal(before.filter(p=>p.p.pacer).length,2);
+    assert.equal(before.filter(p=>p.p.id>0).length,3);
+    g.tick(70);
+    const still=snapshot(),group=sample(still,70);
+    assert.deepEqual(group.map(p=>[p.x,p.y]),before.map(p=>[p.x,p.y]));
+    const id=still.players[0].id;
+    Object.assign(still.lobby,{locateId:id,locateUntil:74});
+    assert.equal(sample(still,71).find(a=>a.high).p.id,id);
+    assert.ok(!sample(still,75).some(a=>a.high));
+    g.jumpOnce();g.tick(.45);
+    const up=sample(snapshot(),70.45).filter(p=>p.hop);
+    assert.equal(up.length,1);assert.ok(up[0].p.pacer);
+    const pending=snapshot();
+    assert.deepEqual(pending.effects,effects);
+    assert.equal(pending.elapsed,0);
+    assert.ok(g.host.control('depart').ok);
+    const live=snapshot();
+    assert.equal(live.venue,first.venue);assert.equal(live.trackShape,first.trackShape);
+    const team=cast(live,live.front,live.now,new Map(),runningOrder(live));
+    assert.ok(team.filter(p=>p.p.id>0).every(p=>p.x!==270||p.y!==432));
+    arrangeEffects(team,live,live.now,live.front);
+    assert.ok(team.some(p=>p.feature==='emperor'));
+  }
 });
 
 test('查队高亮只放大当前队员，不改变跑道位置或裁掉长屏边缘',()=>{

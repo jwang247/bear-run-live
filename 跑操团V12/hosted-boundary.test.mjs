@@ -22,7 +22,7 @@ for(const [gift,seconds,kind] of [
   ['闪耀星辰',60,'tycoon'],['墨镜',60,'emperor'],['爱你呦',20,'hug'],['抖音',5,'water'],
   ['鲜花',6,'flightUntil'],['棒棒糖',12,'giant'],['玫瑰',4,'peel'],
 ]){
-  test(gift+' · 刚好够时长立即执行，少 0.1 秒排到下场，客厅等待不消耗时长',()=>{
+  test(gift+' · 刚好够时长立即执行，少 0.1 秒排到下场，起跑前等待不消耗时长',()=>{
     for(const deficit of [0,.1]){
       const {api,g,give,chat,last}=fixture();
       g.tick(ROUND-seconds+deficit);

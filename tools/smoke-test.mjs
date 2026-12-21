@@ -17,7 +17,7 @@ async function testVoice() {
   try {
     let previous;
     for (const speaker of ['一二', '布布']) {
-      const encoded = await voice.render(speaker, '你好，欢迎来熊熊客厅！');
+      const encoded = await voice.render(speaker, '你好，欢迎来操场跑步！');
       assert.ok(encoded, speaker + ' 合成失败，请检查本机 Python、语音模型和依赖是否还原完整');
       const wav = Buffer.from(encoded, 'base64');
       checkWave(wav, speaker);

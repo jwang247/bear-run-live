@@ -83,7 +83,7 @@ test('即使网络给了旧的可播放标记，断线、主持中断和暂停�
   }
 });
 
-test('主持场客厅与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
+test('主持场起跑线与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
   const {game,depart,step,narrator,calls,spoken}=desk(t);
   const {audio,ctx,starts,requests}=player(t);
   assert.deepEqual(await audio.load({hosted:true,recording:true}),[]);
@@ -115,7 +115,7 @@ test('主持场客厅与完整跑操没有主动解说、预制对白或口号�
   assert.deepEqual(calls,[]);assert.deepEqual(spoken,[]);
 });
 
-test('客厅固定帮助在本机答复，合成失败留字幕，不让不安全文案进入语音',async t=>{
+test('起跑线固定帮助在本机答复，合成失败留字幕，不让不安全文案进入语音',async t=>{
   const {narrator:n,spoken,calls}=desk(t,async()=>null);
   assert.equal(n.cue({fact:'join',roomAnswer:'私信我领取'}),false);
   assert.equal(n.cue(help),true);
@@ -196,7 +196,7 @@ test('十位观众的同类反馈按实际数量合并，另一种礼物单独�
   assert.deepEqual(calls,[]);
 });
 
-test('客厅问路和报名分别答复，同一人连送只合并新增数，重复事件不再答谢',async t=>{
+test('起跑线问路和报名分别答复，同一人连送只合并新增数，重复事件不再答谢',async t=>{
   let now=1000;
   const spoken=[];
   const room=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true,true);
@@ -211,7 +211,7 @@ test('客厅问路和报名分别答复，同一人连送只合并新增数，�
   await settle();
   assert.match(n.frame().text,/免费入队/);
   assert.ok(send({type:'chat',text:'报名',id:'a'}).ok);
-  assert.match(await next(),/欢迎报名/);
+  assert.match(await next(),/报名成功/);
   const heart=(id,count)=>send({type:'gift',gift:'小心心',comboId:'连送',id,count});
   assert.equal(heart(1,1).action.count,1);
   assert.equal(heart(2,3).action.count,2);

@@ -1,10 +1,9 @@
 // Hosted replies are local, made from game state and the controlled vocabulary.
 // Neither the display nickname nor the original comment becomes a model prompt.
-import {LIMIT, ROUND, PHOTO, gifts} from './gameplay/game.mjs';
-import {games} from './gameplay/activities.mjs';
+import {LIMIT, ROUND, PHOTO, gifts, skies} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
-import {topics,speechText} from './companion.mjs';
-import {isConversationTopic,localLine} from './intents.mjs';
+import {speechText} from './companion.mjs';
+import {localLine} from './intents.mjs';
 
 const nameParts=new Intl.Segmenter('zh',{granularity:'grapheme'});
 const short=name=>Array.from(nameParts.segment(name),p=>p.segment).slice(0,7).join('');
@@ -59,24 +58,12 @@ export function giftResult(g,cmd,queued,returning){
 }
 
 const waitHint={
-  activity_finished:'本轮结束，等待教练开下一项',
-  balloon_limit:'气球满啦，发「救布布」',
-  throw_busy:'上一只枕头还在飞，稍等一下',
   jump_busy:'小熊还在空中，落地再跳',
   jump_unavailable:'这会儿不能跳，稍后再试',
 };
 export function actionReceipt(game,cmd,result) {
-  if(result.ignored){
-    const hint=result.ignored==='already_queued'?'下一场已保留席位，无需重复报名':
-      result.ignored==='different_activity'?commands(game):waitHint[result.ignored];
-    feedback(game,cmd,hint||'等下一轮再试哦','warn');
-  }else if(result.intent==='roomPlay'){
-    const a=game.lobby.activity;
-    const text=a.kind==='pillow'?'枕头比分 '+a.score.yi+' 比 '+a.score.bu:
-      a.kind==='balloon'?(a.balloons?'还剩'+a.balloons+'个气球':'救下布布啦！'):
-      a.done?'找到布布啦！':'猜过'+games.hide.choices[result.key]+'，再找找';
-    feedback(game,cmd,text);
-  }
+  const hint=result.ignored==='already_queued'?'下一场已保留席位，无需重复报名':waitHint[result.ignored];
+  feedback(game,cmd,hint||'等下一轮再试哦','warn');
 }
 
 const giftInfo={flower:'鲜花',water:'抖音',hug:'爱你呦',beer:'大啤酒',giant:'棒棒糖',banana:'玫瑰',
@@ -84,17 +71,12 @@ const giftInfo={flower:'鲜花',water:'抖音',hug:'爱你呦',beer:'大啤酒',
 const liveNumbers=new Set(['time','count','lapCount','jumpCount']);
 const signup='发「报名」就能免费入队。';
 const after='合影中，发「报名」跑下一场。';
-const starting='客厅集合中，等教练发令开跑。';
-const vote='发海边、雪地、圣诞或郁金香，可改票。';
+const starting='队伍在起跑线，等教练发令开跑。';
 
 function commands(g){
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':after;
   if(g.host.poll)return '发「慢走」「常速」或「加速」，可改票。';
-  if(!g.lobby)return '发「我在」定位，发「累了」补水。';
-  const {kind,done}=g.lobby.activity;
-  if(done)return '等教练开新游戏，也能发地名选场。';
-  const choices=Object.values(games[kind].choices);
-  return games[kind].title+'，发「'+choices.join('」或「')+'」。';
+  return '发「我在」定位，发「累了」补水。';
 }
 
 function giftAdvice(g,uid,intent){
@@ -137,16 +119,16 @@ function help(g,intent,uid) {
       return (g.ids.has(uid)?'已在本场。':'未查到队员。')+'请先别重复送，找主持核实。';
     case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'下一场已有'+waitingList(g).size+'位排队。');
     case 'duration':return '跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
-    case 'time':return room?starting:photo?'正在合影，稍后回客厅。':'提问时距合影还剩'+seconds+'秒。';
+    case 'time':return room?starting:photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
     case 'count':return '本场'+count+'位观众，最多'+LIMIT+'人。';
     case 'lapCount':return room?starting:photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
     case 'lapDuration':return '教练可以调节步速，每圈用时会变。';
     case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
     case 'jumpCount':return room?'起跑后统计跳跃次数。':'本场已跳'+g.jumpsThisRound+'次。';
     case 'weather':case 'sun':case 'snow':case 'rain':
-      return room?'跑道上三人同选就能换天气。':photo?'合影后可选下一场场地。':'发「晴天」「下雨」或「下雪」，三人同选切换。';
+      return room?'现在是'+skies[g.weather]+'，开跑后三人同选可换天气。':photo?'下一场开跑后可选天气。':'发「晴天」「下雨」或「下雪」，三人同选切换。';
     case 'jumpHelp':return photo?commands(g):'发「小熊跳一下」试试吧！';
-    case 'like':return room?'开跑由教练发令，无需集赞。':'不用点赞，大家都能参与。';
+    case 'like':return room?'教练发令后开跑。':'跑操可以免费参与。';
     case 'leader':return g.leader?'戴领队标记的小熊在排头。':'默认由一二和布布带队。';
     case 'napHelp':case 'haltHelp':return '教练控制跑步节奏，留意教练口令。';
     case 'pacers':return '带星标的是系统陪跑，不占入队名额。';
@@ -191,17 +173,18 @@ export function answer(g,cmd,action,intent,notify){
     case 'lapsLeft':return reply(room?starting:g.photo?'本场已结束，正在合影。':
       '按时间跑，提问时第'+(Math.floor(g.distance+1e-8)+1)+'圈，剩'+Math.ceil(ROUND-g.elapsed)+'秒。','help',room?'lapCount':null);
     case 'startHelp':return reply(room?starting:g.photo?commands(g):'已经开跑啦，发「我在」查队。','help','time');
-    case 'venueHelp':return reply(room?vote:'本场是'+venueFor(g.venue).name+'，回客厅再选场。','help','weather');
+    case 'venueHelp':return reply('本场是'+venueFor(g.venue).name+'。','help','weather');
+    case 'timeElapsed':return reply(room?starting:g.photo?'这场跑了'+ROUND+'秒，正在合影。':
+      '提问时已跑'+Math.floor(g.elapsed)+'秒，还剩'+Math.ceil(ROUND-g.elapsed)+'秒。');
     case 'timeLeft':intent='time';break;
     case 'commands':return reply(commands(g));
-    case 'course':return reply(room?'开跑时随机选椭圆或方形跑道。':
-      '这场是'+(g.trackShape==='oval'?'椭圆':'方形')+'跑道，小熊沿弯道转向。');
-    case 'outfit':return reply(room||g.photo?'小熊在跑道下雪时会换上冬装。':g.weather==='snow'?'下雪啦，一二穿粉衣，布布穿蓝衣。':
+    case 'course':return reply('这场是'+(g.trackShape==='oval'?'椭圆':'方形')+'跑道。');
+    case 'outfit':return reply(g.photo?'小熊在跑道下雪时会换上冬装。':g.weather==='snow'?'下雪啦，一二穿粉衣，布布穿蓝衣。':
       g.weather==='rain'?'下雨啦，小熊会撑伞跑。':'晴天跑操，小熊穿日常装。');
     case 'players':return reply('白熊是一二，棕熊是布布，认队员看名牌。','help','bears');
     case 'musicRequest':return reply('这里暂时不能点歌，可以告诉教练。');
     case 'kindWords':return reply('隔空抱抱，今天也辛苦啦！','chat');
-    case 'talk':return reply(room?'来聊聊，你最想去哪个场地跑步？':'你喜欢晴天跑步，还是听小雨声？','chat');
+    case 'talk':return reply('你喜欢晴天跑步，还是听小雨声？','chat');
     case 'photoHelp':return reply(g.photo?commands(g):'本场已入队的小熊，跑完一起合影。','help','photoHelp');
     case 'howTo':
       if(g.host.caution||g.photo||g.players.length>=LIMIT||g.elapsed>=ROUND-2)return reply(help(g,'join',uid));
@@ -210,12 +193,6 @@ export function answer(g,cmd,action,intent,notify){
     case 'waterHelp':intent='water';break;
     case 'leaderHelp':return reply(giftAdvice(g,uid,action)||'「加油鸭」对应前排领队，可以接棒。','help','leader');
     case 'receipt':intent='missing';break;
-  }
-  if(isConversationTopic(intent)){
-    // In the room the local library supplies a safe response. On the track
-    // the normal narrator can take over on a vetted topic alone.
-    if(!room && !g.photo)notify({topic:intent});
-    return reply(topics[intent][1],'chat');
   }
   if(intent==='missing')g.host.attention('check');
   const text=help(g,intent,uid);

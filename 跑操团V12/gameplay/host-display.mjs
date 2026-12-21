@@ -2,12 +2,14 @@
 // or infer successful delivery from the reader's connection badge.
 import {box,text,oval,clamp} from './field.mjs';
 import {drawBear} from './bears.mjs';
+import {venueFor} from './venues.mjs';
 import {LIMIT,ROUND} from './game.mjs';
 import {drawName,fitName,virtualStar} from './nametags.mjs';
 
 const green='#155743',ink='#4c341f',paper='#fffdf3',red='#9f3046';
 const paused={waiting:'教练准备中',paused:'教练暂停了互动',closed:'本场互动已结束',
   output:'画面同步暂停',offline:'互动连接中断',unattended:'互动已暂停'};
+export const atStart=s=>s.trackOnly===true&&!!s.lobby;
 export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
 const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
@@ -35,7 +37,8 @@ export function hostMast(c,s,title,clock){
   box(c,61,134,86,33,12,green,'#fff8e2',1.2);
   text(c,s.source.preview?'离线试玩':'北京时间',104,142,10.5,75,'#ffe9a8');
   text(c,clock,104,157,15.5,75,paper,900);
-  text(c,title,218,144,s.lobby||photo?16:14.5,128,ink,900);
+  if(atStart(s))title=venueFor(s.venue).name+' · '+(s.trackShape==='square'?'方块':'椭圆');
+  text(c,title,218,144,(s.lobby&&!atStart(s))||photo?16:14.5,128,ink,900);
   text(c,hostStatus(s),218,159,11.8,129,live?green:red);
   box(c,289,139,1,23,.5,'#d8c8aa');
   text(c,'AI 辅助解说',341,143,12,94,ink);
@@ -55,7 +58,7 @@ function receipt(c,item,x,y,width,height,size){
   }else drawName(c,layout,x,y,color);
 }
 
-function signUp(s,photo=false){
+export function signUp(s,photo=false){
   if(s.host.caution)return '即将暂停，暂勿送礼';
   if(photo||nextOnly(s))return noSeats(s)?'下场名额已满':'发「报名」排下一场';
   return s.players.length>=LIMIT?'本场已满，等下一场':'发「报名」免费入队';
@@ -107,11 +110,14 @@ export function hostBanners(c,s,t,invite){
     text(c,invite.action,270,364,16.5,214,red);
   }else{
     text(c,signUp(s),270,342,19.2,217,red,900);
-    const hint=showGifts(s)?quickHints[Math.floor(t/5)%quickHints.length]:
+    const hint=atStart(s)?(showGifts(s)?'礼物特效开跑后生效':'教练发令后开跑'):
+      showGifts(s)?quickHints[Math.floor(t/5)%quickHints.length]:
       s.host.manual?'等主持人确认':'跑完一起拍合照';
     text(c,hint,270,364,16.8,215,green);
   }
-  for(const [x,label] of [[193,'教练口令'],[347,speeds[s.host.pace]??speeds.normal]]){
+  const chips=atStart(s)?[[193,'起跑线'],[347,'准备中']]:
+    [[193,'教练口令'],[347,speeds[s.host.pace]??speeds.normal]];
+  for(const [x,label] of chips){
     box(c,x-38,400,76,27,12,'#fffbedf7',green,1.4,1.5);
     text(c,label,x,413.5,16,69,green,900);
   }
@@ -156,7 +162,8 @@ export function photoResult(c,s,t){
   else text(c,signUp(s,true)+(s.nextSeats?' · 已占 '+s.nextSeats+' 席':s.waiting?' · 已排队 '+s.waiting+' 人':''),270,y,20,416,green);
   if(!s.photoCaption)text(c,'今天也一起跑过啦！',270,822,22,360,green);
   const hold=s.host.caution||noSeats(s);
-  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅 · '+(hold?reminder(s):'等教练发令'),270,864,17,403,hold?red:green);
+  const next=s.trackOnly?' 秒后回起跑线 · ':' 秒后回客厅 · ';
+  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+next+(hold?reminder(s):'等教练发令'),270,864,17,403,hold?red:green);
 }
 
 // A cup, straw and two glints sit beside the participating bear.

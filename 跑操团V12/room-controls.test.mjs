@@ -4,57 +4,31 @@ import {createStage} from './stage-feed.mjs';
 import {RunAudio} from './gameplay/sound.mjs';
 import {LobbyGame} from './lobby.mjs';
 
-for(const preview of [true,false])test('Activity controls are local, versioned and preview-only · '+preview,async()=>{
+for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和模拟点赞 · '+preview,async()=>{
   const stage=createStage({preview});
   await new Promise(done=>stage.server.listen(0,'127.0.0.1',done));
   try{
     const uri='http://127.0.0.1:'+stage.server.address().port,g=stage.interactions.game;
-    const send=async(kind,value,serial=g.lobby.activity.serial,origin=uri)=>{
+    const send=async(kind,value,serial=1,origin=uri)=>{
       const r=await fetch(uri+'/room',{method:'POST',headers:{origin,'content-type':'application/json'},
         body:JSON.stringify({round:g.round,phase:g.phase,kind,value,serial})});
       return {status:r.status,data:await r.json()};
     };
-    const old=g.lobby.activity.serial;
-    assert.equal((await send('switch','balloon',old,'https://example.com')).status,403);
-    assert.equal((await send('switch','__proto__')).status,409);
-    if(!preview){
-      for(const k of ['hide','pillow','balloon'])assert.equal((await send('switch',k)).status,409);
-      assert.equal((await send('play','yi')).status,409);
-      assert.equal(g.lobby.activity.serial,old);
-      return;
+    assert.equal(g.trackOnly,true);
+    assert.equal(g.lobby.activity,null);
+    assert.equal(g.riders,null);
+    assert.equal((await send('switch','balloon',1,'https://example.com')).status,403);
+    for(const [kind,value] of [['switch','balloon'],['switch','hide'],['switch','pillow'],['play','rescue'],['play','yi'],['total',7000],['like'],['beach']]){
+      assert.equal((await send(kind,value)).status,409);
     }
-    await send('like');
-    await send('beach');
-    assert.equal((await send('switch','balloon')).status,200);
-    assert.equal((await send('play','rescue',old)).status,409);
-    assert.equal((await send('play','__proto__')).status,409);
-    assert.equal((await send('play','constructor')).status,409);
-    assert.equal((await send('play','higher')).status,200);
-    assert.equal(g.lobby.activity.balloons,6);
-    for(let i=0;i<6;i++)await send('play','rescue');
-    assert.equal(g.lobby.activity.done,true);
-    await send('switch','hide');
-    const s=g.lobby.activity.spot;
-    await send('play',s);
-    const first=g.lobby.activity.winner;
-    assert.ok(first);
-    assert.equal((await send('play',s)).data.ignored,'activity_finished');
-    assert.equal(g.lobby.activity.winner,first);
-    await send('switch','pillow');
-    await Promise.all([send('play','yi'),send('play','bu'),send('play','yi')]);
-    assert.deepEqual(g.lobby.activity.score,{yi:1,bu:1});
-    assert.equal(g.players.length,0);
-    await send('heart');
-    assert.equal(g.players.length,1);
-    assert.equal(g.lobby.riderTimes[g.players[0].id],0);
-    assert.equal(g.lobby.likes,500);assert.equal(g.lobby.venueVotes.beach,1);
     const status=await (await fetch(uri+'/status')).json();
     assert.equal(status.commentary.used,0);assert.equal(status.encoder,null);
-    assert.doesNotMatch(JSON.stringify(status.room),/试玩队员|probe|winner|spot/);
-    for(const name of ['activities','room-play','room-hide','room-rides']){
-      const res=await fetch(uri+'/'+name+'.mjs');
-      assert.equal(res.status,200);await res.text();
-    }
+    assert.equal(status.room.trackOnly,true);
+    assert.equal(g.snapshot().lobby.activity,null);
+    assert.equal(g.players.length,0);
+    assert.equal((await send('signup')).status,preview?200:409);
+    assert.equal(g.players.length,preview?1:0);
+    assert.doesNotMatch(JSON.stringify(status.room),/balloon|pillow|riderTimes|likes|venueVotes/);
   }finally{await stage.stop();}
 });
 

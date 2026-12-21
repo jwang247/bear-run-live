@@ -92,21 +92,22 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
       if(preview){
         assert.equal((await fetch(origin+'/stage.flv')).status,403);
         assert.equal((await cmd('start')).status,409);
-        for(const k of ['heart','jump','hello','like','like','like'])assert.equal((await cmd(k)).status,200);
-        assert.equal(stage.interactions.game.lobby.likes,1500);
+        for(const k of ['heart','jump','hello','signup'])assert.equal((await cmd(k)).status,200);
+        assert.equal(stage.interactions.game.players.length,2);
         assert.equal(stage.interactions.game.lobby.time,0);
-        assert.equal((await cmd('like')).status,200);
+        assert.equal((await cmd('like')).status,409);
         assert.equal(stage.interactions.game.phase,'lobby');
         assert.equal(stage.interactions.game.host.control('depart').ok,true);
         assert.equal(stage.interactions.game.phase,'race');
         assert.equal((await cmd('photo','race')).status,200);
         stage.interactions.game.tick(8);
-        assert.equal(stage.interactions.game.lobby.likes,0);
-        assert.equal((await cmd('like','lobby',2)).status,200);
-        assert.equal(stage.interactions.game.lobby.likes,500);
+        assert.equal(stage.interactions.game.lobby.activity,null);
+        assert.equal((await cmd('like','lobby',2)).status,409);
+        assert.equal((await cmd('signup','lobby',2)).status,200);
+        assert.equal(stage.interactions.game.players.length,1);
       }else{
         stage.interactions.heartbeatUpdate({connected:true});
-        for(const k of ['hello','heart','jump','call','start','photo','like','total'])assert.equal((await cmd(k)).status,409);
+        for(const k of ['signup','hello','heart','jump','call','start','photo','like','total'])assert.equal((await cmd(k)).status,409);
         assert.equal(stage.interactions.game.players.length,0);
       }
       for(const url of ['/','/room-art.mjs','/room.mjs','/paint.mjs','/sound.mjs','/gifts/heart.svg']){
@@ -119,8 +120,7 @@ test('Desk script parses and all referenced UI elements exist',()=>{
   const html=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
   const inline=html.split('<script type="module">')[1].split('</script>')[0].replace(/^import .*/gm,'');
   new Script(inline);
-  const art=readFileSync(new URL('./gameplay/room.mjs',import.meta.url),'utf8');
-  assert.doesNotMatch(html+art,/[35]\s*分钟|[三五]分钟|(?:180|300)\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
-  assert.match(art,/集满.*赞去跑操/);
+  assert.doesNotMatch(html,/[35]\s*分钟|[三五]分钟|(?:180|300)\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
+  assert.doesNotMatch(html,/客厅|捉迷藏|枕头|气球吊布布|data-switch|点赞|弹幕选场/);
   for(const [,id] of inline.matchAll(/(?:el\('|querySelector\('#)(\w+)'\)/g))assert.ok(html.includes('id="'+id+'"'),id);
 });

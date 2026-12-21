@@ -1,9 +1,10 @@
-import {Companion,topics,speechText} from './companion.mjs';
+import {Companion,topics,speechText,validFocus} from './companion.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import {localLine,isFactIntent,isConversationTopic} from './intents.mjs';
 import {giftLine,lobbyLine,publicName,GIFT_VARIANTS} from './gift-lines.mjs';
 import {replyOptions} from './reply-options.mjs';
 import {Variety} from './variety.mjs';
+import {approvedTalk} from './track-talk.mjs';
 import {VenueMemory,openingLines,isVenue,venueFacts,venueOptions,shapeOptions} from './venue-voice.mjs';
 import {ROUND,PHOTO,gifts} from './gameplay/game.mjs';
 
@@ -150,14 +151,17 @@ export class Commentary {
     // Only the rules engine supplies roomAnswer (fixed local text). Do
     // not reinterpret it as a model prompt or synthesize raw user input.
     const roomAnswer=g.hosted && !gift && fact ? input.roomAnswer : undefined;
+    const trackLine=g.trackOnly && !gift && !fact && approvedTalk(input?.trackLine)?input.trackLine:null;
+    const localChat=trackLine && !topic;
+    const focus=trackLine && validFocus(topic,input.focus)?input.focus:null;
     if(roomAnswer && (!speechText(roomAnswer) || /\d{5}/.test(roomAnswer)))return false;
-    if(this.mode==='off' || (fact ? !isFactIntent(fact) : !Object.hasOwn(topics,topic)))return false;
+    if(this.mode==='off' || (!localChat && (fact ? !isFactIntent(fact) : !Object.hasOwn(topics,topic))))return false;
     const discard=()=>{this.stats.discarded++;return false;};
     // A long effect can be reserved before the finish. Announce the
     // reservation now, not as an effect currently happening on the track.
     const reserved=!!(g.hosted && gift?.queued && !g.lobby && !g.photo && secondsLeft(g)>=6);
     const now=this.now(),queued=!!gift?.queued&&!reserved,round=g.round+Number(queued);
-    if((g.lobby && !gift && !roomAnswer) || this.blocked() || (!queued && (g.photo || secondsLeft(g)<1.5)))return discard();
+    if((g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || (!queued && (g.photo || secondsLeft(g)<1.5)))return discard();
     const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic)) || !!sky[topic];
     if(gift || useful || topic==='scene'){
       this.memory.audience(g);
@@ -171,10 +175,10 @@ export class Commentary {
     // Asking how to sign up and actually signing up share the same intent
     // but require different responses. Suppress only identical fixed lines.
     const tag=gift ? [round,reserved?'reservation':g.lobby||queued?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
-      : round+(g.hosted&&g.lobby?':room:':':cue:')+(roomAnswer||fact||topic);
+      : round+(g.hosted&&g.lobby?':room:':':cue:')+(roomAnswer||fact||topic||trackLine);
     const lifetime=gift?.greet?8500:gift ? 22000+(queued?(PHOTO+2)*1000:0) : useful && !sky[topic]?22000:10500;
     const job={round,room:!!g.lobby,queued,tag,topic,fact,roomAnswer,venue:queued||g.lobby?undefined:g.venue,waitable:!!gift||useful,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
-      reserved,since:now,until:now+lifetime};
+      trackLine,focus,reserved,since:now,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Event IDs and cumulative gift counts have already been deduplicated
     // by events.mjs. Don't lose a subsequent gift from the same viewer.
@@ -236,7 +240,7 @@ export class Commentary {
       const n=job.units<=9999 ? job.units+(gift.gift==='小心心'?'颗':'份') : '';
       const text='收到'+n+gift.gift+'，谢谢支持！';
       answer={text,spoken:text,source:'local'};
-    }else if(gift && job.room){
+    }else if(gift && job.room && !(g.trackOnly && gift.greet)){
       answer=lobbyLine(gift,gift.variant??this.variety.index('lobby/'+(gift.gift||'hello'),GIFT_VARIANTS));
     }else if(gift?.greet){
       const {display,voice}=publicName(gift.name);
@@ -254,16 +258,22 @@ export class Commentary {
       const variant=past?0:this.variety.index('effect/'+effectKey,GIFT_VARIANTS);
       answer=giftLine({...gift,past,venue:g.venue},variant,this.variety.index('wording',GIFT_VARIANTS));
     }else if(fact)answer={text:original,source:'local'};
+    else if(job.trackLine && (!topic||this.mode!=='ai'))answer={text:job.trackLine,source:'local'};
     else if(this.mode==='ai' && !job.ambient){
       // This is deliberately a fresh object, never the incoming event.
       const modelFields=personalized ? {venue:g.venue,angle:this.memory.repeated(g,topic)?'followup':'fresh'} : {};
-      answer=await this.api.reply({topic,weather:g.weather,phase:phase(g),speaker,...modelFields});
+      answer=await this.api.reply({topic,weather:g.weather,phase:phase(g),speaker,...modelFields,...(job.focus?{focus:job.focus}:{})});
       if(!this.valid(job)){this.stats.discarded++;return;}
       this.stats.reason=answer.reason??null;
       if(answer.error || (answer.source==='deepseek' && this.variety.seen(answer.text)))
         answer={text:topics[topic][1],source:'local'};
     }else answer={text:topics[topic][1],source:'local'};
-    if(!gift && !immediate && !roomAnswer && answer.source==='local'){
+    if(job.trackLine && answer.source==='local')answer={...answer,text:job.trackLine};
+    // Don't read a recent local sentence aloud again when the deck wraps.
+    // Keep its immediate visual response, and try the wider topic library.
+    const repeat=job.trackLine && answer.source==='local' && this.variety.seen(answer.text);
+    if(repeat && !topic){this.stats.discarded++;return;}
+    if(!gift && !immediate && !roomAnswer && (!job.trackLine || repeat) && answer.source==='local'){
       const relevant=fact ? rules : venueOptions(g.venue,topic,phase(g));
       let options=[...relevant,answer.text,...replyOptions({topic,fact},context())];
       if(rules.length || (personalized && topic==='scene'))options=relevant;

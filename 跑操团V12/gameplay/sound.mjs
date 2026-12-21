@@ -3,6 +3,7 @@ import {Background,clipStart} from './background.mjs';
 import {instruments,march,pitch} from './score.mjs';
 
 export const defaults={music:67,steps:22,voice:82,effects:47};
+const warmup=[60,0,64,67,69,0,67,64,62,0,65,69,67,64,62,0];
 const roomTunes={
   balloon:[64,67,71,0,69,67,62,0,60,64,67,72,71,0,67,0],
   hide:[64,0,62,60,0,0,67,0,65,0,64,62,0,60,0,0],
@@ -239,9 +240,9 @@ export class RunAudio {
         this.roomBeat=-1;this.roomEvent=-1;this.activityId=undefined;this.roomTime=-1;
       }
       const room=s.lobby,at=this.ctx.currentTime+.02,beat=Math.floor(room.time/.49);
-      if(connected)this.roomEffects(room,at);
+      if(connected && !s.trackOnly)this.roomEffects(room,at);
       if(beat!==this.roomBeat){
-        const note=(roomTunes[room.activity?.kind]||roomTunes.balloon)[beat%16];
+        const note=(s.trackOnly?warmup:roomTunes[room.activity?.kind]||roomTunes.balloon)[beat%16];
         if(note)this.play('music',room.activity?.kind==='hide'?'pluck':'keys',at,.16,pitch(note));
         if(beat%4===0)this.play('music','keys',at,.11,pitch([48,55,53,55][(beat/4)%4]));
         this.roomBeat=beat;

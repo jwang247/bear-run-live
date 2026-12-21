@@ -7,6 +7,7 @@ import { tracker } from './panel-events.mjs';
 import { readKey } from './companion.mjs';
 import { LocalVoice } from './local-voice.mjs';
 
+const version='V'+releaseId.split('-').at(-1);
 const mac=process.platform==='darwin';
 const readerIssues=new Set(['permission','login','window','panel','layout','read_error','slow']);
 const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
@@ -127,7 +128,7 @@ async function run() {
     try{
       const [key,clip]=await Promise.all([readKey(),voice.render('一二','小熊准备好啦！')]);
       console.log(key?'已找到本机解说密钥，未发送网络请求。':'密钥不可用，将使用本机台词。');
-      console.log(clip?'V13 本机奶音合成通过。':'V13 本机奶音暂不可用，动态回答将改用字幕。');
+      console.log(clip?version+' 本机奶音合成通过。':version+' 本机奶音暂不可用，动态回答将改用字幕。');
     }finally{voice.close();}
     return;
   }
@@ -142,11 +143,11 @@ async function run() {
   await ready;
   if(preview)console.log('本地试玩 http://127.0.0.1:8912/ · 无真实消息，不启动推流。');
   else if(mirror){
-    console.log('V13 只读镜像 http://127.0.0.1:8810/   直播伴侣视频源 http://127.0.0.1:8810/stage.flv');
+    console.log(version+' 只读镜像 http://127.0.0.1:8810/   直播伴侣视频源 http://127.0.0.1:8810/stage.flv');
     console.log('请保留 8799 原主持台和输出。镜像只读取原场次、互动和解说，不启动第二个读屏程序。');
   }
   else {
-  console.log('V13 现场主持台 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
+  console.log(version+' 现场主持台 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
   console.log('默认手动代录观众评论，不访问直播伴侣。先启动本机视频源，再在主持台确认就绪。请真人在场主持，离开时在直播伴侣下播。');
   if(mac)console.log('默认本机解说。若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
   console.log('弹幕分类在本机完成。选用 DeepSeek 时按互动触发，不限累计次数，按实际用量计费。');

@@ -48,16 +48,17 @@ test('正式场未就绪不收消息，代录不能给礼物，结束不可逆�
   assert.deepEqual(command('log').items,[]);
 });
 
-test('加速模拟 8 小时无观众，点赞满、倒计时完毕均不自行开跑。人来发令只跑一轮',t=>{
+test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。有人报名后只跑一轮',t=>{
   const {g,stage,command}=setup(t);
   assert.ok(command('open').ok);
-  assert.ok(command('activity','pillow').ok);
-  const serial=g.lobby.activity.serial;
-  g.observeTotal(333,g.round);g.observeTotal(2333,g.round);
+  assert.equal(command('activity','pillow').ok,false);
+  const venue=g.venue,shape=g.trackShape;
+  assert.ok(venue && ['oval','square'].includes(shape));
+  assert.equal(g.observeTotal(2333,g.round).ok,false);
   for(let i=0;i<28800;i++)g.tick(1);
-  assert.equal(g.lobby.likes,2000);
-  assert.equal(g.lobby.activity.serial,serial);
-  assert.equal(g.lobby.activity.done,true);
+  assert.equal(g.lobby.activity,null);
+  assert.equal(g.elapsed,0);assert.equal(g.distance,0);
+  assert.equal(g.venue,venue);assert.equal(g.trackShape,shape);
   assert.equal(g.round,1);assert.equal(g.phase,'lobby');
   assert.equal(stage.status().seq,0);
   assert.ok(command('record','报名').ok);
@@ -65,6 +66,7 @@ test('加速模拟 8 小时无观众，点赞满、倒计时完毕均不自行�
   assert.equal(g.host.queue.length,1);
   assert.ok(command('depart').ok);
   assert.equal(g.host.current,null);assert.equal(g.host.queue.length,0);
+  assert.equal(g.venue,venue);assert.equal(g.trackShape,shape);
   assert.equal(stage.command({action:'depart',round:1,phase:'lobby'}).reason,'stale');
   assert.ok(command('pace','fast').ok);
   assert.equal(g.snapshot().host.paceFactor,1.24);
@@ -132,7 +134,7 @@ test('观众提到刚才的赠礼只通知主持核对，文字不能变成入�
   assert.equal(rx.summary().hearts.received,0);
 });
 
-test('开关与主持台一致，临近合影只可关闭礼物，返回客厅后再确认',t=>{
+test('开关与主持台一致，临近合影只可关闭礼物，回到起跑线后再确认',t=>{
   const {command,reader,g}=setup(t);
   command('input','panel');
   reader().heartbeatUpdate({connected:true});

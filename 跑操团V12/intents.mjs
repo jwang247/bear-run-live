@@ -2,11 +2,16 @@
 // substring, display name, link, or prompt extracted from an input message.
 import { ROUND, PHOTO, LAP, LIMIT, stripUnsafeText } from './gameplay/game.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
+import {localQuestion} from './track-questions.mjs';
 
-// Only explicit, whole comments may change a roster, an activity or a vote.
+// Only explicit, whole comments may change a roster or a vote.
 // Questions such as “怎么加入” are never a registration request.
 export function hostedCommand(text) {
   if (typeof text!=='string' || text.length>32) return;
+  const key=localQuestion(text);
+  if(key)return {action:'aside',key};
+  if (/^(?:小熊们?|布布|一二|你们?|这场|这一场)?(?:已经)?跑(?:了)?(?:多久|几分钟|多长时间)(?:了|呀|啊|呢)*[?？]?$/.test(text))return {action:'timeElapsed'};
+  if (/^(?:小熊|你们?|这场|一场)?(?:怎么跑这么久|怎么还在跑|为什么跑这么久|要跑多长时间|还要跑多久)(?:啊|呀|呢)?[?？]?$/.test(text))return {action:'timeLeft'};
   if (/^(?:慢走|慢一点|慢点)$/.test(text))return {action:'paceSlow'};
   if (/^(?:常速|保持原速|正常跑)$/.test(text))return {action:'paceNormal'};
   if (/^(?:加速|快一点|快点)$/.test(text))return {action:'paceFast'};
@@ -27,12 +32,11 @@ export function hostedCommand(text) {
   if (text==='一二一' || text==='一二一二') return {action:'chant'};
   if (/^(?:跳|小熊跳一下|小熊跳一跳|一起跳)$/.test(text)) return {action:'jump'};
   const choice=/^(?:我想去|想去|我选|选|去|投|投票|投给|改投|我要改投|我要去)([\u3400-\u9fff]{2,6}?)吧?$/.exec(text);
-  const venue=venueChoice(choice?.[1]??text);
-  if(venue) return {action:'vote',venue};
+  if(venueChoice(choice?.[1]??text))return {action:'venueHelp'};
   if (/^(?:还剩|还有|还要跑|还得跑|还需要跑|剩)(?:下)?几圈(?:呀|啊|呢|啦|到终点|结束)?[？?]?$/.test(text)) return {action:'lapsLeft'};
   if (/^(?:时间|剩余时间|还剩多久|还要多久|还要跑多久|还剩多少时间|本场时间|下一轮还有多久)[？?]?$/.test(text)) return {action:'timeLeft'};
   if (/^(?:开跑|怎么还没开跑|为什么还没开始|开始了吗|什么时候开跑|还有多久开跑)[？?]?$/.test(text)) return {action:'startHelp'};
-  if (/^(?:下一场去哪里|接下来去哪里|两千赞之后去哪里|去哪儿跑|去哪跑|怎么选场地|在哪里跑|选场地|换地图)[？?]?$/.test(text)) return {action:'venueHelp'};
+  if (/^(?:下一场去哪里|接下来去哪里|去哪儿跑|去哪跑|怎么选场地|在哪里跑|选场地|换地图|场地|地图|(?:本场|这场|现在|这里)(?:是)?(?:什么|哪个)?(?:场地|地图|操场)|这是什么地方)[？?]?$/.test(text)) return {action:'venueHelp'};
   if (/^(?:本轮口令|口令|本轮怎么玩|玩什么|换|可以干什么)[？?]?$/.test(text)) return {action:'commands'};
   if (/^(?:玩法|怎么玩|规则|一起跑吧|免费玩法)[？?]?$/.test(text)) return {action:'howTo'};
   if (/^(?:这个礼物是做什么的|查看礼物|怎么查礼物|礼物玩法)[？?]?$/.test(text)) return {action:'giftHelp'};

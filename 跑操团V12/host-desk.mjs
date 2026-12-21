@@ -1,4 +1,4 @@
-import {venues} from './venues.mjs';
+import {venueFor} from './venues.mjs';
 const el=id=>document.getElementById(id);
 const failures={
   capacity:'即将合影或下场已满，暂时不能开启礼物反馈。请先核对名额和排队情况。',
@@ -78,7 +78,7 @@ export function hostDesk(refresh){
       !live?(h.reason==='offline'?'请核对漏收的互动。连接恢复后请主动确认，再按需开启礼物。':
         !d.output?'先启动本机画面，再核对麦克风、真人出镜与 AI 标识。':'请保持现场主持，确认画面、声音和输入，再继续。'):
       h.mic?'小熊已让声，请用直播伴侣麦克风现场讲解。':lobby?
-        (count?'公布投票结果，决定何时发令。':'邀请大家先发「报名」，再选一个跑步场地。'):
+        (count?'队员已就位，可以发令开跑。':'发「报名」加入跑操，首位队员到达后就能发令。'):
         frame.phase==='race'?'听听观众想慢走还是加速，带队改变节奏。':'回顾这场比赛，下一轮仍需教练发令。';
     el('inputSelect').hidden=simulated||d.input==='external';
     el('inputMode').value=d.input;
@@ -101,22 +101,21 @@ export function hostDesk(refresh){
     el('hostGifts').disabled=busy||(!h.gifts&&(h.caution||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
-    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'客厅集合':frame.phase==='race'?'跑操中':'合影中');
+    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'起跑线':frame.phase==='race'?'跑操中':'合影中');
     el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
     el('hostDepart').hidden=!lobby;
     el('hostDepart').disabled=!live||busy||!count;
     el('hostDepart').textContent=count?'教练发令开跑':'等第一位队员报名';
-    el('chooseActivity').hidden=!lobby;
     el('paceActions').hidden=frame.phase!=='race';
     el('hostPoll').hidden=frame.phase!=='race'||!!h.poll;
     el('hostPoll').disabled=busy||!live;
     el('pollStats').hidden=!h.poll;
     if(h.poll)el('pollStats').textContent='慢走 '+h.poll.slow+' 票 · 常速 '+h.poll.normal+' 票 · 加速 '+h.poll.fast+' 票。选定下方步速结束投票，暂停将清票。';
-    el('routeVote').textContent=lobby?venues.map(v=>v.short+' '+frame.lobby.venueVotes[v.key]).join('　'):
+    el('routeVote').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
       '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
     for(const b of panel.querySelectorAll('button[data-pick]')){
       b.disabled=!live||busy;
-      b.setAttribute('aria-pressed',String(b.dataset.pick===(lobby?frame.lobby.activity.kind:h.pace)));
+      b.setAttribute('aria-pressed',String(b.dataset.pick===h.pace));
     }
     el('manualEntry').hidden=(!simulated&&!h.manual)||closed;
     for(const b of el('manualEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
@@ -127,7 +126,7 @@ export function hostDesk(refresh){
     const preset=h.poll?'poll':frame.phase;
     if(topic!==preset){
       topic=preset;
-      const words=h.poll?['慢走','常速','加速','报名','我在']:lobby?['报名','怎么加入','我在','海边','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['报名'];
+      const words=h.poll?['慢走','常速','加速','报名','我在']:lobby?['报名','怎么加入','我在','你好','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['报名'];
       el('hostPresets').replaceChildren(...words.map(word=>{
         const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
         b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
@@ -154,7 +153,7 @@ export function hostDesk(refresh){
   };
   el('inputMode').onchange=()=>{
     const v=el('inputMode').value;
-    if(v==='panel'&&!confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论、礼物和点赞，礼物效果需另行开启。')){update();return;}
+    if(v==='panel'&&!confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物效果需另行开启。')){update();return;}
     void act('input',v);
   };
   for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{

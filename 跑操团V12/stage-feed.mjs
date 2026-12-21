@@ -1,5 +1,3 @@
-import {games} from './gameplay/activities.mjs';
-import {venues} from './gameplay/venues.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -10,7 +8,6 @@ import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
 import { VIDEO_FPS, outputFresh } from './smooth-clock.mjs';
-import {likeSampler} from './studio-likes.mjs';
 import {createMirror} from './mirror.mjs';
 import {createDirector} from './director.mjs';
 
@@ -125,7 +122,7 @@ async function renderedPaint() {
   return readFile(new URL('paint.mjs',game),'utf8');
 }
 
-export function createStage({ clock, outputClock=Date.now, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readLikes, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
+export function createStage({ clock, outputClock=Date.now, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
   if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
     throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
@@ -141,7 +138,6 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   const relay = new FlvRelay();
   let encoder;
   let lastPacket = null;
-  const likes=localPanel?likeSampler(team,readLikes):null;
   const emitting=()=>Boolean((windowMode || encoder) && outputFresh(lastPacket,outputClock()));
   const activeStage=()=>viewers.size>0&&(!localPanel||emitting());
   let session = '';
@@ -307,32 +303,14 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
           return send(res,409,{ok:false,reason:'stale'});
         if(!team.host.ready)return send(res,409,{ok:false,reason:'paused',room:team.roomInfo()});
         let result={ok:false};
-        if(preview && team.lobby && (cmd.kind==='play'||cmd.kind==='switch')){
-          const r=team.lobby,a=r.activity;
-          if(cmd.serial!==a.serial)return send(res,409,{ok:false,reason:'activity_changed'});
-          if(cmd.kind==='switch' && typeof cmd.value==='string' && Object.hasOwn(games,cmd.value)){
-            team.activities.start(r,r.time,cmd.value);
-            result={ok:true};
-          }else if(cmd.kind==='play' && typeof cmd.value==='string' && Object.hasOwn(games[a.kind].choices,cmd.value)){
-            const id=++testId,text=games[a.kind].choices[cmd.value];
-            result=interactions.event({type:'chat',text,id,name:'试玩队员'+id}).body;
-          }
-        }else if(preview && cmd.kind==='like' && team.lobby)
-          result=team.observeTotal((team.lastTotal??0)+500,cmd.round,'preview');
-        else if(!preview && cmd.kind==='total' && team.lobby && activeStage() && team.lobby.likeSource!=='studio')
-          result=team.observeTotal(cmd.value,cmd.round,'manual');
-        else if(preview && cmd.kind==='photo' && team.phase==='race')result=team.dispatch({type:'event',value:'photo'});
-        else if(preview && team.lobby && venues.some(v=>v.key===cmd.kind)){
-          // One demo voter per desk. Changing the course replaces this vote.
-          const v=venues.find(v=>v.key===cmd.kind);
-          result=interactions.event({type:'chat',name:'试玩选场',uid:'desk',text:v.short,id:++testId}).body;
-        }else if(preview && team.phase==='race' && ['sun','snowfall','rain'].includes(cmd.kind)){
+        if(preview && cmd.kind==='photo' && team.phase==='race')result=team.dispatch({type:'event',value:'photo'});
+        else if(preview && team.phase==='race' && ['sun','snowfall','rain'].includes(cmd.kind)){
           const id=++testId,text={sun:'晴天',snowfall:'下雪',rain:'下雨'}[cmd.kind];
           result=interactions.event({type:'chat',name:'天气投票'+id,text,id}).body;
-        }else if(preview && ['jump','heart','hello','glasses'].includes(cmd.kind)){
+        }else if(preview && ['jump','heart','hello','glasses','signup'].includes(cmd.kind)){
           const id=++testId;
           const item=cmd.kind==='heart'||cmd.kind==='glasses'?{type:'gift',gift:cmd.kind==='heart'?'小心心':'墨镜'}:
-            {type:'chat',text:{jump:'小熊跳一下',hello:'你好'}[cmd.kind]};
+            {type:'chat',text:{jump:'小熊跳一下',hello:'你好',signup:'报名'}[cmd.kind]};
           result=director.event({...item,id,name:'试玩队员'+id}).body;
         }
         return send(res,result.ok?200:409,{...result,room:team.roomInfo()});
@@ -426,7 +404,6 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if(ticks%40===0)director.refresh();
       director.guard();
       const active=activeStage();
-      likes?.update(active && director.pollLikes(),current);
       // A transport recovery alone must never resume a hosted round.
       if(active)team.tick(Math.min(.25,(current-previous)/1000));
       narrator.tick();
@@ -440,7 +417,6 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
 
   function stop() {
     director?.close();
-    likes?.close();
     [clockTimer, encoderTimer].forEach(clearInterval);
     stopEncoder();
     narrator?.close();

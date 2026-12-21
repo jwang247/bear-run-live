@@ -1,4 +1,4 @@
-import {ready,showGifts,hostBanners,commandBoard,photoResult,waterCup} from './host-display.mjs';
+import {ready,atStart,signUp,showGifts,hostBanners,commandBoard,photoResult,waterCup} from './host-display.mjs';
 import {venueFor,venues} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
@@ -9,7 +9,7 @@ import {phone,playSpace,mast,lobbyMeter,roomBackground,paintShade,paintAlbum,pho
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
 import {drawBadges,drawName,fitName,virtualStar} from './nametags.mjs';
-import {ROUND,LAP,gifts,skies} from './game.mjs';
+import {ROUND,LAP,JUMP_SECONDS,PACER_ROW,gifts,skies} from './game.mjs';
 import {field,clipScenery,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H,COMPANION_COUNT} from './field.mjs';
 
 const icons={};
@@ -54,13 +54,21 @@ function paw(c,x,y,size,color) {
   c.restore();
 }
 
-function header(c,s,progress,time) {
+export function header(c,s,progress,time) {
   const v=venueFor(s.venue);
   box(c,60,172,420,50,16,'#fffaf2fa','#fffef7',1.8,3);
   drawBear(c,79,184,23,{pose:'stand',white:true,time});
   drawBear(c,96,184,23,{pose:'stand',time,dir:-1});
   text(c,'一二布布跑操团',171,184,16.5,123,forest,900);
   text(c,'观众入队 '+s.players.length+' 人',299,184,13.7,110,forest,800);
+  if(atStart(s)){
+    // Reserve the same middle strip for live captions as during the race.
+    box(c,386,181,84,23,11,v.ink);
+    text(c,'等待发令',428,192.5,15.8,73,'#fffdf4',900);
+    text(c,'第 '+s.round+' 场',93,206,13.6,57,forest);
+    text(c,ready(s)?signUp(s):'暂勿送礼',252,206,14.5,240,'#9f3046',900);
+    return;
+  }
   box(c,386,181,84,23,11,v.ink);
   c.save();c.beginPath();c.arc(398,192.5,5.8,0,TAU);c.moveTo(398,188);c.lineTo(398,192.5); c.lineTo(401,194);
   c.strokeStyle='#ffffe8';c.lineWidth=1.5;c.stroke();c.restore();
@@ -215,7 +223,7 @@ function skyIcon(c,key,x,y) {
 // A small, quiet weather strip below the outer lane, in screen space.
 // It stays outside the track and never replaces a player's event or a gift.
 export function forecast(c,s) {
-  if(!s.source?.connected||s.hosted&&!ready(s))return;
+  if(atStart(s)||!s.source?.connected||s.hosted&&!ready(s))return;
   c.save();
   box(c,87,810,366,28,13,'#fffdf0dd','#ffffff7d',.9,1);
   text(c,'弹幕换天气 · 3人同选',161,824,12.6,135,'#3a5247',700);
@@ -290,6 +298,14 @@ function formation(slots,p,t) {
   return current;
 }
 
+// The starter's clock only drives warm-up moves and acknowledgements.
+// Timed rides, airborne effects and the lap clock start on the whistle.
+export function startingLine(s){
+  const hop=s.lobby.hop;
+  return {...s,leader:0,yiMate:0,buMate:0,effects:[],costumeUntil:0,
+    jump:hop&&ready(s)?{id:hop.white?-1:-2,at:hop.at,until:hop.at+JUMP_SECONDS}:null};
+}
+
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -307,6 +323,12 @@ export function cast(s,front,t,slots,order) {
     slots.get(p.id).prop=prop?.kind;
     const position=track(front,slot.row,slot.lane,s.trackShape);
     let {x,y,dir}=position;
+    if(atStart(s)){
+      const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
+      const size=(s.weather==='sun'?35:32)+(p.pacer?10:high?9:0);
+      result.push({p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false});
+      continue;
+    }
     if (p.flightUntil>t) {
       result.push({p,isLeader,progress:0,...flowerFlight(p,t,x,y,s.weather==='sun'?35:32)});
       continue;
@@ -339,7 +361,8 @@ export function cast(s,front,t,slots,order) {
       size=mix(size,61,nap);
       if (elapsed>.4 && elapsed<4.6) pose='sleep';
       if (elapsed>=4.6) y-=Math.sin(sprint*Math.PI)*55;
-    } else if (t-p.joined<1 && !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon','hug'].includes(e.kind))) {
+    } else if (t-p.joined<1 && !(s.trackOnly&&p.joined<=s.now-s.elapsed+1e-6) &&
+        !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon','hug'].includes(e.kind))) {
       const a=ease(t-p.joined);
       x=mix(midX,x,a);y=mix(432,y,a)-Math.sin(a*Math.PI)*72;
       size=mix(64,size,a);
@@ -374,11 +397,12 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   }
   ground(c,x,y,63);
   drawBear(c,x,y,63,{pose:ch?'chase':'coach',time:t,dir:x<midX-20?-1:1});
+  if(atStart(s)&&ready(s)&&s.lobby.drinkUntil>t)waterCup(c,x+20,y+11,t,1.12);
   if (ch && t-nap.at>3.8 && t-nap.at<5) {
     box(c,159,392,88,40,16,'#fffbe1','#ae6227',1.5);
     text(c,'起床！',203,412,20,78,'#833a16');
   }
-  for(const a of group)if(a.p.mate && (a.p.pacer||a.p.id>0&&a.p.mate>a.p.id)){
+  for(const a of group)if(!atStart(s)&&a.p.mate && (a.p.pacer||a.p.id>0&&a.p.mate>a.p.id)){
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
   }
@@ -405,7 +429,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
       paired:!!p.mate,costume,weather:s.weather});
     if(a.tilt)c.restore();
-    if(s.hosted && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
+    if(s.hosted && !atStart(s) && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='sleep') text(c,'Z z',x+17,y-30+Math.sin(t*5)*3,17,40,'#36253e');
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
     if(a.vortex) windColumn(c,a,true,crowded);
@@ -414,8 +438,11 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     obstacles.push({x,y,w:size*.82,h:size*.90});
     obstacles.push({x,y:y-size*.12,w:size*.66,h:size*.51,weight:9});
     if (p.pacer) {
-      const cy=top-10;
-      const cx=clamp(x,28,W-28);
+      // Place the warming-up leader's label beside the start line so
+      // the jump cannot put it behind the fixed phone scoreboard.
+      const beside=atStart(s)&&a.hop;
+      const cy=beside?Math.max(158,top-10):top-10;
+      const cx=clamp(beside?x+50:x,28,W-28);
       obstacles.push({x:cx,y:cy,w:50,h:18});
       box(c,cx-25,cy-9,50,18,8,p.white?'#fff0f2':'#ffedb6',p.white?'#ce5465':'#ab5b22',1.2,1.5);
       paw(c,cx-15,cy,11,p.white?'#c44158':'#9d4d18');
@@ -509,7 +536,7 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const msg=s.feed?.[0],h=s.host;
-    const hostKey=s.hosted?[h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,s.giftWindow,s.nextFull,
+    const hostKey=s.hosted?[atStart(s),h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,s.giftWindow,s.nextFull,
       h?.poll?.slow,h?.poll?.normal,h?.poll?.fast,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
     const key=hostKey+(!s.hosted && msg && t<msg.until?'msg:'+msg.message:s.invites?.length
       ? 'invite:'+Math.floor(t/4)+':'+s.invites.map(v=>[v.from,v.to,Math.ceil(v.until-t)].join('/')).join(',')
@@ -526,7 +553,7 @@ export function renderer(canvas) {
   return (s,t)=>{
     if(s.round!==lastRound || t<lastTime) { slots.clear();cardKey=undefined; }
     lastRound=s.round;lastTime=t;
-    if(s.lobby){
+    if(s.lobby&&!atStart(s)){
       warm(s.lobby);
       c.save();playSpace(c);
       drawAway(c,s,t,roomBackground,true);
@@ -564,10 +591,12 @@ export function renderer(canvas) {
     (winter(v.key)?winterMotion:summerMotion)(c,v.key,t);c.restore();
     weather(c,s.weather,t,v.key);
     paintShade(c,v.key);
-    const travel=s.distance+Math.max(0,t-Math.max(s.frozenUntil,s.now))/LAP*(s.host?.paceFactor??1);
+    const waiting=atStart(s);
+    const travel=waiting?0:s.distance+Math.max(0,t-Math.max(s.frozenUntil,s.now))/LAP*(s.host?.paceFactor??1);
     c.save();playSpace(c);
     drawMenu(s,t);
-    drawTeam(c,s,t,s.front+travel-s.distance,slots,paintRunner);
+    if(waiting)drawTeam(c,startingLine(s),t,PACER_ROW/20,slots,paintRunner);
+    else drawTeam(c,s,t,s.front+travel-s.distance,slots,paintRunner);
     c.restore();
     header(c,s,travel,t);
     liveNotice(c,s);

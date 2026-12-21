@@ -129,7 +129,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
     const previousMic=h.mic,previousPace=h.pace,closingPoll=!!h.poll;
     const result=h.control(action,value);
-    if(result.ok && (['depart','activity','poll'].includes(action) ||
+    if(result.ok && !result.ignored && (['depart','poll'].includes(action) ||
         (action==='mic'&&h.mic!==previousMic) ||
         (action==='pace'&&(previousPace!==h.pace||closingPoll))))acted();
     return result;

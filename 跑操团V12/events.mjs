@@ -2,7 +2,8 @@ import { runningOrder } from './gameplay/field.mjs';
 import { createHash } from 'node:crypto';
 import {lobbyLine,publicName} from './gift-lines.mjs';
 import {LobbyGame} from './lobby.mjs';
-import {venueChoice,venueFor} from './gameplay/venues.mjs';
+import {nextTalk,talkKey} from './track-talk.mjs';
+import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, skies } from './gameplay/game.mjs';
 import { classify, hostedCommand, isConversationTopic } from './intents.mjs';
@@ -83,12 +84,12 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     return {...ballot};
   }
   function notify(cue, localGift) {
-    if(!conversation || (game.lobby && !localGift && !cue.roomAnswer && cue.topic!=='venueVote'))return;
+    if(!conversation || (game.lobby && !localGift && !cue.roomAnswer && !cue.trackLine && cue.topic!=='venueVote'))return;
     // Narration must not block, disconnect the reader, or replay a gift.
     try { Promise.resolve(onCue(cue,localGift)).catch(()=>{}); } catch {}
   }
   function visit(uid,name) {
-    if(!game.lobby || game.paused || game.ids.has(uid))return;
+    if(game.trackOnly || !game.lobby || game.paused || game.ids.has(uid))return;
     const {display}=publicName(name);
     if(display!=='这位朋友')game.riders.visit(uid,display,game.lobby.time);
   }
@@ -101,7 +102,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if((greetings.get(tag)??-Infinity)>clock())return success({intent:'greet'});
       remember(greetings,tag,clock()+20000,1024);
       const greeting={greet:true,name,uid,variant:helloCount++};
-      if(game.lobby){
+      if(game.lobby && !game.trackOnly){
         game.lobby.hello={name:publicName(name).display,text:lobbyLine(greeting,greeting.variant).text,at:game.lobby.time};
       }
       notify({topic:'greet'},greeting);
@@ -167,7 +168,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if(!special && !intent)return fail(422,'unsupported_command');
     if(intent==='greet'||special?.action==='sayHello'){
       const response=respond('greet',uid,null,name);
-      feedback(game,command,game.photo?'欢迎来看合影！':'你好呀，欢迎来跑操！');
+      feedback(game,command,game.photo?'欢迎来看合影！':nextTalk(game,'greet'));
       return response;
     }
     if(!game.lobby && Object.hasOwn(skyTopics,intent)){
@@ -178,7 +179,23 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       feedback(game,command,receipt,reason?'warn':'chat');
       return response;
     }
-    if(game.lobby && !['locate','decline','hostQuestion'].includes(special?.action))visit(uid,name);
+    if(special?.action==='aside'||isConversationTopic(intent)){
+      const key=special?.key??talkKey(intent,text);
+      const line=nextTalk(game,key);
+      if(!line)return fail(422,'unsupported_command');
+      feedback(game,command,line);
+      // Only existing running conversations are eligible for a model call.
+      // Short questions and pre-start replies always stay on this machine.
+      if(!game.photo){
+        const cue={trackLine:line};
+        if(intent && !game.lobby){
+          cue.topic=intent;
+          if(key!==intent)cue.focus=key;
+        }
+        notify(cue);
+      }
+      return success({intent:intent||special.key});
+    }
     return success(answer(game,command,special?.action,intent,notify));
   }
 
@@ -211,28 +228,24 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if ((conversation||hosted) && text && (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value.text) ||
           text!==value.text.normalize('NFC').trim())) return fail(422,'unsupported_command');
       const special=hosted?hostedCommand(text):null;
-      const venue=special?.venue||venueChoice(text);
+      const venue=game.trackOnly?null:venueChoice(text);
       if(venue){
         if(id!==null)remember(seen,id,true,recentIds);
         const ballot=game.voteVenue(uid,venue);
         if(!ballot.ignored){
           visit(uid,name);
           notify({topic:'venueVote',venue});
-          if(hosted)feedback(game,command,(ballot.changed?'改投':'已选')+venueFor(venue).short+'，共'+game.lobby.venueVotes[venue]+'票');
-        }else if(hosted){
-          feedback(game,command,ballot.ignored==='already_voted'?'已投过该场地，可以改选':'回到客厅才能选场地','warn');
         }
         return success(ballot);
       }
-      if((hosted||game.lobby) && playCommand(text)){
+      if((game.trackOnly||game.lobby) && playCommand(text)){
         if(id!==null)remember(seen,id,true,recentIds);
-        if(!game.lobby){
-          feedback(game,command,'回到客厅才能玩这项游戏','warn');
-          return success({ignored:'lobby_only'});
+        if(game.trackOnly){
+          feedback(game,command,game.photo?'正在合影。':'操场上可以发「我在」查队。','help');
+          return success({ignored:'retired_command'});
         }
         const result=game.dispatch({...command,text});
         if(result.ok && !result.ignored)visit(uid,name);
-        if(hosted)actionReceipt(game,command,result);
         return success(result);
       }
       const pair=/^(取消贴贴$|贴贴(?=\s|@|＠|$)|同意(?=\s|@|＠|$))/.exec(text)?.[0];
@@ -348,7 +361,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if(command.gift)feedback(game,command,giftResult(game,command,queued,returning),'gift');
       else if(command.text==='加入'){
         feedback(game,command,signupResult(game,command,queued,returning),'join');
-        if(!queued&&!returning)notify({fact:'join',roomAnswer:game.lobby?'欢迎报名，等教练发令！':'新队员加入啦，跟上小熊！'});
+        if(!queued&&!returning)notify({fact:'join',roomAnswer:game.lobby?'报名成功，等教练发令！':'新队员加入啦，跟上小熊！'});
       }else if(command.text===JUMP_TEXT){
         feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
       }else feedback(game,command,action==='取消贴贴'?'回到队伍啦！':game.ids.get(uid)?.mate?'牵手成功，一起跑！':'已邀请，等对方同意');

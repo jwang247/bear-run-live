@@ -17,7 +17,8 @@ const validFrame=f=>f && f.hosted===true && flags(f.host,'ready','manual','mic',
   f.demo===false && f.source && !f.source.preview &&
   typeof f.source.connected==='boolean' && Array.isArray(f.players) &&
   Number.isFinite(f.now) && Number.isSafeInteger(f.round) &&
-  ['lobby','race','photo'].includes(f.phase) && (f.phase!=='lobby'||!!f.lobby?.activity) &&
+  ['lobby','race','photo'].includes(f.phase) && (f.phase!=='lobby'||(f.trackOnly?
+    !!f.lobby && ['oval','square'].includes(f.trackShape) && !f.lobby.activity:!!f.lobby?.activity)) &&
   f.lobby?.likeSource!=='preview' && (f.phase!=='lobby'||Number.isFinite(f.lobby.time));
 const phase={lobby:0,race:1,photo:2};
 // The lobby has its own clock. Duplicate or delayed SSE frames must not

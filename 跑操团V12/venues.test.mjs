@@ -296,7 +296,7 @@ test('客厅和跑道同时只跳一次，忙时弹幕不会排队或重新播�
 });
 
 for(const preview of [true,false]){
-  test('/room · '+(preview?'试玩端单人改票和三人天气':'正式端拒绝全部选场和天气模拟按钮'),async()=>{
+  test('/room · '+(preview?'试玩端直接显示操场，保留三人天气投票':'正式端拒绝全部选场和天气模拟按钮'),async()=>{
     // Ephemeral loopback fixture. No panel process, studio reader, model or encoder.
     const stage=createStage({preview,localPanel:!preview,clock:()=>0,
       readLikes:async()=>null,commentaryOptions:{api:{used:0},voice:{close(){}}}});
@@ -314,8 +314,8 @@ for(const preview of [true,false]){
         return payload;
       };
       for(const [key] of courses){
-        const {room}=await post(key,preview);
-        assert.deepEqual(room.venueVotes,preview?{...none,[key]:1}:none);
+        const {room}=await post(key,false);
+        assert.equal(room.venueVotes,undefined);assert.equal(room.venue,g.venue);
         assert.equal(room.phase,'lobby');
       }
       for(const key of ['sun','rain','snowfall'])await post(key,false);
