@@ -13,7 +13,7 @@ if (Get-Process -Name BearRunStage -ErrorAction SilentlyContinue | Where-Object 
     exit 0
 }
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
-& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Drawing.dll /r:System.Windows.Forms.dll (Join-Path $PSScriptRoot 'BearRunStage.cs') (Join-Path $PSScriptRoot 'BearWindowAudio.cs')
+& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Drawing.dll /r:System.Windows.Forms.dll (Join-Path $PSScriptRoot 'BearRunStage.cs') (Join-Path $PSScriptRoot 'BearWindowAudio.cs') (Join-Path $PSScriptRoot 'BearFrameQueue.cs')
 if ($LASTEXITCODE -ne 0) { throw '编译竖屏程序失败。' }
 if ($BuildOnly) { exit 0 }
 try {

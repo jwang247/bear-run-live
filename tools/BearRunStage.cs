@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -7,6 +8,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 // One fixed 9:16 render surface. No browser controls, account data or desktop capture.
 internal sealed class BearRunStage : Form
@@ -15,15 +17,26 @@ internal sealed class BearRunStage : Form
     readonly string ffmpeg;
     readonly Bitmap frame = new Bitmap(W, H, PixelFormat.Format32bppRgb);
     readonly Stopwatch clock = Stopwatch.StartNew();
-    readonly object pixels = new object(), processLock = new object();
+    readonly object processLock = new object();
+    readonly BearFrameQueue pending = new BearFrameQueue(W * H * 4);
+    readonly List<double> gaps = new List<double>(64);
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
     readonly ManualResetEvent stop = new ManualResetEvent(false);
     Process decoder;
     BearWindowAudio audio;
     readonly string deviceName;
     long lastFrame = -10000, lastReport;
-    int redraw, frames;
+    int redraw, decoded, painted;
+    bool fresh;
+    long lastPaint, totalPainted, totalDecoded, over50;
+    const int Fps = 45; // smooth-clock.mjs VIDEO_FPS, also the relay's CFR
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern SafeWaitHandle CreateWaitableTimerExW(IntPtr attr, string name, uint flags, uint access);
+    [DllImport("kernel32.dll")]
+    static extern bool SetWaitableTimer(SafeWaitHandle timer, ref long due, int period, IntPtr callback, IntPtr arg, bool wake);
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
 
     [STAThread]
     static void Main(string[] args)
@@ -55,6 +68,7 @@ internal sealed class BearRunStage : Form
         Shown += delegate {
             timer.Tick += Report;
             timer.Start();
+            new Thread(PresentClock) { IsBackground = true, Name = "Window frame clock" }.Start();
             new Thread(Decode) { IsBackground = true, Name = "Game video" }.Start();
         };
         FormClosing += delegate {
@@ -74,11 +88,20 @@ internal sealed class BearRunStage : Form
     void Report(object sender, EventArgs e)
     {
         long now = clock.ElapsedMilliseconds, age = now - Interlocked.Read(ref lastFrame);
-        int count = Interlocked.Exchange(ref frames, 0);
+        double scale = 1000.0 / Math.Max(1, now - lastReport);
+        int reads = Interlocked.Exchange(ref decoded, 0);
+        totalDecoded += reads;
+        gaps.Sort();
+        double p95 = gaps.Count == 0 ? 0 : gaps[(int)Math.Ceiling(gaps.Count * .95) - 1];
+        double longest = gaps.Count == 0 ? 0 : gaps[gaps.Count - 1];
         if (age > 1800) Invalidate();
         var track = audio;
-        string status = string.Format("fps={0} ageMs={1} monitor={2}",
-            Math.Round(count * 1000.0 / Math.Max(1, now - lastReport)), age, track == null ? "offline" : track.MonitorState);
+        string status = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "fps={0} ageMs={1} monitor={2} decodeFps={3} p95Ms={4:0.0} maxMs={5:0.0} depth={6} drop={7} over50={8} drawn={9} read={10} uptimeMs={11}",
+            Math.Round(painted * scale), age, track == null ? "offline" : track.MonitorState,
+            Math.Round(reads * scale), p95, longest, pending.Count, pending.Dropped, over50, totalPainted, totalDecoded, now);
+        gaps.Clear();
+        painted = 0;
         lastReport = now;
         try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "window-health.log"), status); }
         catch (IOException) {} catch (UnauthorizedAccessException) {}
@@ -100,7 +123,7 @@ internal sealed class BearRunStage : Form
         using (var sound = new BearWindowAudio(deviceName))
         using (var p = new Process())
         {
-            // Both tracks come from one read of the running local game. Never queue old frames.
+            // Both tracks come from the same live game. Bound the video queue independently of audio.
             p.StartInfo = new ProcessStartInfo(ffmpeg,
                 "-nostdin -hide_banner -loglevel error -y -rw_timeout 4000000 -analyzeduration 180000 -probesize 96000 " +
                 "-threads 3 -i http://127.0.0.1:8810/stage.flv " +
@@ -126,6 +149,7 @@ internal sealed class BearRunStage : Form
                 pump.Start();
                 ReadFrames(p.StandardOutput.BaseStream);
             } finally {
+                pending.Clear();
                 lock (processLock) { decoder = null; audio = null; EndDecoder(p); }
                 if (pump != null && !pump.Join(800)) { pipe.Close(); pump.Join(800); }
                 ready.AsyncWaitHandle.Dispose();
@@ -135,24 +159,66 @@ internal sealed class BearRunStage : Form
 
     void ReadFrames(Stream stream)
     {
-        byte[] buffer = new byte[W * H * 4];
-        Rectangle rect = new Rectangle(0, 0, W, H);
         while (!stop.WaitOne(0)) {
-            for (int offset = 0; offset < buffer.Length; ) {
-                int n = stream.Read(buffer, offset, buffer.Length - offset);
-                if (n <= 0) return;
-                offset += n;
-            }
-            if (!Monitor.TryEnter(pixels)) continue;
+            byte[] buffer = pending.Rent();
             try {
-                var bits = frame.LockBits(rect, ImageLockMode.WriteOnly, frame.PixelFormat);
+                for (int offset = 0; offset < buffer.Length; ) {
+                    int n = stream.Read(buffer, offset, buffer.Length - offset);
+                    if (n <= 0) return;
+                    offset += n;
+                }
+                pending.Push(buffer);
+                buffer = null;
+            } finally {
+                // On a short frame or disconnect, give the unfinished buffer back.
+                if (buffer != null) pending.Return(buffer);
+            }
+            Interlocked.Exchange(ref lastFrame, clock.ElapsedMilliseconds);
+            Interlocked.Increment(ref decoded);
+        }
+    }
+
+    // Use a process-local high resolution timer. Deadlines are relative to a
+    // fixed origin to avoid drift; never replay missed ticks in a tight burst.
+    void PresentClock()
+    {
+        MethodInvoker show = Present;
+        double period = Stopwatch.Frequency / (double)Fps;
+        double next = Stopwatch.GetTimestamp() + period;
+        using (var tick = CreateWaitableTimerExW(IntPtr.Zero, null, 2, 0x100002)) {
+            while (!stop.WaitOne(0)) {
+                double left = next - Stopwatch.GetTimestamp();
+                if (left > 0) {
+                    long due = -Math.Max(1L, (long)(left * 10000000 / Stopwatch.Frequency));
+                    if (!tick.IsInvalid && SetWaitableTimer(tick, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
+                        WaitForSingleObject(tick, 50);
+                    else stop.WaitOne(Math.Max(1, (int)Math.Round(left * 1000 / Stopwatch.Frequency)));
+                    continue;
+                }
+                next += period * (1 + Math.Floor(-left / period));
+                if (Interlocked.CompareExchange(ref redraw, 1, 0) != 0) continue;
+                try { BeginInvoke(show); }
+                catch (InvalidOperationException) { return; }
+            }
+        }
+    }
+
+    void Present()
+    {
+        try {
+            if (stop.WaitOne(0)) return;
+            var buffer = pending.Take();
+            if (buffer == null) return;
+            try {
+                var bits = frame.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, frame.PixelFormat);
                 try { Marshal.Copy(buffer, 0, bits.Scan0, buffer.Length); }
                 finally { frame.UnlockBits(bits); }
-            } finally { Monitor.Exit(pixels); }
-            Interlocked.Exchange(ref lastFrame, clock.ElapsedMilliseconds);
-            Interlocked.Increment(ref frames);
-            if (Interlocked.Exchange(ref redraw, 1) == 0)
-                BeginInvoke((MethodInvoker)delegate { Interlocked.Exchange(ref redraw, 0); Invalidate(); });
+            } finally { pending.Return(buffer); }
+            fresh = true;
+            Invalidate();
+            Update();
+        } finally {
+            Interlocked.Exchange(ref redraw, 0);
         }
     }
 
@@ -163,9 +229,20 @@ internal sealed class BearRunStage : Form
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
-        lock (pixels) {
-            if (ClientSize.Width == W && ClientSize.Height == H) e.Graphics.DrawImageUnscaled(frame, 0, 0);
-            else e.Graphics.DrawImage(frame, ClientRectangle);
+        if (ClientSize.Width == W && ClientSize.Height == H) e.Graphics.DrawImageUnscaled(frame, 0, 0);
+        else e.Graphics.DrawImage(frame, ClientRectangle);
+        // Only count a newly painted frame, not pipe reads or OS repaints.
+        if (fresh) {
+            fresh = false;
+            long stamp = Stopwatch.GetTimestamp();
+            if (lastPaint != 0) {
+                double gap = (stamp - lastPaint) * 1000.0 / Stopwatch.Frequency;
+                gaps.Add(gap);
+                if (gap > 50) over50++;
+            }
+            lastPaint = stamp;
+            painted++;
+            totalPainted++;
         }
     }
 }
