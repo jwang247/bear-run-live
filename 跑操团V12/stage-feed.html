@@ -245,7 +245,7 @@ import {captionParts} from './dialogue-caption.mjs';
 import {renderer} from './paint.mjs';
 import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
-import {VIDEO_FPS,motionClock,outputFresh} from './smooth-clock.mjs';
+import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
 import {Dialogue} from './dialogue.mjs';
 import {drawDialogue} from './dialogue-caption.mjs';
 const displayTime=motionClock();
@@ -372,10 +372,14 @@ const trialSound=previewAudio(el('listen'),async value=>{
   }
 },el('previewLevel'));
 let demoCue=null;
-let sending=false,shownPhase='';
+let sending=false,shownPhase='',roomKey;
 function roomDesk(){
   if(!state)return;
   const r=state.lobby,preview=!!state.source?.preview,photo=state.phase==='photo';
+  const view=[state.round,state.phase,state.venue,state.trackShape,preview,windowMode,
+    state.source?.connected,state.commentary?.seq,sending,inUse].join('|');
+  if(view===roomKey)return;
+  roomKey=view;
   document.body.classList.toggle('preview',preview);
   start.hidden=preview||windowMode;
   const key=state.round+'-'+state.phase;
@@ -489,7 +493,11 @@ volume.oninput=()=>{
   level.textContent=volume.value+'%';
   sound?.mix({music:Number(volume.value)});
 };
-setInterval(musicStatus,1000);
+setInterval(()=>{
+  // A hidden preview stops receiving animation frames. Still silence stale audio.
+  if(state?.source?.preview && state.source.connected && !outputFresh(received,performance.now()))lostFeed();
+  musicStatus();
+},1000);
 async function updateRelay(){
   const revision=replyRevision;
   try {
@@ -617,12 +625,11 @@ function releaseFrameClock(){
   node.disconnect();
   timer=setInterval(draw,1000/15);
 }
-function draw(frameIndex){
+function draw(frameIndex,stamp){
   if (!state) return;
   const now=performance.now();
   if(state.source?.connected && !outputFresh(received,now))lostFeed();
-  const away=state.lobby;
-  const t=away?away.time+(state.source?.connected?Math.max(0,Math.min(.24,(now-received)/1000)):0):displayTime(state,received,now,frameIndex);
+  const t=displayTime(state,received,stamp??now,frameIndex);
   const online=state.source?.connected===true && outputFresh(received,now);
   if(!online && sound?.dialogue?.liveBusy)discardReply();
   const display=online?state:{...state,source:{...state.source,connected:false}};
@@ -647,6 +654,7 @@ function draw(frameIndex){
   }
 }
 events.onmessage=e=>{
+  received=performance.now();
   const last=state;
   state=JSON.parse(e.data);
   if(!state.source?.connected || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
@@ -654,13 +662,14 @@ events.onmessage=e=>{
       (last?.commentary && !state.commentary))discardReply();
   roomDesk();
   coach.frame(state);
-  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
-  received=performance.now();
-  if (!timer) {
-    timer=setInterval(draw,1000/(state.source?.preview?30:15));
+  const label=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
+  if(source.textContent!==label)source.textContent=label;
+  if (!last) {
+    if(state.source?.preview)previewClock(stamp=>draw(undefined,stamp));
+    else timer=setInterval(draw,1000/15);
     status.value='游戏已连接';
   }
-  controls();
+  if(!last || last.source?.connected!==state.source?.connected)controls();
   if(state.source?.preview)trialSound.update(state);else if(last?.source?.preview)trialSound.stop();
   sound?.update(state);
   if(nativeWindow && !sourceId && !starting && !state.source?.preview) {
@@ -675,6 +684,7 @@ function lostFeed(){
   if(state){
     state={...state,paused:true,source:{...state.source,connected:false}};
     if(state.host)state.host={...state.host,ready:false,gifts:false,feedback:null,reason:'offline'};
+    roomDesk();
     coach.frame(state);
   }
   source.textContent='互动未接通，请勿送礼';

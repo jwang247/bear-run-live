@@ -167,5 +167,21 @@ export function hostDesk(refresh){
     if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
     void act(key,key==='testSignal'?!info.director.available:['gifts','guide'].includes(key)?!frame.host[key]:undefined);
   };
-  return {frame(s){frame=s;update();},status(x){info=x;update();}};
+  // Always retain the newest state for commands. Only repaint the desk when
+  // a displayed value changes, not on every fractional stride or gesture.
+  let lastView;
+  function onFrame(s){
+    frame=s;
+    const h=s.host;
+    if(!h)return;
+    const view=[s.round,s.phase,s.venue,s.trackShape,s.singleChat,s.players.length,
+      Math.ceil(s.lobby?.remaining??(ROUND-s.elapsed)),Math.floor(s.distance),s.jumpsThisRound,
+      s.nextSeats,s.nextFull,s.waiting,s.giftWindow,h.ready,h.reason,h.reviewGifts,h.gifts,
+      h.guide,h.feedback?.seq,h.pollSeconds,h.poll?.slow,h.poll?.normal,h.poll?.fast,
+      s.activity?.kind,s.activity?.title,s.activity?.hint].join('|');
+    if(view===lastView)return;
+    lastView=view;
+    update();
+  }
+  return {frame:onFrame,status(x){info=x;update();}};
 }
