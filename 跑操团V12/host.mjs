@@ -70,6 +70,7 @@ export class HostSession {
       this.notices.check=this.notices.chat=this.notices.unclear=0;
     }else if(action==='mic' && typeof value==='boolean'){
       this.mic=value;
+      if(value)g.coach.speaking();
     }else if(action==='gifts' && !this.manual && typeof value==='boolean'){
       this.gifts=value;
     }else if(action==='depart'){
@@ -104,6 +105,7 @@ export class HostSession {
     this.resetDisplay();
   }
   resetDisplay(){
+    this.game.coach.reset();
     this.poll=null;
     this.skipped+=this.queue.length+(this.batch?.count??0);
     this.batch=null;

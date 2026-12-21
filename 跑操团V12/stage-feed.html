@@ -124,7 +124,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.4</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.5</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -380,6 +380,22 @@ let starting=false, inUse=false, mirrored=false;
 const el=id=>document.getElementById(id);
 const previewTab=crypto.randomUUID();
 const coach=hostDesk(updateRelay);
+// Sample only real mouse movement over this desk. Drop intermediate points
+// instead of queueing stale motion when the local stage is busy.
+let sentPoint=-Infinity,pointPending=false;
+window.addEventListener('pointermove',async e=>{
+  if(!e.isTrusted||e.pointerType!=='mouse'||nativeWindow||mirrored||document.hidden||
+     !state?.source?.connected||!state.host?.ready||state.paused||state.phase==='photo'||
+     pointPending||performance.now()-sentPoint<100)return;
+  const unit=v=>Math.round(Math.max(0,Math.min(1,v))*32)/32;
+  pointPending=true;
+  sentPoint=performance.now();
+  try{
+    await fetch('/coach-pointer',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({round:state.round,phase:state.phase,x:unit(e.clientX/innerWidth),y:unit(e.clientY/innerHeight)}),
+      signal:AbortSignal.timeout(1000)});
+  }catch{}finally{pointPending=false;}
+},{passive:true});
 const trialSound=previewAudio(el('listen'),async value=>{
   try{
     const r=await fetch('/room',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,

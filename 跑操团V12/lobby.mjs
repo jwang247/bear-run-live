@@ -1,4 +1,5 @@
 import {HostSession} from './host.mjs';
+import {CoachEvents} from './coach-events.mjs';
 import {Game,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
@@ -14,6 +15,7 @@ export class LobbyGame extends Game {
     this.hosted=true;
     this.trackOnly=true;
     this.host=new HostSession(this);
+    this.coach=new CoachEvents(this);
     this.random=random;
     this.prepareTrack();
   }
@@ -76,6 +78,7 @@ export class LobbyGame extends Game {
   tick(seconds){
     if(this.paused||!Number.isFinite(seconds)||seconds<=0)return;
     this.host.tick(seconds);
+    this.coach.tick(seconds);
     const r=this.lobby;
     if(!r){
       // A long tick must stop at the next start line, even after sleep.
@@ -87,7 +90,7 @@ export class LobbyGame extends Game {
     if(r.hop && r.time>=r.hop.at+JUMP_SECONDS)r.hop=null;
   }
   snapshot(){
-    return {...super.snapshot(),...this.roomInfo(),hosted:true,host:this.host.snapshot(),
+    return {...super.snapshot(),...this.roomInfo(),hosted:true,host:this.host.snapshot(),coach:this.coach.snapshot(),
       lobby:this.lobby?{...this.lobby}:null};
   }
 }

@@ -52,6 +52,6 @@ test('天气条只在开跑后显示，位于两种跑道下方',async()=>{
   assert.equal(text.length,0);
   forecast(c,s);
   assert.ok(text.some(t=>t.label.includes('弹幕换天气')));
-  assert.ok(text.every(t=>t.y>phone.y+phone.scale*877.5 && t.y<843));
+  assert.ok(text.every(t=>t.y>phone.y+phone.scale*877.5 && t.y<843 && t.x<350));
   assert.equal(text.length,4);
 });

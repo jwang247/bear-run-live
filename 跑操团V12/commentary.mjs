@@ -113,6 +113,9 @@ export class Commentary {
         }else if(!p.gift && !line.fact && !p.captionOnly)this.variety.note(line.text);
         if(!p.gift && isConversationTopic(p.topic))this.memory.note(g,p.topic);
         this.current={round:p.round,room:p.room,venue:p.venue,sky:p.sky,tag:p.tag,line,bytes:p.bytes,until:now+line.seconds*1000+420};
+        // Animate only on publication. Expired jobs, gift thanks and ambient
+        // scene narration never look like a chat response.
+        if(!p.gift && (p.single || (line.kind==='ai' && p.topic!=='scene')))g.coach?.react('reply');
         this.stats[line.kind]++;
         if(p.bytes)this.stats.voiced++;
       }

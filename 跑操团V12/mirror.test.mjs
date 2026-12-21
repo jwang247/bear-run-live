@@ -48,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261221-14.4');
+  assert.equal(releaseId,'interaction-20261221-14.5');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -99,12 +99,13 @@ test('镜像只读同步原场次和当前配音，媒体状态属于新编码�
       {method:'POST',headers:{origin:uri}});
     assert.equal(stop.status,204);assert.equal((await status()).upstreamReady,true);
     const race={...f.frame,phase:'race',lobby:null,trackShape:'square',venue:'xmas',
-      effects:[{kind:'emperor',until:72}],commentary:null};
+      effects:[{kind:'emperor',until:72}],coach:{kind:'heart',seq:9,age:.15},commentary:null};
     f.publish(race);await settle();
     assert.deepEqual(await snapshot(),race);
     assert.equal((await get('/commentary.wav?seq=123')).status,404);
     now+=1400;
     const stale=await snapshot();
+    assert.equal(stale.coach,null);
     assert.equal(stale.source.connected,false);assert.deepEqual(stale.players,race.players);
     assert.equal(stale.commentary,null);assert.equal((await status()).upstreamReady,false);
     f.publish(race);await settle();

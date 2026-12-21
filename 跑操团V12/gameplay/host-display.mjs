@@ -116,14 +116,13 @@ export function hostBanners(c,s,t){
 }
 
 export function paceBallot(c,poll){
-  box(c,76,807,388,34,16,'#fffdf2','#ffffffbd',1.2,1);
-  box(c,79,810,83,28,13,green);
-  text(c,'弹幕投步速',120.5,824,13.5,73,paper);
+  box(c,70,804,294,58,16,'#fffbea','#fffff3',1.5,2);
+  text(c,'弹幕投步速 · 可改票',210,818,14,193,green,800);
   ['slow','normal','fast'].forEach((key,i)=>{
-    const x=165+i*99;
-    box(c,x,810,96,28,12,['#ddf2df','#fff0c9','#ffdfdc'][i]);
-    text(c,speeds[key],x+20,824,14,33,ink,900);
-    text(c,poll[key]+' 票',x+65,824,13.5,52,green,900);
+    const x=78+i*90;
+    box(c,x,829,86,26,10,['#ddf2df','#fff0c9','#ffdfdc'][i]);
+    text(c,speeds[key],x+20,842,14,32,ink,900);
+    text(c,poll[key]+' 票',x+60,842,13.5,45,green,900);
   });
 }
 

@@ -107,7 +107,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
   function frame(){
     if(!latest)return null;
     const h=latest.host;
-    if(!fresh())return {...latest,paused:true,source:lost(),commentary:null,liveReplies:false,
+    if(!fresh())return {...latest,paused:true,source:lost(),coach:null,commentary:null,liveReplies:false,
       host:{...h,ready:false,reason:!h.ready&&h.reason?h.reason:'offline',gifts:false,mic:false,
         feedback:null,poll:null,caution:false}};
     const gifts=h.gifts && !h.manual && health.director.gifts;

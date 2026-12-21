@@ -124,6 +124,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     // A stale interval may have gone unobserved while the computer slept.
     if (heartbeat && clock()-heartbeat.at>=heartbeatMs) resetVotes();
     heartbeat = { at: clock(), connected: value.connected };
+    if(!value.connected)game.coach.reset();
     return success({ source: source() });
   }
 
@@ -134,6 +135,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     else if(!ignored){
       interaction[value.type==='gift'?'gifts':'comments']++;
       lastHandledAt=clock();
+      if(value.type==='chat')game.coach.react('chat');
     }else if(!['duplicate','unchanged_combo','chat_off','silent'].includes(ignored))interaction.ignored++;
     return result;
   }
@@ -288,8 +290,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (comboKey !== undefined) remember(combos, comboKey, { count: cumulative, at: clock() }, maxCombos);
     total++;
     lastAction = { type: value.type, action, ...(command.count && { count: command.count }), queued };
-    if(command.gift)feedback(game,command,giftResult(game,command,queued,returning),'gift');
-    else if(command.text===JUMP_TEXT){
+    if(command.gift){
+      feedback(game,command,giftResult(game,command,queued,returning),'gift');
+      if(game.host.gifts)game.coach.react(action==='小心心'?'heart':['墨镜','闪耀星辰'].includes(action)?'cheer':'gift');
+    }else if(command.text===JUMP_TEXT){
       feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
     }
     if (conversation && command.type==='gift') {

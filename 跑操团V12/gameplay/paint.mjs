@@ -1,4 +1,5 @@
 import {giftImages} from './gifts.mjs';
+import {coachDesk} from './coach.mjs';
 import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,paceBallot,photoResult,waterCup} from './host-display.mjs';
 import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
@@ -143,13 +144,13 @@ export function forecast(c,s) {
   if(atStart(s)||!ready(s))return;
   c.save();
   if(s.host.poll){paceBallot(c,s.host.poll);c.restore();return;}
-  box(c,87,810,366,28,13,'#fffdf0dd','#ffffff7d',.9,1);
-  text(c,'弹幕换天气 · 3人同选',161,824,12.6,135,'#3a5247',700);
-  box(c,235,816,1,16,.5,'#77857970');
+  box(c,70,804,294,58,16,'#fffbea','#fffff3',1.5,2);
+  text(c,'弹幕换天气 · 3 人同选',210,818,14,193,'#245843',800);
   forecasts.forEach(([key,ink],i)=>{
-    const x=249+i*68,n=s.votes?.[key]??0;
-    c.save();c.translate(x,824);c.scale(.76,.76);skyIcon(c,key,0,0);c.restore();
-    text(c,skies[key]+' '+n,x+30,824,12.7,44,ink,700);
+    const x=78+i*90,n=s.votes?.[key]??0;
+    box(c,x,829,86,26,10,['#ffe6ae','#dceeff','#e8e0f9'][i]);
+    c.save();c.translate(x+12,842);c.scale(.76,.76);skyIcon(c,key,0,0);c.restore();
+    text(c,skies[key]+' '+n+'票',x+52,842,14.3,61,ink,800);
   });
   c.restore();
 }
@@ -380,6 +381,7 @@ export function portrait(album) {
 }
 
 export function renderer(canvas) {
+  const drawCoach=coachDesk();
   const c=canvas.getContext('2d',{alpha:false});
   const courses=new Map(),slots=new Map(),paintRunner=teamPainter();
   function course(v,shape='oval'){
@@ -449,5 +451,6 @@ export function renderer(canvas) {
     header(c,s,travel,t);
     liveNotice(c,s);
     forecast(c,s);
+    drawCoach(c,s,t);
   };
 }

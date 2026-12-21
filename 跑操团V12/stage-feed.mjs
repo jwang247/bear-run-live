@@ -29,7 +29,7 @@ function expose(base,paths){
 expose(root,['host-desk.mjs','smooth-clock.mjs','dialogue.mjs','dialogue-caption.mjs']);
 expose(audioAssets,['audio/running.mp3']);
 expose(game,[
-  ...['host-display','phone-stage','preview-audio','venues','summer-art','winter-art',
+  ...['host-display','coach','coach-cues','phone-stage','preview-audio','venues','summer-art','winter-art',
     'background','bears','effects','field','game','gifts','nametags','paint','rides','score',
     'sound','spiral'].map(name=>name+'.mjs'),
   ...Object.values(giftImages),
@@ -312,9 +312,19 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         res.writeHead(204).end();
         return;
       }
-      if(mirror && ['/event','/source','/scene','/room','/host'].includes(url.pathname)){
+      if(mirror && ['/event','/source','/scene','/room','/host','/coach-pointer'].includes(url.pathname)){
         req.resume();
         throw reject(403,'mirror_read_only');
+      }
+      if(url.pathname==='/coach-pointer'){
+        requireRenderer(req);
+        const {x,y,round,phase}=await readJson(req)??{};
+        if(!desks.size || req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'desk_required');
+        if(![x,y].every(v=>Number.isFinite(v)&&v>=0&&v<=1))throw reject(400,'invalid_point');
+        // Visual cue only. Never advance the host's activity deadline.
+        if(round===team.round && phase===team.phase && summary().source.connected)team.coach.point(x,y);
+        res.writeHead(204).end();
+        return;
       }
       if(url.pathname==='/host'){
         requireRenderer(req);
