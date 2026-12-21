@@ -70,7 +70,7 @@ export function signUp(s,photo=false){
   if(noSeats(s))return '下场名额已满';
   if(photo||nextOnly(s))return '本场入队已结束';
   if(s.players.length>=LIMIT)return '本场已满，等下一场';
-  return s.source.preview?'模拟礼物入队':'仅指定礼物可入队';
+  return '任意礼物都可以加入跑操哦！';
 }
 
 const quickHints=['队员发「我在」查位置','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
@@ -100,14 +100,17 @@ export function hostBanners(c,s,t){
   }else if(s.host.poll){
     text(c,'下一段怎么跑？',270,342,18.5,214,green,900);
     text(c,'弹幕投票 · 教练决定',270,364,16.5,214,ink);
+  }else if(atStart(s)&&giftsActive(s)){
+    text(c,'任意礼物都可以',270,342,19,217,green,900);
+    text(c,'加入跑操哦！',270,364,20,217,red,900);
   }else{
-    text(c,signUp(s),270,342,19.2,217,red,900);
-    const hint=atStart(s)?(giftsActive(s)?'冲突动作以后一个为准':'教练发令后开跑'):
+    text(c,signUp(s),270,342,giftsActive(s)?16.5:19.2,217,red,900);
+    const hint=atStart(s)?'热身结束自动开跑':
       giftsActive(s)?quickHints[Math.floor(t/5)%quickHints.length]:
       '弹幕可换天气';
     text(c,hint,270,364,16.8,215,green);
   }
-  const chips=atStart(s)?[[193,'起跑线'],[347,'准备中']]:
+  const chips=atStart(s)?[[193,'起跑线'],[347,'热身中']]:
     s.host.poll?[[193,'投票中'],[347,'可改票']]:[[193,'当前步速'],[347,speeds[s.host.pace]??speeds.normal]];
   for(const [x,label] of chips){
     box(c,x-38,400,76,27,12,'#fffbedf7',green,1.4,1.5);
@@ -129,7 +132,7 @@ export function photoResult(c,s,t){
   else text(c,signUp(s,true)+(s.nextSeats?' · 已占 '+s.nextSeats+' 席':s.waiting?' · 已排队 '+s.waiting+' 人':''),270,y,20,416,green);
   if(!s.photoCaption)text(c,s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！',270,822,22,360,green);
   const hold=s.host.caution||s.host.reviewGifts||noSeats(s)||acceptsGifts(s);
-  const note=hold?reminder(s):item?.text?spectating:'等教练发令';
+  const note=hold?reminder(s):item?.text?spectating:'下一场先热身';
   text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回起跑线 · '+note,270,864,17,403,hold?red:green);
 }
 

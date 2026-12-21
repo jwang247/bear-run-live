@@ -6,7 +6,7 @@ import {RunAudio} from './gameplay/sound.mjs';
 import {previewAudio} from './gameplay/preview-audio.mjs';
 import {clipStart} from './gameplay/background.mjs';
 import {STEP_SECONDS,ROUND,PHOTO,RUN_RATE} from './gameplay/game.mjs';
-import {LobbyGame} from './lobby.mjs';
+import {LobbyGame,WARMUP} from './lobby.mjs';
 import {Dialogue} from './dialogue.mjs';
 
 // Offline Web Audio fixture. Every play/stop is recorded; no HTTP server,
@@ -75,8 +75,8 @@ test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌�
     const notes=synth().filter(n=>n.stopped==null);
     assert.ok(notes.some(n=>n.buffer===audio.bank.keys));
     const count=synth().length;
-    g.tick(180);ctx.currentTime+=180;
-    assert.ok(g.depart('host').ok);
+    g.tick(WARMUP);ctx.currentTime+=WARMUP;
+    assert.equal(g.phase,'race');
     audio.update(snap(g));audio.update(snap(g));
     assert.equal(g.venue,venue);
     assert.equal(audio.mode,'run');
@@ -166,4 +166,80 @@ test('旧语音即使完成解码也不能跨序号、开跑、轮次或试听�
     finish();await flush();
     assert.equal(ctx.started.some(n=>n.buffer.url?.includes('commentary')),false);
   }
+});
+
+test('试听断线立即停歌和语音，首个就绪帧恢复授权，不补播旧回复',async t=>{
+  const {preview,button,states,events,requests}=fixture(t),g=new LobbyGame({preview:true});
+  g.depart('host');
+  preview.update(snap(g));
+  await button.click();
+  const [ctx]=states,line=reply(10,false);
+  const tracks=()=>ctx.started.filter(n=>n.buffer.url===song);
+  const speech=()=>ctx.started.filter(n=>n.buffer.url?.startsWith('/commentary.wav'));
+  preview.update(snap(g,line));await flush();
+  ctx.currentTime+=.1;
+  assert.equal(preview.caption().text,line.text);
+  assert.equal(tracks().length,1);assert.equal(speech().length,1);
+  preview.interrupt();preview.interrupt();
+  assert.ok(tracks()[0].disconnected && tracks()[0].stopped<=ctx.currentTime);
+  assert.ok(speech()[0].stopped<=ctx.currentTime+.03);
+  assert.equal(preview.caption(),null);
+  assert.equal(ctx.state,'running');
+  for(const patch of [{source:{preview:true,connected:false}},{paused:true},{host:{ready:false}}]){
+    preview.update({...snap(g,reply(11,false)),...patch});
+  }
+  await flush();
+  assert.deepEqual(events,[true]);
+  assert.equal(tracks().length,1);
+  assert.ok(!requests.includes('/commentary.wav?seq=11'));
+  g.tick(.25);ctx.currentTime+=.15;
+  for(let i=0;i<4;i++)preview.update(snap(g,line));
+  await flush();
+  assert.deepEqual(events,[true,true]);
+  assert.equal(states.length,1);
+  assert.equal(tracks().length,2);
+  assert.equal(tracks()[1].stopped,undefined);
+  assert.equal(requests.filter(url=>url===song).length,1);
+  assert.equal(requests.filter(url=>url==='/commentary.wav?seq=10').length,1);
+  assert.equal(speech().length,1);
+  preview.update(snap(g,reply(12,false)));await flush();
+  assert.equal(speech().length,2);
+  assert.equal(speech()[1].buffer.url,'/commentary.wav?seq=12');
+});
+
+test('解码中断后恢复候跑伴奏，迟到的语音不会跨连接播放',async t=>{
+  const {preview,button,states,requests}=fixture(t),g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const [ctx]=states,notes=ctx.started.slice(),line=reply(30);
+  assert.ok(notes.length);
+  const decode=ctx.decodeAudioData.bind(ctx);
+  let finish;
+  ctx.decodeAudioData=url=>new Promise(resolve=>{finish=()=>resolve(decode(url))});
+  preview.update(snap(g,line));await flush();
+  assert.equal(typeof finish,'function');
+  preview.interrupt();
+  assert.ok(notes.every(n=>n.stopped<=ctx.currentTime));
+  g.tick(.1);ctx.currentTime+=.1;
+  preview.update(snap(g,line));finish();await flush();
+  assert.ok(ctx.started.length>notes.length);
+  assert.equal(requests.filter(url=>url==='/commentary.wav?seq=30').length,1);
+  assert.ok(!ctx.started.some(n=>n.buffer.url?.includes('commentary')));
+  assert.equal(preview.caption(),null);
+});
+
+for(const reason of ['手动关闭','切换正式模式','退出页面'])test('断线期间'+reason+'会彻底释放试听，重新连接不自动播放',async t=>{
+  const {preview,button,states,events,requests}=fixture(t),g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const [ctx]=states;
+  preview.interrupt();
+  if(reason==='手动关闭')await button.click();
+  else if(reason==='切换正式模式')preview.update({...snap(g),source:{preview:false,connected:true}});
+  else preview.stop();
+  assert.equal(ctx.state,'closed');
+  const count=ctx.started.length;
+  preview.update(snap(g,reply(40)));await flush();
+  assert.equal(ctx.started.length,count);
+  assert.ok(!requests.includes('/commentary.wav?seq=40'));
+  assert.equal(states.length,1);
+  assert.deepEqual(events,[true,false]);
 });

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
-import {LobbyGame} from './lobby.mjs';
+import {LobbyGame,WARMUP} from './lobby.mjs';
 import {createInteractions} from './events.mjs';
 import {Commentary} from './commentary.mjs';
 import {RunAudio} from './gameplay/sound.mjs';
@@ -113,7 +113,7 @@ test('主持场起跑线与完整跑操没有主动解说、预制对白或口�
       step(.2);update();
     }
   }
-  run(190);
+  run(WARMUP-1);
   assert.equal(game.phase,'lobby');
   assert.ok(starts.some(x=>x.buffer===audio.bank.keys));
   depart();run(ROUND+PHOTO+2);

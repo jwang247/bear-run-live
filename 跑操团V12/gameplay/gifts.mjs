@@ -22,6 +22,17 @@ export const canonicalGift = name => name === '爱你哟' ? '爱你呦'
 const byName=new Map(gifts.map(rule=>[rule.gift,rule]));
 const byQuestion=new Map(gifts.map(rule=>[rule.question,rule]));
 export const giftRule=name=>byName.get(canonicalGift(name));
+// Only a confirmed gift event can use this fallback. Chat, the effect
+// menu and voice templates must keep using the exact lookup above.
+export function receivedGift(value){
+  if(typeof value!=='string'||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value))return;
+  const gift=value.normalize('NFC').trim();
+  const rule=giftRule(gift);
+  if(rule)return rule;
+  if(!gift||Array.from(gift).length>32||!/\p{L}/u.test(gift))return;
+  if(/^(?:未知(?:礼物)?|礼物|空白|未命名|未知名称|未识别|图片|图标|礼物名称|null|undefined|unknown|image|icon)$|(?:图标|图片)$|[:：×✕*…<>]|\.{2}|[xXＸｘ](?:\d+|未知|[?？]+)$|连击|送出了?|赠送了?/iu.test(gift))return;
+  return {gift,icon:'join',action:'加入跑操'};
+}
 export const giftForQuestion=key=>byQuestion.get(key==='hold'?'holdYi':key);
 export const positions=Object.freeze(gifts.filter(rule=>rule.position).map(rule=>rule.position));
 

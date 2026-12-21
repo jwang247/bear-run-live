@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gifts,giftRule,giftImages,giftForQuestion} from './gameplay/gifts.mjs';
 import {track} from './gameplay/field.mjs';
-import {LobbyGame} from './lobby.mjs';
+import {LobbyGame,WARMUP} from './lobby.mjs';
 import {ROUND,PHOTO,LAP} from './gameplay/game.mjs';
 import {venues} from './gameplay/venues.mjs';
 import {createStage} from './stage-feed.mjs';
@@ -13,7 +13,7 @@ test('All eight courses stay fixed through warmup, running and the photo. Next r
       const samples=[i/venues.length,shape==='oval'?.4999:.5,0,.8];
       let n=0;
       const g=new LobbyGame({random:()=>samples[n++],preview:true});
-      g.tick(180);
+      g.tick(WARMUP-1);
       assert.equal(g.phase,'lobby');
       assert.equal(g.venue,v.key);
       assert.equal(g.roomInfo().trackShape,shape);

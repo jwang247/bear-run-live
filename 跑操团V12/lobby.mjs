@@ -3,11 +3,12 @@ import {CoachEvents} from './coach-events.mjs';
 import {Game,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
+export const WARMUP=60;
 const ignored=reason=>({ok:true,ignored:reason});
 
 // "lobby" is the pre-start phase in the desk and renderer protocol.
 // It uses the racecourse and a separate warm-up clock. Gift durations and
-// the race clock stay frozen until the host gives the start signal.
+// the race clock stay frozen until warm-up ends or the host starts early.
 export class LobbyGame extends Game {
   constructor({preview=false,random=Math.random,runningOrder}={}){
     super({runningOrder});
@@ -24,7 +25,7 @@ export class LobbyGame extends Game {
     this.trackShape=this.random()<.5?'oval':'square';
     this.weatherMode='auto';
     this.updateSky();
-    this.lobby={time:0,hop:null};
+    this.lobby={time:0,hop:null,remaining:WARMUP};
     this.feed=[];
   }
   get phase(){return this.lobby?'lobby':this.photo?'photo':'race';}
@@ -48,6 +49,9 @@ export class LobbyGame extends Game {
   depart(reason){
     if(!this.lobby||this.paused)return {ok:false,reason:'stale'};
     if(reason!=='host'||!this.host.ready)return {ok:false,reason:'host_required'};
+    return this.#start();
+  }
+  #start(){
     this.host.resetDisplay();
     this.weatherMode='auto';
     this.updateSky();
@@ -76,17 +80,18 @@ export class LobbyGame extends Game {
     this.prepareTrack();
   }
   tick(seconds){
-    if(this.paused||!Number.isFinite(seconds)||seconds<=0)return;
-    this.host.tick(seconds);
-    this.coach.tick(seconds);
+    if(this.paused||!this.host.ready||!Number.isFinite(seconds)||seconds<=0)return;
     const r=this.lobby;
-    if(!r){
-      // A long tick must stop at the next start line, even after sleep.
-      const untilStart=this.photo?this.photoUntil-this.now:ROUND-this.elapsed+PHOTO;
-      super.tick(Math.min(seconds,untilStart));
-      return;
-    }
-    r.time+=seconds;
+    // Never spend a late frame on newly unlocked effects or a fresh warm-up.
+    const limit=r?r.remaining:this.photo?this.photoUntil-this.now:ROUND-this.elapsed+PHOTO;
+    const dt=Math.min(seconds,limit);
+    this.host.tick(dt);
+    this.coach.tick(dt);
+    if(!r)return super.tick(dt);
+    r.time+=dt;
+    r.remaining=Math.max(0,WARMUP-r.time);
+    // A timer is not a host action. It cannot renew the director's deadline.
+    if(r.remaining<=1e-8){this.#start();return;}
     if(r.hop && r.time>=r.hop.at+JUMP_SECONDS)r.hop=null;
   }
   snapshot(){

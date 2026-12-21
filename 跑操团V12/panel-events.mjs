@@ -1,4 +1,4 @@
-import {giftRule} from './gameplay/gifts.mjs';
+import {giftRule,receivedGift,gifts} from './gameplay/gifts.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, cleanChatText, cleanNickname, stripUnsafeText} from './gameplay/game.mjs';
 import {classify, hostedCommand, silentComment, singleMessage} from './intents.mjs';
@@ -65,10 +65,56 @@ function stripMeta(parts,area){
   }
   return parts;
 }
+// Unknown names do not have the menu's exact-match evidence. Require a
+// receipt verb, or a separate structured sender and an explicit quantity.
+// A naked second column could just be a badge, control or partial row.
+const decoration=/^(?:\[?(?:礼物)?(?:图标|图片)\]?|未(?:加标签|标记)的图片|(?:gift[-_ ]?)?(?:icon|image))$/iu;
+const quantityPiece=/^(?:连击[xX×✕*]?|[xX×✕*])?\d{1,4}$|^(?:连击[xX×✕*]?|[xX×✕*])$/u;
+const placeholder=/^(?:\[?礼物\]?|礼物列表|空白|未知|待识别|未识别|未命名|不明|加载中|载入中|暂无|未获取|loading|gift)(?:的?礼物|数量)?$|^(?:礼物)?(?:名称|数量)?(?:未知|不明|未识别|待识别)$|图标|图片|gift[-_]?icon/iu;
+const incomplete=/连击|[?？…×✕*]|(?<![a-z])x(?:\d|[.+\-]|未知|不明|[零一二三四五六七八九十]|[a-z]*$)|^\d|\d+[个份支朵瓶根发枚辆颗束只副]$/iu;
+function ordinaryGift(row){
+  if(row.parts.some(v=>typeof v!=='string'||!v.trim()||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v)))return;
+  const images=new Set(Array.isArray(row.images)?row.images:[]);
+  const artwork=[],parts=[];
+  for(const [i,raw] of row.parts.entries()){
+    const value=clean(raw);
+    if(images.has(i)&&!quantityPiece.test(giftText(value)))artwork.push(giftText(value));
+    else parts.push(value);
+  }
+  if(!parts.length||images.has(0))return;
+  stripMeta(parts,'gift');
+  const receipt=giftLine.exec(parts.join(' '));
+  // A verb in the middle of a second field can be a quoted comment.
+  if(receipt && !parts[0].startsWith(receipt[1]))return;
+  if(!receipt && (row.structured!==true||parts.length<2))return;
+  const sender=receipt?receipt[1]:parts[0];
+  const name=sender==='管理员'&&receipt&&row.structured===true?sender:panelName(sender);
+  if(!name || giftVerb.test(giftText(name)) || decoration.test(name))return;
+  const fields=[parts[0].slice(sender.length),...parts.slice(1)];
+  let body=giftText(receipt?receipt[2]:parts.slice(1).join(''));
+  if(receipt)body=body.replace(/^(?:给主播|主播)?:?/u,'').replace(/^礼物:/u,'');
+  const before=/^(一|\d{1,4})[个份支朵瓶根发枚辆颗束只副]/u.exec(body);
+  const after=/(?:连击[xX×✕*]?|[xX×✕*])(\d{1,4})(?:[个份支朵瓶根发枚辆颗束只副]|连击)?$/u.exec(body);
+  if((before&&after)||(!receipt&&!before&&!after))return;
+  const amount=before?.[1]??after?.[1]??'1';
+  const count=amount==='一'?1:Number(amount);
+  if(count<1||count>9999)return;
+  const label=body.slice(before?.[0].length??0,after?.index);
+  // Never assemble multiple name fragments into a plausible new gift.
+  // Bad counters and decorative images are not independent gift labels.
+  if(!label || !fields.some(v=>giftText(v).includes(label)) || ignored.test(label) || metadata.test(label) ||
+     decoration.test(label) || placeholder.test(label) || incomplete.test(label) || /投喂|送给主播|送了|点赞|关注了|进入直播间/u.test(label) ||
+     artwork.some(v=>!decoration.test(v)&&v.replace(/^(?:礼物)?(?:图标|图片):?|(?:礼物)?(?:图标|图片)$/gu,'')!==label))return;
+  const canonical=label.replace(/^thuglife/iu,'墨镜').replace(/^爱你哟/u,'爱你呦').replace(/^抖音音符/u,'抖音');
+  if(gifts.some(({gift})=>canonical.startsWith(gift)&&giftRule(canonical.slice(gift.length))))return;
+  const rule=receivedGift(fields.find(v=>giftText(v)===label)??label);
+  if(rule?.icon==='join')return {type:'gift',name,gift:rule.gift,count};
+}
 // The source must distinguish the gift area from comments. A typed comment
 // cannot create a gift, even if it contains the same words as a gift notice.
 export function parseRow(row,{conversation=false,singleChat=false}={}) {
   if(!['chat','gift'].includes(row?.area) || !Array.isArray(row.parts) || row.parts.length>45) return;
+  const raw=row;
   // Only an identified picture *after* a complete gift phrase can be
   // redundant. Never strip a nickname, a plain text token or a different gift.
   if(row.area==='gift' && row.structured===true && Array.isArray(row.images) && row.images.length){
@@ -115,7 +161,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
        !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && singleMessage(text)))))return;
     return {type:'chat',name,text};
   }
-  return parseGiftRow(row,parts,line);
+  return parseGiftRow(row,parts,line)??ordinaryGift(raw);
 }
 
 // A visible row can outlive a whole race. Match the accessible node rather

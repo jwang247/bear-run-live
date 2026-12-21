@@ -1,4 +1,4 @@
-import {giftRule,positions} from './gifts.mjs';
+import {giftRule,receivedGift,positions} from './gifts.mjs';
 
 // One shared clock for the control desk, the capture window and the photo.
 export const ROUND = 300, PHOTO = 8, LAP = 29, LIMIT = 51;
@@ -203,15 +203,13 @@ export class Game {
     // Only the shared jump reaches the simulation from chat. All questions
     // (including signup and locating a runner) live in the rules layer.
     if (type==='chat')return cleanChatText(input.text)===JUMP_TEXT ? this.jumpOnce() : fail('未识别的互动口令');
-    if (type!=='gift')return fail('仅允许已绑定的礼物事件入队');
+    if (type!=='gift')return fail('仅允许实际收到的礼物入队');
     const name=cleanNickname(input.name);
     if (!name) return fail('请输入有效的观众昵称（最多 '+MAX_NICKNAME_LENGTH+' 个字符）');
     const localUid='local:'+name;
     const uid=input.uid===localUid?localUid:clean(input.uid,128)||localUid;
-    const label=clean(input.gift,32);
-    if (!label) return fail('缺少礼物名称');
-    const rule=giftRule(label);
-    if (!rule) return fail('未绑定此礼物');
+    const rule=receivedGift(input.gift);
+    if (!rule) return fail('未识别礼物名称');
     const {gift}=rule;
     const count=Math.max(1,Math.min(9999,Math.trunc(Number(input.count)) || 1));
     // Decide once, before mutation. The receipt, counters and narration
@@ -335,7 +333,7 @@ export class Game {
         break;
       default: break;
     }
-    const action=rule.icon==='heart' && !isNew?'爱心打卡':rule.action;
+    const action=!isNew && kind==='join'?'跑操打卡':kind==='heart' && !isNew?'爱心打卡':rule.action;
     return this.note(p.name+' · '+action+(n>1?' ×'+n:''),rule.icon);
   }
 

@@ -62,18 +62,25 @@ test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉�
   inFrame(capture(c=>forecast(c,race(s))));
 });
 
-test('起跑线沿用本场操场和入队状态，没有旧场景、场地投票或开跑倒计时',()=>{
+test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时且无旧场景和场地投票',()=>{
   const s=state();
   assert.equal(s.trackOnly,true);
-  assert.deepEqual(s.lobby,{time:0,hop:null});
+  assert.deepEqual(s.lobby,{time:0,hop:null,remaining:60});
   const lines=meter(s).text;
   assert.match(lines,/仅观赛 · 未开放入队/);
   assert.match(lines,/观众入队 2 人/);
-  assert.match(lines,/等待发令/);
-  assert.match(lines,/教练发令后开跑/);
-  assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|自动|马上出发|05:00|第 1 圈/);
+  assert.match(lines,/距离开跑01:00/);
+  assert.match(lines,/热身结束自动开跑/);
+  for(const [remaining,value] of [[58.8,'00:59'],[10,'00:10'],[.03,'00:01']]){
+    const frame={...s,lobby:{...s.lobby,time:60-remaining,remaining}};
+    assert.ok(meter(frame).text.includes('距离开跑'+value));
+    assert.ok(meter({...frame,paused:true}).text.includes('倒计时暂停'+value));
+    inFrame(capture(c=>header(c,frame,0,frame.lobby.time)));
+  }
+  assert.doesNotMatch(board(s).text,/距离开跑|热身中/);
+  assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|等待发令|马上出发|05:00|第 1 圈/);
   assert.equal(capture(c=>forecast(c,s)).text,'');
-  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/冲突动作以后一个为准/);
+  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/任意礼物都可以加入跑操哦！/);
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));
   assert.doesNotMatch(title(s),/客厅/);
@@ -123,9 +130,9 @@ test('中央十二种礼物全程固定，候跑、投票、礼物关闭、核�
       }
     }
   }
-  assert.match(board(s).text,/仅指定礼物可入队/);
+  assert.match(board(s).text,/任意礼物都可以加入跑操哦！/);
   assert.match(result(s).text,/本场入队已结束.*礼物排下场，暂勿送礼/);
-  assert.match(board({...s,source:{connected:true,preview:true}}).text,/模拟礼物入队/);
+  assert.match(board({...s,source:{connected:true,preview:true}}).text,/任意礼物都可以加入跑操哦！/);
   const full={...s,players:Array(LIMIT).fill(s.players[0])};
   assert.equal(giftsActive(full),false);
   assert.deepEqual(fixedList(board(full)),positions);
@@ -231,15 +238,15 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
     assert.ok(before.every(p=>p.pose==='stand'&&!p.feature));
     assert.equal(before.filter(p=>p.p.pacer).length,2);
     assert.equal(before.filter(p=>p.p.id>0).length,3);
-    g.tick(70);
-    const still=snapshot(),group=sample(still,70);
+    g.tick(50);
+    const still=snapshot(),group=sample(still,50);
     assert.deepEqual(group.map(p=>[p.x,p.y]),before.map(p=>[p.x,p.y]));
     const id=still.players[0].id;
-    Object.assign(still.lobby,{locateId:id,locateUntil:74});
-    assert.equal(sample(still,71).find(a=>a.high).p.id,id);
-    assert.ok(!sample(still,75).some(a=>a.high));
+    Object.assign(still.lobby,{locateId:id,locateUntil:54});
+    assert.equal(sample(still,51).find(a=>a.high).p.id,id);
+    assert.ok(!sample(still,55).some(a=>a.high));
     g.jumpOnce();g.tick(.45);
-    const up=sample(snapshot(),70.45).filter(p=>p.hop);
+    const up=sample(snapshot(),50.45).filter(p=>p.hop);
     assert.equal(up.length,1);assert.ok(up[0].p.pacer);
     const pending=snapshot();
     assert.deepEqual(pending.effects,effects);

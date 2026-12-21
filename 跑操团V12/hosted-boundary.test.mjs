@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
+import {WARMUP} from './lobby.mjs';
 import {tracker} from './panel-events.mjs';
 import {ROUND,PHOTO,LIMIT,gifts} from './gameplay/game.mjs';
 
@@ -36,8 +37,8 @@ for(const [gift,seconds,kind] of [
         g.tick(seconds-deficit+PHOTO);
         assert.equal(g.phase,'lobby');
         assert.deepEqual(g.players.map(p=>p.name),['小树']);
-        g.tick(90);
-        assert.equal(g.host.control('depart').ok,true);
+        g.tick(WARMUP);
+        assert.equal(g.phase,'race');
       }
       const p=g.players.find(p=>p.name==='小树');
       const until=p[kind]??g.effects.find(e=>e.kind===kind&&e.id===p.id)?.until;

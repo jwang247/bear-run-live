@@ -15,7 +15,7 @@ function fixture(){
     room:{phase:'lobby',round:3},hearts:{received:4},reader:{goodReads:850},
     commentary:{mode:'ai',used:2},waiting:2,privateData:'must not be exposed'};
   const frame={hosted:true,host:{ready:true,manual:false,gifts:true,mic:false},paused:false,round:3,now:20,phase:'lobby',demo:false,
-    trackOnly:true,trackShape:'oval',venue:'beach',lobby:{time:4,hop:null},
+    trackOnly:true,trackShape:'oval',venue:'beach',lobby:{time:4,remaining:56,hop:null},
     players:[{id:1,name:'测试名字'}],source:{connected:true,ageMs:7},
     waiting:2,commentary:{room:true,seq:123,hasAudio:true,text:'欢迎测试队员'}};
   const audio=Buffer.alloc(90);audio.write('RIFF');audio.write('WAVE',8);
@@ -48,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261221-14.6');
+  assert.equal(releaseId,'interaction-20261221-14.7');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -164,9 +164,9 @@ test('缺少导演、输出或消息状态的镜像不能启用，缺关键帧�
       assert.equal(f.calls.length,1);
     }finally{m.close();}
   }
-  for(const key of ['paused','manual','mic','gifts','time']){
+  for(const key of ['paused','manual','mic','gifts','time','remaining']){
     const f=fixture();
-    if(key==='time')delete f.frame.lobby.time;
+    if(key==='time'||key==='remaining')delete f.frame.lobby[key];
     else if(key==='paused')delete f.frame.paused;
     else delete f.frame.host[key];
     const m=createMirror(f.request);

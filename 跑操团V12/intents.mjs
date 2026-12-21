@@ -226,7 +226,7 @@ export function localLine(intent, state = {}) {
     case 'join':
       if (photo || (left !== null && left <= 2)) return '弹幕不能排队，下一场席位以实际登记为准。';
       if (n === LIMIT) return '本场已满，跑操时仍可投天气票。';
-      return '礼物互动开启后，只有实际收到菜单内礼物才能入队。';
+      return '礼物互动开启后，实际收到任意礼物都可以入队。';
     case 'freePlay': return '不用入队也能玩！跑操时发「小熊跳一下」，还能发「下雪」投票选天气。';
     case 'repeatHeart': return '如果已经入队，再来小心心算打卡，同一位队员只有一只熊哦。';
     case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';

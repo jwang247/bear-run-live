@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
+import {WARMUP} from './lobby.mjs';
 import {parseRow,tracker} from './panel-events.mjs';
 import {ROUND,PHOTO,LAP,LIMIT,gifts} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
@@ -64,6 +65,54 @@ test('12 种礼物分别测试新观众，礼物名只查规则，收到礼物�
     assert.equal(g.players.length,1);
     assert.equal(g.players[0].name,'小雨');
   }
+});
+
+test('普通礼物只入队或打卡，不替换已登记的动作，不冒充小心心或触发特效解说',()=>{
+  const {api,g,chat,gift,cues,latest}=boot();
+  chat('怎么加入');
+  assert.match(latest(),/任意礼物/);
+  api.event({id:'chat',type:'chat',text:'纸飞机',name:'小雨'});
+  assert.equal(g.players.length,0);
+  const before=cues.length;
+  const first=gift('纸飞机','小雨',{comboId:'a',count:2});
+  assert.equal(first.action.action,'纸飞机');
+  assert.match(latest(),/加入跑操/);
+  assert.equal(g.players.length,1);
+  assert.equal(g.effects.length,0);
+  assert.equal(gift('纸飞机','小雨',{comboId:'a',count:2}).ignored,'unchanged_combo');
+  assert.equal(gift('纸飞机','小雨',{comboId:'a',count:3}).action.count,1);
+  assert.match(latest(),/跑操打卡/);
+  assert.equal(cues.length,before);
+  assert.equal(api.summary().hearts.received,0);
+  assert.ok(gift('墨镜').ok);
+  const registered=structuredClone(g.effects);
+  assert.equal(registered[0].kind,'emperor');
+  assert.ok(gift('闪亮星星').ok);
+  assert.deepEqual(g.effects,registered);
+  assert.equal(g.players.length,1);
+  g.tick(WARMUP);
+  assert.equal(g.phase,'race');
+  assert.deepEqual(g.effects,registered);
+});
+
+test('普通礼物仍需有效名称和数量，到合影前两秒及合影时排到下一场',()=>{
+  const {g,gift,latest,depart}=boot();
+  for(const name of ['',null,'礼物图标','未知礼物','图片','x3','纸飞机×0','纸飞机x未知','名'.repeat(33)]){
+    assert.equal(gift(name).error,'unsupported_gift',String(name));
+  }
+  assert.equal(gift('纸飞机','小雨',{count:0}).error,'invalid_count');
+  assert.equal(g.players.length,0);
+  depart();g.tick(ROUND-2);
+  assert.ok(gift('纸飞机').action.queued);
+  assert.match(latest(),/下一场.*已保留席位/);
+  g.tick(2);
+  assert.ok(gift('星星','小满').action.queued);
+  assert.equal(g.players.length,0);
+  g.tick(PHOTO);
+  assert.equal(g.lobby.remaining,WARMUP);
+  assert.deepEqual(g.players.map(p=>p.name),['小雨','小满']);
+  assert.equal(g.pending.length,0);
+  assert.equal(g.effects.length,0);
 });
 
 test('报名、加入与找我都只查询，真实礼物才按来源标识入队和定位',()=>{
@@ -139,7 +188,7 @@ test('候跑直接显示操场；旧活动、点赞和选场不再改变状态�
   const {g,chat,gift,depart,latest,api,cues}=boot();
   const {venue,trackShape}=g.snapshot();
   assert.ok(venue&&trackShape);
-  assert.deepEqual(g.snapshot().lobby,{time:0,hop:null});
+  assert.deepEqual(g.snapshot().lobby,{time:0,hop:null,remaining:WARMUP});
   assert.equal(g.host.control('activity','balloon').ok,false);
   for(const word of ['布布','一二','救布布','再飞高点','窗帘','沙发','纸箱']){
     assert.equal(chat(word).ignored,'retired_command');
@@ -174,10 +223,13 @@ test('候跑直接显示操场；旧活动、点赞和选场不再改变状态�
   chat('我累了');assert.ok(g.players[0].drinkUntil>g.now);
 });
 
-test('时间、圈数按现场状态回答，节奏只影响路程，候跑口令不说旧倒计时',()=>{
+test('候跑问答显示实时热身倒计时，跑操的时间和圈数按现场状态回答',()=>{
   const {g,chat,gift,depart,latest}=boot();
-  chat('还有几圈');assert.match(latest(),/等教练/);
-  chat('时间');assert.match(latest(),/等教练/);
+  for(const text of ['还有几圈','时间']){
+    g.tick(7.25);
+    chat(text);assert.match(latest(),/热身/);
+    assert.ok(latest().replace(/\s/g,'').includes(Math.ceil(g.lobby.remaining)+'秒后开跑'),latest());
+  }
   gift('小心心');depart();
   g.host.control('pace','fast');g.tick(LAP);
   assert.ok(Math.abs(g.distance-1.24)<1e-9);
@@ -215,7 +267,7 @@ test('最后两秒和合影期间只排礼物，反复发送报名不能占座�
   assert.equal(api.summary().waiting,0);
   assert.equal(g.phase,'lobby');
   assert.equal(g.round,2);
-  assert.deepEqual(g.snapshot().lobby,{time:0,hop:null});
+  assert.deepEqual(g.snapshot().lobby,{time:0,hop:null,remaining:WARMUP});
   chat('我在','小雨');assert.equal(g.lobby.locateId,g.players[1].id);
 });
 

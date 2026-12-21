@@ -354,9 +354,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         else if(preview && team.phase==='race' && ['sun','snowfall','rain'].includes(cmd.kind)){
           const id=++testId,text={sun:'晴天',snowfall:'下雪',rain:'下雨'}[cmd.kind];
           result=interactions.event({type:'chat',name:'天气投票'+id,text,id}).body;
-        }else if(preview && ['jump','heart','hello','glasses'].includes(cmd.kind)){
+        }else if(preview && ['jump','heart','hello','glasses','generic'].includes(cmd.kind)){
           const id=++testId;
-          const item=cmd.kind==='heart'||cmd.kind==='glasses'?{type:'gift',gift:cmd.kind==='heart'?'小心心':'墨镜'}:
+          const gift={heart:'小心心',glasses:'墨镜',generic:'纸飞机'}[cmd.kind];
+          const item=gift?{type:'gift',gift}:
             {type:'chat',text:{jump:'小熊跳一下',hello:'你好'}[cmd.kind]};
           result=director.event({...item,id,name:'试玩队员'+id}).body;
         }

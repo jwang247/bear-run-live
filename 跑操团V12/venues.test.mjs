@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createInteractions} from './events.mjs';
+import {WARMUP} from './lobby.mjs';
 import {parseRow} from './panel-events.mjs';
 import {createStage} from './stage-feed.mjs';
 import {ROUND,PHOTO,LAP,JUMP_SECONDS,gifts} from './gameplay/game.mjs';
@@ -44,7 +45,7 @@ for(const [key,short,name,sky] of courses){
       assert.deepEqual(api.votes(),clearSkyVotes);
     }
     assert.equal(g.players.length,0);
-    g.tick(180);
+    g.tick(WARMUP-1);
     assert.equal(g.phase,'lobby');
     assert.ok(g.depart('host').ok);
     assert.equal(g.venue,original);
@@ -152,7 +153,7 @@ for(const [label,check] of Object.entries(effects)){
     const message={id:'test-gift'};
     assert.equal(gift('甜筒',label,message).action.action,label);
     assert.equal(gift('甜筒',label,message).ignored,'duplicate');
-    g.tick(179);
+    g.tick(WARMUP-.1);
     assert.equal(g.phase,'lobby');
     assert.equal(g.now,0);
     assert.ok(g.depart('host').ok);
@@ -226,7 +227,7 @@ for(const preview of [true,false]){
         assert.equal(room.phase,'lobby');
       }
       for(const key of ['sun','rain','snowfall'])await post(key,false);
-      g.tick(180);
+      g.tick(preview?WARMUP-1:180);
       assert.equal(g.phase,'lobby');
       if(preview){
         await post('heart',true);

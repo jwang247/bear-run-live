@@ -36,13 +36,15 @@ function locate(g,uid){
   if(g.lobby){
     g.lobby.locateId=player.id;
     g.lobby.locateUntil=g.lobby.time+4;
-    return '已入队，等教练发令';
+    return '已入队，正在原地热身';
   }
   return next?'已点亮小熊，'+next:'已点亮你的小熊！';
 }
 
 export function giftResult(g,cmd,queued,returning){
-  const {icon,action,position}=giftRule(cmd.gift);
+  const rule=giftRule(cmd.gift);
+  if(!rule)return queued?reservation(g,cmd.uid,true):returning?'跑操打卡，已在队中':'加入跑操';
+  const {icon,action,position}=rule;
   // The queue reserves a seat. It doesn't reserve an exclusive position
   // or guarantee that every received effect survives until the next frame.
   const notice=position?'，位置可被接替'
@@ -66,7 +68,7 @@ export function actionReceipt(game,cmd,result) {
 }
 
 const liveNumbers=new Set(['time','count','lapCount','jumpCount']);
-const starting='队伍在起跑线，等教练发令开跑。';
+const starting=room=>'小熊正在热身，'+Math.ceil(room.remaining)+'秒后开跑。';
 
 function commands(g){
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'正在合影，发「我在」查下一场席位。';
@@ -89,7 +91,7 @@ function giftAdvice(g,uid,intent){
   if(notice)return notice;
   const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
-  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'只有实际收到菜单内礼物才生效。';
+  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'任意礼物都可以加入跑操哦！';
   if(g.queueForNext(uid,giftForQuestion(intent).gift))return '剩余时间不足，这项动作排到下一场。';
 }
 
@@ -111,8 +113,8 @@ function help(g,intent,uid) {
       if(g.host.caution)return '即将暂停，暂勿送礼。';
       if(!photo && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
       return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
-        ?'弹幕不能排队，实收的菜单内礼物排到下一场。'
-        :'弹幕不能入队，只认实际收到的菜单内礼物。');
+        ?'弹幕不能排队，实收的任意礼物排到下一场。'
+        :'弹幕不能入队，实际收到任意礼物就能加入跑操。');
     case 'freePlay':return '弹幕不能入队，跑操时可以免费投天气票。';
     case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
@@ -121,9 +123,9 @@ function help(g,intent,uid) {
       return (g.ids.has(uid)?'已在本场。':'未查到队员。')+'请先别重复送，找主持核实。';
     case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'下一场已有'+g.waitingList().size+'位排队。');
     case 'duration':return '跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
-    case 'time':return room?starting:photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
+    case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
     case 'count':return '本场'+count+'位观众，最多'+LIMIT+'人。';
-    case 'lapCount':return room?starting:photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
+    case 'lapCount':return room?starting(room):photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
     case 'lapDuration':return '教练可以调节步速，每圈用时会变。';
     case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
     case 'jumpCount':return room?'起跑后统计跳跃次数。':'本场已跳'+g.jumpsThisRound+'次。';
@@ -169,11 +171,11 @@ export function answer(g,cmd,action,intent,notify){
       }
       return reply(room?'给小熊递杯水，歇一歇吧！':g.ids.has(uid)?'接住！给你的小熊送杯水。':'给跑道上的小熊送杯水！','chat');
     }
-    case 'lapsLeft':return reply(room?starting:g.photo?'本场已结束，正在合影。':
+    case 'lapsLeft':return reply(room?starting(room):g.photo?'本场已结束，正在合影。':
       '按时间跑，提问时第'+(Math.floor(g.distance+1e-8)+1)+'圈，剩'+Math.ceil(ROUND-g.elapsed)+'秒。','help',room?'lapCount':null);
-    case 'startHelp':return reply(room?starting:g.photo?commands(g):'已经开跑啦，发「我在」查队。','help','time');
+    case 'startHelp':return reply(room?starting(room):g.photo?commands(g):'已经开跑啦，发「我在」查队。','help','time');
     case 'venueHelp':return reply('本场是'+venueFor(g.venue).name+'。','help','weather');
-    case 'timeElapsed':return reply(room?starting:g.photo?'这场跑了'+ROUND+'秒，正在合影。':
+    case 'timeElapsed':return reply(room?starting(room):g.photo?'这场跑了'+ROUND+'秒，正在合影。':
       '提问时已跑'+Math.floor(g.elapsed)+'秒，还剩'+Math.ceil(ROUND-g.elapsed)+'秒。');
     case 'timeLeft':intent='time';break;
     case 'commands':return reply(commands(g));

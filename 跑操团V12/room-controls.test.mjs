@@ -23,17 +23,23 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
     const status=await (await fetch(uri+'/status')).json();
     assert.equal(status.commentary.used,0);assert.equal(status.encoder,null);
     assert.equal(status.room.trackOnly,true);
-    assert.deepEqual(Object.keys(g.snapshot().lobby).sort(),['hop','time']);
+    assert.deepEqual(Object.keys(g.snapshot().lobby).sort(),['hop','remaining','time']);
     assert.equal(g.players.length,0);
     assert.equal((await send('signup')).status,409);
     assert.equal(g.players.length,0);
     assert.equal((await send('heart')).status,preview?200:409);
     assert.equal(g.players.length,preview?1:0);
+    assert.equal((await send('generic')).status,preview?200:409);
+    assert.equal(g.players.length,preview?2:0);
+    if(preview){
+      assert.equal(stage.interactions.summary().lastAction.action,'纸飞机');
+      assert.equal(stage.interactions.summary().hearts.received,1);
+    }
     assert.doesNotMatch(JSON.stringify(status.room),/balloon|pillow|riderTimes|likes|venueVotes/);
   }finally{await stage.stop();}
 });
 
-test('候跑时暂停不响应热身跳，落地前不重复触发，等教练发令才开始计时',()=>{
+test('暂停不响应热身跳，落地前不重复触发，热身不占跑操时间',()=>{
   const g=new LobbyGame({preview:true});
   g.host.control('pause');
   assert.equal(g.jumpOnce().ignored,'jump_unavailable');

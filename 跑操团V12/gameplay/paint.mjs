@@ -61,13 +61,17 @@ export function header(c,s,progress,time) {
   drawBear(c,96,184,23,{pose:'stand',time,dir:-1});
   text(c,'一二布布跑操团',171,184,16.5,123,forest,900);
   text(c,'观众入队 '+s.players.length+' 人',299,184,13.7,110,forest,800);
-  box(c,386,181,84,23,11,v.ink);
   if(atStart(s)){
-    text(c,'等待发令',428,192.5,15.8,73,'#fffdf4',900);
+    const live=ready(s),seconds=Math.ceil(s.lobby.remaining);
+    const last=live&&seconds<=10;
+    box(c,357,175,119,44,14,!live?'#52615e':last?'#ad3044':'#11533e');
+    text(c,live?'距离开跑':'倒计时暂停',416.5,185,13,96,'#ffe99e',900);
+    text(c,clock(seconds),416.5,205,24,98,'#fffdf4',900);
     text(c,'第 '+s.round+' 场',93,206,13.6,57,forest);
-    text(c,signUp(s),252,206,14.5,240,'#9f3046',900);
+    text(c,giftsActive(s)?'原地热身中 · 到点自动开跑':signUp(s),237,206,14.5,219,'#9f3046',900);
     return;
   }
+  box(c,386,181,84,23,11,v.ink);
   c.save();c.beginPath();c.arc(398,192.5,5.8,0,TAU);c.moveTo(398,188);c.lineTo(398,192.5); c.lineTo(401,194);
   c.strokeStyle='#ffffe8';c.lineWidth=1.5;c.stroke();c.restore();
   text(c,clock(Math.max(0,ROUND-s.elapsed)),438,192.5,17.4,54,'#fffdf4',900);
@@ -287,6 +291,7 @@ export function cast(s,front,t,slots,order) {
 }
 
 function drawTeam(c,s,t,front,slots,paintRunner) {
+  const warmup=atStart(s)&&ready(s);
   const order=runningOrder(s);
   const group=cast(s,front,t,slots,order);
   const jets=arrangeEffects(group,s,t,front);
@@ -301,8 +306,8 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   }
   const crowded=group.filter(a=>a.vortex).length>5;
   ground(c,midX,teacherY,63);
-  drawBear(c,midX,teacherY,63,{pose:'coach',time:t,dir:1});
-  if(atStart(s)&&ready(s)&&s.lobby.drinkUntil>t)waterCup(c,midX+20,teacherY+11,t,1.12);
+  drawBear(c,midX,teacherY,63,{pose:'coach',time:t,dir:1,warmup});
+  if(warmup&&s.lobby.drinkUntil>t)waterCup(c,midX+20,teacherY+11,t,1.12);
   for(const a of group)if(!atStart(s)&&a.p.mate && a.p.pacer){
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
@@ -327,7 +332,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     if(a.tilt){c.save();c.translate(x,y);c.rotate(a.tilt);c.translate(-x,-y);}
     if(high&&!a.vortex) flash(c,x,y,t);
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
-      paired:!!p.mate,weather:s.weather});
+      paired:!!p.mate,weather:s.weather,warmup});
     if(a.tilt)c.restore();
     if(!atStart(s) && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);

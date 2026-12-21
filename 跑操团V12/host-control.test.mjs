@@ -4,6 +4,7 @@ import {EventEmitter,once} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createInteractions} from './events.mjs';
 import {createDirector} from './director.mjs';
+import {WARMUP} from './lobby.mjs';
 import {createStage} from './stage-feed.mjs';
 import {connectReader} from './start.mjs';
 import {giftsActive,signUp} from './gameplay/host-display.mjs';
@@ -50,15 +51,17 @@ test('正式场未就绪不收消息，代录不能给礼物，结束不可逆�
   assert.deepEqual(command('log').items,[]);
 });
 
-test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。系统队员可由教练发令开跑一轮',t=>{
-  const {g,stage,command}=setup(t);
+test('未开启主持和无人暂停时等 8 小时也不开跑，开启后教练可提前发令',t=>{
+  const {g,stage,command,advance}=setup(t);
+  for(let i=0;i<28800;i++)g.tick(1);
+  assert.deepEqual(g.snapshot().lobby,{time:0,hop:null,remaining:WARMUP});
   assert.ok(command('open').ok);
   assert.equal(command('activity','pillow').ok,false);
   const venue=g.venue,shape=g.trackShape;
   assert.ok(venue && ['oval','square'].includes(shape));
   assert.equal(g.depart('likes').reason,'host_required');
-  for(let i=0;i<28800;i++)g.tick(1);
-  assert.deepEqual(g.snapshot().lobby,{time:28800,hop:null});
+  g.tick(WARMUP-1);
+  assert.deepEqual(g.snapshot().lobby,{time:WARMUP-1,hop:null,remaining:1});
   assert.equal(g.elapsed,0);assert.equal(g.distance,0);
   assert.equal(g.venue,venue);assert.equal(g.trackShape,shape);
   assert.equal(g.round,1);assert.equal(g.phase,'lobby');
@@ -79,10 +82,30 @@ test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。系统�
   g.tick(PHOTO);
   assert.equal(g.players.length,0);
   assert.equal(g.snapshot().host.paceFactor,1);
+  advance(28800000);stage.refresh();
+  assert.equal(g.host.reason,'unattended');
   g.tick(28800);
   assert.equal(g.phase,'lobby');assert.equal(g.round,2);
+  assert.equal(g.lobby.remaining,WARMUP);
   assert.equal(g.host.current,null);
   assert.ok(command('log').items.length>=4);
+});
+
+test('专用面板的普通礼物也需要开启礼物反馈，不追补关闭期间的事件',t=>{
+  const {g,command,send,rx}=setup(t,true);
+  const row=(name,n=1)=>({area:'gift',structured:true,parts:[name,'送出','纸飞机','×'+n]});
+  command('input','panel');send([]);
+  assert.ok(command('open').ok);
+  send([row('小树')]);
+  assert.equal(g.players.length,0);
+  assert.ok(command('gifts',true).ok);
+  send([row('小树'),row('小麦')]);send([row('小树'),row('小麦',2)]);
+  assert.deepEqual(g.players.map(p=>p.name),['小麦']);
+  assert.equal(rx.summary().lastAction.action,'纸飞机');
+  assert.equal(rx.summary().hearts.received,0);
+  assert.ok(command('gifts',false).ok);
+  send([row('小树'),row('小麦',2),row('小鱼')]);
+  assert.equal(g.players.length,1);
 });
 
 test('明确菜单礼物数量异常时不加人，暂勿赠送并核对，仍接收可读事件',t=>{

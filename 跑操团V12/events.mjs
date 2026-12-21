@@ -1,4 +1,4 @@
-import {giftRule} from './gameplay/gifts.mjs';
+import {giftRule,receivedGift} from './gameplay/gifts.mjs';
 import { runningOrder } from './gameplay/field.mjs';
 import { createHash } from 'node:crypto';
 import {publicName} from './gift-lines.mjs';
@@ -14,9 +14,6 @@ const heartbeatMs = 10_000;
 const recentIds = 20_000;
 const maxCombos = 4096;
 const comboLifetime = 60_000;
-const clean = (value, limit) => typeof value === 'string'
-  ? Array.from(value.normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, limit).join('')
-  : '';
 const identifier = value => Number.isSafeInteger(value) && value >= 0 ? String(value)
   : typeof value === 'string' && value.length <= 200 && !/[\p{Cc}\p{Cf}]/u.test(value)
     ? value.trim()
@@ -235,7 +232,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       }
     } else {
       if ('text' in value) return fail(400, 'invalid_event');
-      const gift=giftRule(clean(value.gift,32))?.gift;
+      const gift=receivedGift(value.gift)?.gift;
       if (!gift) return fail(422, 'unsupported_gift');
       action = gift;
       command.gift = gift;
@@ -296,8 +293,9 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     }else if(command.text===JUMP_TEXT){
       feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
     }
-    if (conversation && command.type==='gift') {
-      const topic=giftRule(command.gift).topic;
+    const effect=conversation && command.type==='gift' && giftRule(command.gift);
+    if (effect) {
+      const {topic}=effect;
       // Only the local narrator sees the nickname and the opaque dedup key.
       // Keep the model-facing topic an enum, even for repeated gifts.
       const localGift={name,uid,gift:command.gift,count:command.count,queued,returning,

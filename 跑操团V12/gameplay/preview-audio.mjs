@@ -5,7 +5,7 @@ import {Dialogue} from '../dialogue.mjs';
 // Only fetch a spoken line while its exact scene and sequence are still visible.
 const scene=s=>s.round+':'+(s.lobby?'start':
   s.photoUntil>s.now?'photo':s.phase??'race');
-export function previewAudio(button,onListening=()=>{}) {
+export function previewAudio(button,onListening=()=>{},meter=null) {
   let latest=null,session=null;
   function label(text,pressed=false,title=''){
     button.textContent=text;
@@ -16,6 +16,7 @@ export function previewAudio(button,onListening=()=>{}) {
     const old=session;
     session=null;
     label('开启试听');
+    if(meter){meter.value=0;meter.hidden=true;}
     if(!old)return;
     old.line?.request?.abort();
     old.abort.abort();
@@ -28,8 +29,26 @@ export function previewAudio(button,onListening=()=>{}) {
     latest=null;
     silence();
   }
+  // A transport gap mutes immediately but does not revoke a user gesture.
+  // Retain the context, loaded song and sequence watermark, never a stale line.
+  function interrupt(){
+    if(latest&&!latest.paused)latest={...latest,paused:true};
+    if(!session||session.interrupted)return;
+    session.interrupted=true;
+    session.line?.request?.abort();
+    session.line=null;
+    session.audio?.stop();
+    if(meter)meter.value=0;
+    label('关闭试听',true,'等待试玩恢复，已暂停声音');
+  }
+  function started(trial){
+    trial.interrupted=false;
+    label('关闭试听',true,trial.audio.bg?'仅本机播放，音量 22%':'原曲未能播放，跑操暂用合成伴奏');
+    // The server releases its local voice when the last viewer disconnects.
+    onListening(true);
+  }
   function current(trial,entry){
-    return session===trial && trial.line===entry && trial.ready && !button.hidden &&
+    return session===trial && !trial.interrupted && trial.line===entry && trial.ready && !button.hidden &&
       latest?.source?.preview && latest.source.connected && !latest.paused && !latest.host?.mic &&
       latest.commentary?.seq===entry.seq && latest.commentary.hasAudio && scene(latest)===entry.scene;
   }
@@ -82,8 +101,10 @@ export function previewAudio(button,onListening=()=>{}) {
   function update(s){
     if(!s?.source?.preview){stop();return}
     latest=s;
+    if(!s.source.connected||s.paused||!s.host?.ready){interrupt();return}
     const a=session?.audio;
     if(!a||!session.ready)return;
+    if(session.interrupted)started(session);
     if(session.venue!==s.venue||session.round!==s.round){
       a.stop();
       a.jump(false);
@@ -92,6 +113,12 @@ export function previewAudio(button,onListening=()=>{}) {
     }
     a.update(s);
     speech(session,s);
+    if(session.analyser){
+      session.analyser.getFloatTimeDomainData(session.samples);
+      let peak=0;
+      for(const n of session.samples)peak=Math.max(peak,Math.abs(n));
+      meter.value=Math.min(1,peak*8);
+    }
   }
   async function toggle(){
     if(session){silence();return}
@@ -104,6 +131,13 @@ export function previewAudio(button,onListening=()=>{}) {
       const master=trial.master=ctx.createGain();
       master.gain.value=.22;
       master.connect(ctx.destination);
+      if(meter&&ctx.createAnalyser){
+        const node=trial.analyser=ctx.createAnalyser();
+        node.fftSize=1024;
+        trial.samples=new Float32Array(node.fftSize);
+        master.connect(node);
+        meter.hidden=false;
+      }
       await ctx.resume();
       if(session!==trial)return;
       const audio=trial.audio=new RunAudio(ctx,master);
@@ -114,15 +148,14 @@ export function previewAudio(button,onListening=()=>{}) {
       if(session!==trial)return;
       if(!latest?.source?.preview||button.hidden){stop();return}
       audio.dialogue=new Dialogue(audio);
-      const musicError=()=>{if(session===trial)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
-      audio.onMusicError=musicError;
+      audio.onMusicError=()=>{if(session===trial&&!trial.interrupted)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
       trial.ready=true;
       trial.venue=latest.venue;
       trial.round=latest.round;
+      // The feed might already have recovered while the song was loading.
+      trial.interrupted=false;
       update(latest);
-      label('关闭试听',true,'仅本机播放，操场伴奏和跑操原曲自动切换，音量 22%');
-      if(!audio.bg)musicError();
-      onListening(true);
+      if(!trial.interrupted)started(trial);
     }catch{
       if(trial&&session!==trial)return;
       silence();
@@ -138,5 +171,5 @@ export function previewAudio(button,onListening=()=>{}) {
       .observe(button,{attributes:true,attributeFilter:['hidden']});
   }
   globalThis.addEventListener?.('pagehide',stop);
-  return {update,stop,caption:()=>session?.audio?.dialogue?.caption()??null};
+  return {update,interrupt,stop,caption:()=>session?.audio?.dialogue?.caption()??null};
 }

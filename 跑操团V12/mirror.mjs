@@ -19,7 +19,8 @@ const validFrame=f=>f && f.hosted===true && flags(f.host,'ready','manual','mic',
   Number.isFinite(f.now) && Number.isSafeInteger(f.round) &&
   f.trackOnly===true && ['oval','square'].includes(f.trackShape) &&
   ['lobby','race','photo'].includes(f.phase) &&
-  (f.phase==='lobby' ? Number.isFinite(f.lobby?.time) && !f.lobby.activity && f.lobby.likeSource!=='preview' : !f.lobby);
+  (f.phase==='lobby' ? Number.isFinite(f.lobby?.time) && Number.isFinite(f.lobby.remaining) &&
+    f.lobby.remaining>=0 && !f.lobby.activity && f.lobby.likeSource!=='preview' : !f.lobby);
 const phase={lobby:0,race:1,photo:2};
 // The lobby has its own clock. Duplicate or delayed SSE frames must not
 // renew the timeout, or reopen a paused room after a status check.

@@ -90,9 +90,9 @@ export function hostDesk(refresh){
         !d.output?'先启动本机画面，再核对麦克风、真人出镜与 AI 标识。':'请保持现场主持，确认画面、声音和输入，再继续。'):
       h.reviewGifts?'先在直播伴侣核对未读清的礼物。可读事件仍会处理，原评论可继续互动。':
       h.mic?'小熊已让声，请用直播伴侣麦克风现场讲解。':lobby?
-        (count?'队员已就位，可以发令开跑。':simulated?'可直接发令，或点「模拟小心心」测试入队。':
-          h.gifts?'可直接发令，只有已绑定的礼物事件能让观众入队。':'可直接发令让系统队员开跑，当前未开放观众入队。'):
-        frame.phase==='race'?'听听观众想慢走还是加速，带队改变节奏。':'回顾这场比赛，下一轮仍需教练发令。';
+        (simulated?'热身结束自动开跑，可以模拟送礼测试入队。':
+          h.gifts?'热身结束自动开跑，已识别的任意礼物都能入队。':'热身结束自动开跑，当前未开放观众入队。'):
+        frame.phase==='race'?'听听观众想慢走还是加速，带队改变节奏。':'回顾这场比赛，下一轮先热身一分钟。';
     el('inputSelect').hidden=simulated||d.input==='external';
     el('inputMode').value=d.input;
     el('inputMode').disabled=busy||live||closed||!!count||!!frame.waiting;
@@ -114,11 +114,11 @@ export function hostDesk(refresh){
     el('hostGifts').disabled=busy||(!h.gifts&&(h.caution||h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
-    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'起跑线':frame.phase==='race'?'跑操中':'合影中');
+    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'热身 '+Math.ceil(frame.lobby.remaining)+' 秒':frame.phase==='race'?'跑操中':'合影中');
     el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
     el('hostDepart').hidden=!lobby;
     el('hostDepart').disabled=!live||busy;
-    el('hostDepart').textContent=count?'教练发令开跑':'教练发令 · 系统队员先跑';
+    el('hostDepart').textContent='提前开跑';
     el('paceActions').hidden=frame.phase!=='race';
     el('hostPoll').hidden=frame.phase!=='race'||!!h.poll;
     el('hostPoll').disabled=busy||!live;

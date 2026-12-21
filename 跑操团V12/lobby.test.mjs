@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
+import {WARMUP} from './lobby.mjs';
 import {createStage} from './stage-feed.mjs';
 import {parseRow,tracker} from './panel-events.mjs';
 import {ROUND,PHOTO,JUMP_SECONDS} from './gameplay/game.mjs';
@@ -16,13 +17,13 @@ function boot(offerChat){
   const gift=(name,gift,id=++seq)=>api.event({type:'gift',name,gift,id}).body;
   return {api,g,chat,gift};
 }
-test('Only the host starts each race. The chosen track persists through the photo and reservations cross rounds.',()=>{
+test('Manual and timed starts keep the chosen track through the photo. Reservations cross rounds.',()=>{
   const {g,api,gift,chat}=boot();
   const {venue,trackShape}=g;
   assert.equal(chat('小熊','海边').intent,'venueHelp');
   assert.equal(chat('小熊','我选圣诞').intent,'venueHelp');
   for(const reason of ['likes','time'])assert.equal(g.depart(reason).reason,'host_required');
-  g.tick(3600);
+  g.tick(WARMUP-1);
   assert.deepEqual(api.summary().room,{phase:'lobby',round:1,trackOnly:true,venue,trackShape});
   assert.equal(g.now,0);
   assert.equal(g.host.control('depart').ok,true);
@@ -41,17 +42,17 @@ test('Only the host starts each race. The chosen track persists through the phot
   assert.notEqual(g.venue,venue);
   assert.equal(api.summary().waiting,0);
   assert.deepEqual(g.players.map(p=>p.name),['小熊戊']);
-  g.tick(1800);
-  assert.equal(g.phase,'lobby');
-  assert.equal(g.host.control('depart').ok,true);
+  g.tick(WARMUP);
   assert.equal(g.phase,'race');
   assert.equal(g.round,2);
 });
 test('Timed gifts last for their full duration after a long wait at the start line.',()=>{
   const {g,gift}=boot();
-  gift('乐乐','墨镜','sx');g.tick(153);gift('团团','闪耀星辰');g.tick(1800);
+  gift('乐乐','墨镜','sx');g.tick(WARMUP-.25);gift('团团','闪耀星辰');
+  g.host.pause();g.tick(1800);
   assert.equal(g.now,0);assert.equal(g.phase,'lobby');
-  assert.equal(g.host.control('depart').ok,true);
+  assert.equal(g.lobby.remaining,.25);
+  g.host.open();g.tick(.25);
   assert.equal(g.phase,'race');assert.equal(g.players.length,2);
   assert.equal(g.effects.find(e=>e.kind==='emperor').until-g.now,60);
   assert.equal(g.effects.find(e=>e.kind==='tycoon').until-g.now,60);
