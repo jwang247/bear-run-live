@@ -145,6 +145,18 @@ test('礼物表外的名称不读出，仍有本机入队欢迎且不调用模�
   assert.equal(g.players.length,1);assert.equal(calls(),0);
 });
 
+test('直接招呼小熊会得到本机回执和欢迎语音，普通赞美仍按原话题处理',async t=>{
+  const {send,wait,lines,calls,host}=setup(t);
+  for(const text of ['小熊们好呀','一二布布，晚上好！','布布好','小白熊你好啊']){
+    assert.equal(send(text,'小松'+lines.length).intent,'greet');
+    await wait(4);
+  }
+  assert.equal(host.seq,4);
+  assert.equal(lines.length,4);
+  assert.equal(calls(),0);
+  assert.notEqual(send('一二好可爱').intent,'greet');
+});
+
 test('可见时分秒区分同一人重复口令，旧记录与无时间礼物不重播',()=>{
   const s=tracker({conversation:true,seed:'clock'});
   const item=(stamp,area='chat')=>({area,structured:true,parts:[stamp,'小松',...(area==='chat'?['：','找找']:['送出','小心心'])]});
