@@ -19,6 +19,26 @@ const durableGifts=new Set(['小心心','墨镜','闪耀星辰']);
 const sky={skySnow:'snow',skySun:'sun',skyRain:'rain'};
 const phase=g=>g.elapsed<12?'start':g.elapsed>=ROUND-14?'end':'running';
 const secondsLeft=g=>Math.max(0,g.lobby?.remaining??(ROUND-g.elapsed));
+const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
+
+// Personalize only after the model has answered. Captions keep the public
+// spelling, while the local synthesizer uses the same pronunciation as gifts.
+function addressReply(name,body){
+  let {display,voice}=publicName(name);
+  if(body.startsWith(voice+'，'))body=body.slice(voice.length+1);
+  // Both the audio worker and the caption player accept 48 UTF-16 units.
+  // Preserve the complete answer and re-screen any shortened nickname.
+  const budget=48-body.length-1;
+  if(Math.max(display.length,voice.length)>budget){
+    const parts=Array.from(graphemes.segment(display),x=>x.segment);
+    while(parts.length && Math.max(display.length,voice.length)>budget){
+      parts.pop();
+      ({display,voice}=publicName(parts.join('')));
+    }
+  }
+  return {text:display+'，'+body,spoken:voice+'，'+body,body};
+}
+
 export class Commentary {
   constructor({game,connected,now=Date.now,api=new Companion(),voice=new LocalVoice()}){
     Object.assign(this,{game,connected,now,api,voice});
@@ -96,7 +116,7 @@ export class Commentary {
     return String(this.frame()?.seq)===seq ? this.current?.bytes : null;
   }
   // One filtered message, no prior turns. Reject contention before any API call.
-  single(message,key,publish,uid=''){
+  single(message,key,publish,uid='',addressee){
     if(this.mode!=='chat'||!this.game.trackOnly)return;
     const g=this.game,now=this.now();
     const discard=()=>{
@@ -111,7 +131,7 @@ export class Commentary {
     for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
     if(this.recent.has(tag))return discard();
     this.stats.chatAccepted++;
-    this.start({single:true,message,key,publish,tag,round:g.round,room:!!g.lobby,
+    this.start({single:true,message,key,publish,tag,addressee,round:g.round,room:!!g.lobby,
       until:now+14500});
     return true;
   }
@@ -121,7 +141,7 @@ export class Commentary {
     turn.offered=true;
     this.start({duet:turn,round:g.round,room:!!g.lobby,venue:g.venue,until:this.now()+4300});
   }
-  cue(input,gift){
+  cue(input,gift,addressee){
     const {topic,fact}=input??{},g=this.game;
     this.tick();
     // Only the rules engine supplies roomAnswer (fixed local text). Do
@@ -143,7 +163,7 @@ export class Commentary {
       : round+(g.lobby?':room:':':cue:')+(roomAnswer||fact||topic||trackLine);
     const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || (useful && !sky[topic]))?22000:10500;
     const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
-      trackLine,focus,until:now+lifetime};
+      trackLine,focus,addressee:trackLine && topic && this.mode==='ai'?addressee:null,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Gift deduplication and game effects belong to events.mjs. A fresh
     // gift may be thanked again once the microphone really is free.
@@ -238,16 +258,19 @@ export class Commentary {
       }
       else {this.stats.discarded++;return;}
     }
-    const spoken=gift?answer?.spoken:answer?.text;
-    if(!this.valid(job)||!speechText(spoken)){this.stats.discarded++;return;}
+    if(!this.valid(job)||!answer){this.stats.discarded++;return;}
     const kind=answer.source==='deepseek'?'ai':'local';
+    const addressed=job.addressee && (job.single || kind==='ai') ? addressReply(job.addressee,answer.text) : null;
+    const text=addressed?.text??answer.text;
+    const spoken=gift?answer.spoken:addressed?.spoken??text;
+    if(!speechText(spoken)){this.stats.discarded++;return;}
     let audio;
     if(!immediate && !captionOnly){
       try{audio=await this.voice.render(speaker,spoken);}catch{}
     }
     if(!this.valid(job)||(!gift && fact && factsNow()!==original)){this.stats.discarded++;return;}
     const bytes=audio?Buffer.from(audio,'base64'):null;
-    const seconds=bytes?(bytes.length-44)/48000:Math.min(6.5,Math.max(2.8,answer.text.length*.19));
+    const seconds=bytes?(bytes.length-44)/48000:Math.min(6.5,Math.max(2.8,text.length*.19));
     if(!immediate && !captionOnly && !bytes)this.stats.reason='voice';
     // Do not hold a clip waiting for a gap, or start a line across a boundary.
     const duration=seconds+playbackMargin;
@@ -257,7 +280,7 @@ export class Commentary {
       return;
     }
     const now=this.now();
-    const line={speaker,text:answer.text,kind,hasAudio:!!bytes,seconds,seq:++this.seq,
+    const line={speaker,text,kind,hasAudio:!!bytes,seconds,seq:++this.seq,
       ...(job.duet?{duet:true}:{}),...(immediate?{fact}:{}),...(job.room?{room:true}:{}),
       ...(gift?.greet?{welcome:true}:gift?{thanks:true}:{})};
     this.current={round:job.round,room:job.room,line,bytes,until:now+duration*1000};
@@ -266,8 +289,9 @@ export class Commentary {
       this.stats.chats++;
       this.lastChatAt=now;
       if(kind==='local')this.stats.fallbacks++;
-      job.publish(line.text);
-    }else if(!gift && !line.fact && !captionOnly)this.variety.note(line.text);
+      // The desk adds the sender itself. It should show the name just once.
+      job.publish(addressed?.body??answer.text);
+    }else if(!gift && !line.fact && !captionOnly)this.variety.note(answer.text);
     if(!gift && isConversationTopic(topic))this.memory.note(g,topic);
     if(!gift && (job.single || (kind==='ai' && topic!=='scene')))g.coach?.react('reply');
     this.stats[kind]++;

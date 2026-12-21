@@ -5,6 +5,7 @@ import {createInteractions} from './events.mjs';
 import {LIMIT,ROUND,PHOTO,gifts,PACER_ROW} from './gameplay/game.mjs';
 import {hostStatus,ready,giftsActive,photoResult} from './gameplay/host-display.mjs';
 import {phone,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
+import {captionLabel} from './dialogue-caption.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
 import {runningOrder} from './gameplay/field.mjs';
 
@@ -26,7 +27,7 @@ function capture(draw){
   const labels=[];
   const c=new Proxy({
     globalAlpha:1,createLinearGradient:()=>({addColorStop(){}}),
-    fillText(label,x,y,w){labels.push({label,x,y,w,align:c.textAlign});},
+    fillText(label,x,y,w){labels.push({label,x,y,w,align:c.textAlign,font:c.font});},
     measureText(label){return {width:Array.from(label).length*18};}
   },{get:(obj,key)=>obj[key]??(()=>{})});
   draw(c);
@@ -169,7 +170,7 @@ test('顶部只显示本场一起跑的小熊总数，含两位领跑和五只�
   const count=expected=>{
     const s={...g.snapshot(),source:{connected:true},waiting:3};
     const panel=capture(c=>header(c,s,0,s.lobby?.time??s.now));
-    assert.deepEqual(panel.labels.filter(l=>l.x===299&&l.y<195).map(l=>l.label),[expected+'只小熊一起跑']);
+    assert.deepEqual(panel.labels.filter(l=>l.y<195&&l.label.endsWith('只小熊一起跑')).map(l=>l.label),[expected+'只小熊一起跑']);
     assert.doesNotMatch(panel.text,/观众入队|系统陪跑|领跑|虚拟队员/);
     inFrame(panel);
   };
@@ -543,6 +544,48 @@ test('同场热身到跑操沿用一组昵称，下一场自动换组，系统�
 });
 
 const seek={kind:'seek',title:'找一找，谁带着小星星？',hint:'发「一二」或「布布」',target:-1,mark:'star',age:1};
+test('热身计时器在跑道正中上方，末十秒变色、末三秒按秒放大，暂停静止，开跑复原',()=>{
+  const s=state();
+  const read=(remaining,paused=false)=>{
+    const time=WARMUP-remaining;
+    let background;
+    const frame=capture(c=>{
+      c.fill=()=>{background=c.fillStyle;};
+      header(c,{...s,paused,lobby:{...s.lobby,time,remaining}},0,time);
+    });
+    inFrame(frame);
+    const [title,timer]=frame.labels.slice(-2);
+    assert.equal(title.label,paused?'倒计时暂停':'距离开跑');
+    assert.equal(timer.x,phone.x+270*phone.scale);
+    assert.equal(title.x,timer.x);
+    assert.ok(title.y>167 && timer.y>title.y && timer.y<222);
+    const size=parseFloat(timer.font.split(' ')[1]);
+    assert.ok(size>=34);
+    return {size,color:background,clock:timer.label};
+  };
+  assert.equal(read(30).clock,'00:30');
+  assert.notEqual(read(10.01).color,read(10).color);
+  assert.ok(read(3).size>read(2.55).size);
+  assert.equal(read(2,true).size,read(1.55,true).size);
+  assert.equal(read(.001).clock,'00:01');
+  const running=capture(c=>header(c,race(s),1,39));
+  assert.doesNotMatch(running.text,/距离开跑|倒计时暂停/);
+  assert.ok(running.labels.some(l=>l.label==='02:21'&&l.x>380));
+});
+
+test('热身点名字幕在教练上方，读完恢复互动提示，不影响礼物位置',()=>{
+  const s=state();
+  const normal=capture(c=>menu(c,s,5));
+  for(const [kind,speaker,label] of [['ai','一二','AI'],['local','布布','问答']]){
+    const text='桔子软糖，一起热身吧！';
+    const frame=capture(c=>menu(c,s,5,{label:captionLabel({kind}),speaker,text}));
+    assert.deepEqual(frame.labels.filter(l=>l.y>=327&&l.y<=378).map(l=>l.label),[label+' · '+speaker,text]);
+    assert.deepEqual(fixedList(frame),fixedList(normal));
+    inFrame(frame,phone);
+  }
+  assertBubble(capture(c=>menu(c,s,5)),1);
+});
+
 test('热身和跑操的气泡只轮播三句，每五秒切换，人数和排队不影响文案',()=>{
   const s=state();
   s.host.gifts=true;

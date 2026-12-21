@@ -95,8 +95,16 @@ export function giftHeading(s){
   return reminder(s)||(s.source.preview?'礼物玩法 · 离线试玩':'礼物玩法');
 }
 
-export function hostBanners(c,s,t){
-  drawHint(c,t);
+export function hostBanners(c,s,t,warmCaption){
+  if(warmCaption){
+    const {speaker,label,text:line}=warmCaption;
+    const white=speaker==='一二',ink=white?'#932c4a':'#7a3d17';
+    box(c,153,327,234,51,19,paper,white?'#ce5465':'#b5652c',1.8,2);
+    const width=label?92:58;
+    box(c,270-width/2,330,width,19,9,white?'#ffe1e8':'#ffedb6');
+    text(c,label?label+' · '+speaker:speaker,270,339.5,14,width-8,ink,900);
+    text(c,line,270,362,18.5,217,'#35251d',900);
+  }else drawHint(c,t);
   if(!ready(s))return;
   const chips=atStart(s)?[[193,'起跑线'],[347,'热身中']]:
     s.host.poll?[[193,'投票中'],[347,s.host.pollSeconds?'剩 '+s.host.pollSeconds+' 秒':'可改票']]:[[193,'当前步速'],[347,speeds[s.host.pace]??speeds.normal]];

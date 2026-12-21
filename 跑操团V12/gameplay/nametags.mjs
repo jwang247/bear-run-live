@@ -60,7 +60,7 @@ function overlap(a,b) {
 
 // Draw all tags after the bears. Give highlighted viewers and the leader
 // first choice of space, with the usual position immediately above the head.
-export function drawBadges(c,tags,obstacles) {
+export function drawBadges(c,tags,obstacles,minY=133) {
   const placed=[];
   tags.sort((a,b)=>Number(b.high)-Number(a.high) || Number(b.leader)-Number(a.leader) ||
     Number(!!a.companion)-Number(!!b.companion) || a.id-b.id);
@@ -88,7 +88,7 @@ export function drawBadges(c,tags,obstacles) {
       const choices=[[0,0,0],[-shift,0,12],[shift,0,12],[0,-h-2,27],[0,under,34],
         [-shift,under,53],[shift,under,53],[-shift,-h-2,58],[shift,-h-2,58]];
       for (const [dx,dy,cost] of choices) {
-        const candidate={x:clamp(x+dx,w/2+3,W-w/2-3),y:Math.max(133+h/2,top-h/2+dy),w,h,layout,tag};
+        const candidate={x:clamp(x+dx,w/2+3,W-w/2-3),y:Math.max(minY+h/2,top-h/2+dy),w,h,layout,tag};
         let score=cost+(limit===max?0:9);
         for (const other of placed) score+=overlap(candidate,other)*24;
         for (const other of obstacles) score+=overlap(candidate,other)*(other.weight??.42);
@@ -109,7 +109,7 @@ export function drawBadges(c,tags,obstacles) {
             [other.x+sign*((w+other.w)/2+2),anchor.y]];
           for (const [cx,cy] of positions) {
             if (cx-w/2<3 || cx+w/2>W-3 || Math.abs(cx-x)>w/2+8) continue;
-            if (cy-h/2<133 || cy>bottom+h+18 || cy<top-h-36 || (cy>top && cy<bottom)) continue;
+            if (cy-h/2<minY || cy>bottom+h+18 || cy<top-h-36 || (cy>top && cy<bottom)) continue;
             const candidate={...anchor,x:cx,y:cy};
             let score=20+Math.abs(cy-top+h/2)+Math.abs(cx-x);
             for (const peer of placed) score+=overlap(candidate,peer)*24;

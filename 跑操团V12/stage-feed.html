@@ -255,13 +255,12 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 import {hostDesk} from './host-desk.mjs';
 import {venueFor} from './venues.mjs';
 import {previewAudio} from './preview-audio.mjs';
-import {captionParts} from './dialogue-caption.mjs';
+import {captionParts,captionLabel,drawDialogue} from './dialogue-caption.mjs';
 import {renderer,syncWarmHearts} from './paint.mjs';
 import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
 import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
 import {Dialogue} from './dialogue.mjs';
-import {drawDialogue} from './dialogue-caption.mjs';
 const displayTime=motionClock();
 const nativeWindow=document.documentElement.hasAttribute('data-window');
 let windowMode=nativeWindow;
@@ -705,8 +704,12 @@ function draw(frameIndex,stamp){
   }
   // Feed the same audio-clocked line into both faces and the speech bubble.
   const photo=!!display.album && display.photoUntil>display.now;
-  paint(online&&caption&&photo ? {...display,photoCaption:true} : display,t);
-  if (caption && online) drawDialogue(canvas.getContext('2d'),{...caption,photo});
+  // The warm-up timer owns the scoreboard. Use the coach's existing bubble
+  // for the current spoken page, then let its rotating hints resume.
+  const warmCaption=online && display.lobby && caption ?
+    {speaker:caption.speaker,label:captionLabel(caption),text:caption.text} : null;
+  paint(online&&caption&&photo ? {...display,photoCaption:true} : display,t,warmCaption);
+  if (caption && online && !warmCaption) drawDialogue(canvas.getContext('2d'),{...caption,photo});
   lastDraw=now;
   painted++;
   if(now-sampleAt>=1000) {

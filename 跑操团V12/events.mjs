@@ -70,10 +70,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     source();
     return {...ballot};
   }
-  function notify(cue, localGift) {
+  function notify(cue, localGift, addressee) {
     if(!conversation || (game.lobby && !localGift && !cue.roomAnswer && !cue.trackLine))return;
     // Narration must not block, disconnect the reader, or replay a gift.
-    try { Promise.resolve(onCue(cue,localGift)).catch(()=>{}); } catch {}
+    try { Promise.resolve(onCue(cue,localGift,addressee)).catch(()=>{}); } catch {}
   }
   function respond(intent,uid,name) {
     if(intent==='greet'){
@@ -173,7 +173,9 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if(typeof offerChat==='function' && !game.photo && !special){
       const message=chatCandidate(text,intent);
       if(message){
-        const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line),uid);
+        // Pass the screened display name separately from the message and
+        // the deduplication key. Only the local narrator needs to read it.
+        const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line),uid,name);
         if(accepted===true)return success({intent:'singleChat'});
         if(accepted===false)return success({ignored:'chat_busy'});
         // A screened question outside the local dictionary receives an
@@ -194,7 +196,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
           cue.topic=intent;
           if(key!==intent)cue.focus=key;
         }
-        notify(cue);
+        notify(cue,undefined,name);
       }
       return success({intent:intent||key});
     }

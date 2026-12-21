@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
-import {Companion,oneSentence,validChatLine} from './companion.mjs';
+import {Companion,oneSentence,validChatLine,speechText} from './companion.mjs';
 import {Commentary} from './commentary.mjs';
 import {createInteractions} from './events.mjs';
 import {classify,hostedCommand,singleMessage} from './intents.mjs';
@@ -65,8 +65,8 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
     }
     assert.doesNotMatch(JSON.stringify(messages),/阿榛同学|not-for-model|刚聊过/);
     assert.equal(g.host.recent[0].text,'阿榛同学 · '+answer);
-    assert.equal(lines[i].text,answer);
-    assert.equal(spoken[i][1],answer);
+    assert.equal(lines[i].text,'阿榛同学，'+answer);
+    assert.equal(spoken[i][1],lines[i].text);
     assert.ok(!JSON.stringify([g.snapshot(),io.summary(),n.info()]).includes(text));
   }
   assert.equal(requests.length,4);
@@ -75,6 +75,36 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
   assert.equal(spoken[2][0],'一二');
   assert.equal(n.info().chats,4);
   assert.equal(n.info().fallbacks,0);
+});
+
+test('单句点名只用本条公开昵称，混合名分开显示和读音，不重复称呼，不念联系方式',async t=>{
+  const body='今晚的月亮圆圆的像奶黄包！';
+  for(const [name,display,voice,model] of [
+    ['🌱阿梨A０７🍐','🌱阿梨A07🍐','阿梨诶零七',body],
+    ['Momo🌈','Momo🌈','莫莫','莫莫，'+body],
+    ['微信123456789','这位朋友','这位朋友',body],
+  ]){
+    const {io,spoken,lines,requests,step,g}=fixture(t,{send:()=>response(model)});
+    const event={type:'chat',name,text:'今晚月亮很圆',uid:'private-id'};
+    assert.equal(io.event(event).body.intent,'singleChat');
+    assert.equal(io.event({...event,name:'后来的人',uid:'other-id'}).body.ignored,'chat_busy');
+    await step();
+    assert.equal(requests.length,1);
+    assert.doesNotMatch(JSON.stringify(requests),/阿梨|Momo|微信123456789|private-id|后来的人/);
+    assert.deepEqual(spoken,[['一二',voice+'，'+body]]);
+    assert.equal(lines[0].text,display+'，'+body);
+    assert.equal(g.host.recent[0].text.split(' · ')[1],body);
+  }
+});
+
+test('昵称与回复合计过长时只缩短称呼，口播和字幕均能完整回答',async t=>{
+  const body='小熊摘下一片红枫叶放进书里慢慢收藏起来啦！';
+  const {io,spoken,lines,step}=fixture(t,{send:()=>response(body)});
+  assert.equal(io.event({type:'chat',name:'栗'.repeat(28),text:'今天我捡到一片枫叶'}).body.intent,'singleChat');
+  await step();
+  assert.equal(lines[0].text,'栗'.repeat(26)+'，'+body);
+  assert.equal(spoken[0][1],lines[0].text);
+  assert.ok(speechText(spoken[0][1]));
 });
 
 test('真实面板格式仅新增聊天候选，首屏、重复扫描和断线恢复不重放',async t=>{
@@ -168,7 +198,8 @@ test('超出本地词库的闲聊诚实回复，单句接口失败也不假装�
     assert.equal(lines[0].kind,'local');
     assert.equal(spoken[0][1],lines[0].text);
     assert.match(lines[0].text,/没听懂|还不会答|没弄明白|拿不准/);
-    assert.ok(g.host.recent[0].text.includes(lines[0].text));
+    const body=g.host.recent[0].text.split(' · ')[1];
+    assert.equal(lines[0].text,mode==='chat'?'阿榛同学，'+body:body);
     assert.doesNotMatch(g.host.recent[0].text,/风筝|转交|主持|教练/);
     assert.equal(g.host.notices.version,0);
   }

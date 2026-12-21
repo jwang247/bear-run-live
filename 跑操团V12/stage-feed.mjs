@@ -136,7 +136,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
   if(preview && (localPanel || upstream))throw Error('试玩与正式数据不能混用');
   const follower=mirror?createMirror(mirrorFetch,clock):null;
-  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,
+  const interactions = mirror?null:createInteractions(clock,priorStats,(...args)=>narrator.cue(...args),preview,
     localPanel?(...args)=>narrator.single(...args):undefined);
   const { game: team, summary } = interactions??{};
   const previewBeat=()=>{if(preview)interactions.heartbeatUpdate({connected:true});};

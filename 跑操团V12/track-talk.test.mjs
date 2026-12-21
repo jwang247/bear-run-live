@@ -71,6 +71,20 @@ test('新增话题和起跑前聊天只用本机，错配的话题和原始文�
   for(const focus of ['afterWork','__proto__','测试阿榛',{},null])assert.ok(!validInput({...v,focus}));
   assert.ok(validInput({...v,focus:'yiCute'}));
 });
+test('预设话题的模型回复在本机点名，不把昵称放进请求或无关旁白',async t=>{
+  const {go,send,narrator,spoken}=stage(t);
+  go();
+  narrator.api.reply=async input=>{
+    assert.ok(validInput(input));
+    assert.doesNotMatch(JSON.stringify(input),/测试阿榛|demo-viewer/);
+    return {source:'deepseek',text:input.topic==='scene'?'小熊沿着跑道出发啦！':'辛苦啦，快歇歇脚吧！'};
+  };
+  send('我刚跑完三公里');await settle();
+  assert.equal(spoken[0],'测试阿榛，辛苦啦，快歇歇脚吧！');
+  assert.equal(narrator.frame().text,spoken[0]);
+  narrator.clear();narrator.cue({topic:'scene'});await settle();
+  assert.equal(spoken[1],'小熊沿着跑道出发啦！');
+});
 test('可选模型只收到预设细分话题，失败时回到本地同一条回复',async t=>{
   const {send,wait,go,requests,spoken}=stage(t);
   go();
