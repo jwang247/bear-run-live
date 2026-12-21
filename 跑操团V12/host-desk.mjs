@@ -15,6 +15,39 @@ const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
 export function hostDesk(refresh){
   const panel=el('hostPanel');
   let frame,info,preview=false,busy=false,prior=-1,reading=false,topic='';
+  // Native prompts stall the canvas and MediaRecorder on this same page.
+  // A dialog leaves frame uploads running while the operator decides.
+  const dialog=el('deskConfirm');
+  let pending;
+  function ask(action,value,title,body,label){
+    if(pending||busy||!frame||!info?.director)return;
+    const {round,phase,nextSeats}=frame;
+    const {breaks,input}=info.director;
+    const reply=el('reply').value;
+    pending={action,value,valid:()=>{
+      if(frame.host.reason==='closed'||busy)return false;
+      if(action==='close')return nextSeats===frame.nextSeats&&round===frame.round;
+      if(action==='input')return input==='idle'&&info.director.input===input&&reply===el('reply').value;
+      return frame.round===round&&frame.phase===phase&&breaks===info.director.breaks&&
+        frame.host.ready&&!frame.host.gifts&&!el('hostGifts').disabled&&
+        info.director.available&&info.director.output;
+    }};
+    el('confirmTitle').textContent=title;
+    el('confirmBody').textContent=body;
+    el('confirmAction').textContent=label;
+    dialog.returnValue='';
+    dialog.showModal();
+  }
+  dialog.onclose=()=>{
+    const request=pending;
+    pending=null;
+    if(!request||dialog.returnValue!=='accept')return;
+    if(!request.valid()){
+      el('hostMessage').textContent='场次或连接状态已变化，操作未执行，请重新确认。';
+      return;
+    }
+    void act(request.action,request.value);
+  };
   async function post(value){
     const r=await fetch('/host',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(value),signal:AbortSignal.timeout(5000)});
@@ -83,7 +116,9 @@ export function hostDesk(refresh){
     const routine='热身 '+WARMUP+' 秒 · 跑操 '+ROUND/60+' 分钟 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
       !live&&!d.output?'请先启动本机画面，再连接互动消息。':
+      !live&&!d.available&&info.reader?.lastIssue==='window'?'请还原直播伴侣窗口，展开互动消息，连接后点「恢复互动」。':
       !live&&!d.available?'请检查互动面板和读取权限。':
+      stopped?'画面和面板已接通，请点「恢复互动」。礼物反馈需重新开启。':
       live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':routine;
     el('inputSelect').hidden=simulated||closed||d.input==='external';
     el('connectPanel').hidden=d.input!=='idle';
@@ -157,14 +192,15 @@ export function hostDesk(refresh){
   };
   el('connectPanel').onclick=()=>{
     const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
-    if(confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice))void act('input','panel');
+    ask('input','panel','连接本机互动面板','仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice,'确认连接');
   };
   for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
     const key=b.dataset.host;
     if(key==='dismiss')return void act(key,info.director.notices.version);
-    if(key==='close'&&!confirm((frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
-      '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
-    if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
+    if(key==='close')return ask('close',undefined,'结束本机活动',(frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
+      '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。','确认结束');
+    if(key==='gifts'&&!frame.host.gifts)return ask('gifts',true,'开启礼物反馈',
+      '请先核对账号具有相应权限，评论和礼物可正常接收。暂停后需重新确认。','确认开启');
     void act(key,key==='testSignal'?!info.director.available:['gifts','guide'].includes(key)?!frame.host[key]:undefined);
   };
   // Always retain the newest state for commands. Only repaint the desk when

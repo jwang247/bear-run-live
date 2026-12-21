@@ -100,6 +100,15 @@ html:not([data-window]) canvas#field{border-radius:20px;box-shadow:0 24px 55px #
 #hostPresets button{padding:6px 8px;font-size:13px}
 #hostPanel button:disabled{opacity:.58}
 #hostPanel #hostMessage{color:#ffe19b;font-size:14px;font-weight:600}
+#deskConfirm{box-sizing:border-box;width:min(410px,92vw);padding:22px;border:1px solid #547765;border-radius:20px;background:#17392e;color:#fffaf1;box-shadow:0 16px 55px #0005}
+#deskConfirm::backdrop{background:#061a1466}
+#deskConfirm h2{font-size:20px}
+#deskConfirm p{margin:12px 0 20px;line-height:1.65}
+#deskConfirm form{display:flex;gap:10px;justify-content:flex-end}
+#deskConfirm button{padding:10px 18px}
+#deskConfirm button[value="cancel"]{background:#365849;color:#fffaf1}
+#deskConfirm button:focus-visible{outline:2px solid #ffe19b;outline-offset:3px}
+#copyAddress{width:100%;box-sizing:border-box;padding:6px;margin-top:6px;font:inherit}
 #hostList{max-height:125px;overflow:auto;list-style:none;line-height:1.6;margin:0;padding:0;font-size:14px}
 #hostList li{border-top:1px solid #466355;padding:6px 0}
 #activityLog summary{cursor:pointer;font-weight:600}
@@ -118,6 +127,14 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
+<dialog id="deskConfirm" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+  <h2 id="confirmTitle"></h2>
+  <p id="confirmBody"></p>
+  <form method="dialog">
+    <button value="cancel" autofocus>取消</button>
+    <button value="accept" id="confirmAction"></button>
+  </form>
+</dialog>
 <section id="hostPanel" hidden>
   <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V15.0</span></div>
   <div class="statusLine">
@@ -206,6 +223,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 <button id="start" disabled hidden>启动本机视频源</button><button id="standby" hidden>预备接替视频源</button><output id="status">正在连接游戏</output>
 <div id="macDesk" class="music" hidden>
   <div class="bar"><b>Mac 素材</b><button id="copySource">复制视频地址</button></div>
+  <input id="copyAddress" aria-label="手动复制本机视频地址" readonly hidden>
   <small id="macTip"></small>
   <details><summary>找不到「在线视频」</summary>
     <small>启动视频源后，捕获单独的竖屏窗口，裁去边框。要采集 Chrome 声音，请开启窗口声音，避免重复采集。</small>
@@ -431,11 +449,18 @@ function closeScreen(){
   el('monitorSound').checked=false;
 }
 el('copySource').onclick=async()=>{
+  const address=el('copyAddress');
   try{
     await navigator.clipboard.writeText(location.origin+'/stage.flv');
+    address.hidden=true;
     el('copySource').textContent='已复制';
     setTimeout(()=>el('copySource').textContent='复制视频地址',1800);
-  }catch{window.prompt('复制本机视频地址',location.origin+'/stage.flv');}
+  }catch{
+    address.value=location.origin+'/stage.flv';
+    address.hidden=false;
+    address.focus();
+    address.select();
+  }
 };
 el('openScreen').onclick=()=>{
   if(!recorder)return;
