@@ -1,0 +1,171 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createInteractions} from './events.mjs';
+import {tracker} from './panel-events.mjs';
+import {ROUND,PHOTO,LIMIT,gifts} from './gameplay/game.mjs';
+
+function fixture(hosted=true){
+  const api=createInteractions(()=>0,null,()=>{},true,hosted);
+  api.heartbeatUpdate({connected:true});
+  const g=api.game;
+  let serial=0;
+  const emit=cmd=>api.event({...cmd,id:++serial}).body;
+  const chat=(text,name='星星',uid)=>emit({type:'chat',name,text,...(uid?{uid}:{})});
+  const give=(gift,name='星星',count=1)=>emit({type:'gift',name,gift,count});
+  if(hosted)chat('报名');
+  else give('小心心');
+  g.depart(hosted?'host':'time');
+  return {api,g,chat,give,last:()=>g.host.recent[0].text};
+}
+
+for(const [gift,seconds,kind] of [
+  ['闪耀星辰',60,'tycoon'],['墨镜',60,'emperor'],['爱你呦',20,'hug'],['抖音',5,'water'],
+  ['鲜花',6,'flightUntil'],['棒棒糖',12,'giant'],['玫瑰',4,'peel'],
+]){
+  test(gift+' · 刚好够时长立即执行，少 0.1 秒排到下场，客厅等待不消耗时长',()=>{
+    for(const deficit of [0,.1]){
+      const {api,g,give,chat,last}=fixture();
+      g.tick(ROUND-seconds+deficit);
+      const decision=give(gift,'小树').action;
+      assert.equal(decision.queued,deficit>0);
+      if(deficit){
+        assert.match(last(),/下一场.*无需重复送/);
+        assert.equal(api.summary().waiting,1);
+        assert.equal(g.snapshot().nextSeats,1);
+        assert.equal(g.players.length,1);
+        chat('我在','小树');assert.match(last(),/下一场/);
+        g.tick(seconds-deficit+PHOTO);
+        assert.equal(g.phase,'lobby');
+        assert.deepEqual(g.players.map(p=>p.name),['小树']);
+        g.tick(90);
+        assert.equal(g.host.control('depart').ok,true);
+      }
+      const p=g.players.find(p=>p.name==='小树');
+      const until=p[kind]??g.effects.find(e=>e.kind===kind&&e.id===p.id)?.until;
+      assert.ok(Math.abs(until-g.now-seconds)<1e-8);
+      assert.equal(api.summary().waiting,0);
+    }
+  });
+}
+
+test('最后两秒所有礼物均排到下场，包含已有队员，合影仍只有老队员',()=>{
+  for(const {gift} of gifts){
+    const {g,api,give,chat,last}=fixture();
+    g.tick(ROUND-60);
+    assert.equal(g.snapshot().giftWindow,'now');
+    g.tick(.1);
+    assert.equal(g.snapshot().giftWindow,'mixed');
+    g.tick(57.9);
+    assert.equal(g.snapshot().giftWindow,'next');
+    assert.equal(give(gift).action.queued,true);
+    assert.equal(give(gift,'新来的').action.queued,true);
+    assert.equal(api.summary().nextSeats,2);
+    chat('报名','新来的');assert.match(last(),/保留席位/);
+    g.tick(2);
+    assert.equal(g.snapshot().giftWindow,'next');
+    assert.deepEqual(g.album.players.map(p=>p.name),['星星']);
+    g.tick(PHOTO);
+    assert.equal(g.snapshot().giftWindow,'now');
+    assert.deepEqual(g.players.map(p=>p.name),['星星','新来的']);
+  }
+});
+
+test('连送与已有时长相加，整段放不下时只顺延新增动作，当前队员仍可被定位',()=>{
+  const {g,give,chat,last}=fixture();
+  g.tick(ROUND-90);
+  assert.equal(give('闪耀星辰').action.queued,false);
+  assert.equal(give('闪耀星辰').action.queued,true);
+  assert.equal(g.effects.filter(e=>e.kind==='tycoon').length,1);
+  assert.equal(give('墨镜','新队员',2).action.queued,true);
+  chat('我在');assert.match(last(),/点亮.*下一场/);
+  assert.equal(g.snapshot().nextSeats,2);
+  g.tick(90+PHOTO);
+  assert.equal(g.effects.find(e=>e.kind==='tycoon').until-g.now,60);
+  assert.equal(g.effects.find(e=>e.kind==='emperor').until-g.now,120);
+});
+
+test('提前合影留下的轿子和排队占用同一名额表，席位已满便停止引导',()=>{
+  const {g,give,chat,last,api}=fixture();
+  give('墨镜');g.tick(4);g.event('photo');
+  assert.equal(g.remainingRides().size,1);
+  for(let i=0;i<LIMIT-1;i++)assert.equal(chat('报名','队员'+i).action.queued,true);
+  assert.equal(api.summary().waiting,LIMIT-1);
+  for(const state of [g.snapshot(),api.summary()]){
+    assert.equal(state.nextSeats,LIMIT);
+    assert.equal(state.nextFull,true);
+  }
+  for(const text of ['我在','报名','怎么加入','怎么参与','本轮口令','怎么玩','开跑','我想参加合影','墨镜']){
+    chat(text,'后来者');assert.match(last(),/已满/,text);
+  }
+  assert.equal(give('墨镜','后来者').ok,false);
+  assert.match(last(),/未生效.*重复送/);
+  assert.equal(g.host.notices.check,1);
+  g.tick(PHOTO);
+  assert.equal(g.players.length,LIMIT);
+  assert.equal(g.effects.find(e=>e.kind==='emperor').until-g.now,56);
+  assert.equal(g.snapshot().nextFull,false);
+});
+
+test('已满时问礼物只提示暂勿送礼，礼物失败提醒主持人，口头查询不生成效果',()=>{
+  const {g,give,chat,last,api}=fixture();
+  for(let i=1;i<LIMIT;i++)chat('报名','队员'+i);
+  for(const text of ['墨镜','加油鸭','抖音','爱你呦','礼物玩法','闪耀星辰']){
+    chat(text,'后来者');assert.match(last(),/本场已满，暂勿送礼/);
+  }
+  assert.equal(api.summary().interaction.gifts,0);
+  assert.equal(give('墨镜','后来者').ok,false);
+  assert.match(last(),/未生效.*别重复送/);
+  assert.equal(g.host.notices.check,1);
+  assert.equal(g.effects.length,0);
+});
+
+test('同名，有来源标识时入队和排位分开；无来源标识只能按昵称去重',()=>{
+  const {g,chat,api}=fixture();
+  chat('报名','小树','test-1');chat('报名','小树','test-2');
+  chat('报名','无标识');chat('报名','无标识');
+  assert.equal(g.players.length,4);
+  g.tick(ROUND);
+  chat('报名','小树','test-1');chat('报名','小树','test-2');
+  assert.equal(api.summary().nextSeats,2);
+  g.tick(PHOTO);
+  assert.equal(g.players.length,2);
+  assert.doesNotMatch(JSON.stringify(g.snapshot()),/test-1|test-2|observer:/);
+});
+
+test('即将暂停时，问答与画面一致，不再介绍礼物或发出新邀请',()=>{
+  const {g,chat,last}=fixture();
+  g.host.caution=true;
+  for(const text of ['墨镜','礼物玩法','小心心','加油鸭','怎么玩']){
+    chat(text);assert.match(last(),/即将暂停，暂勿送礼/);
+  }
+});
+
+const giftRow=count=>({area:'gift',structured:true,parts:['相同昵称','送出','小心心','×'+count]});
+test('无行标识时滚动缩短列表不把同名第二行的余额再记一次',()=>{
+  for(const [next,expected] of [[[2,1],[1]],[[1,2],[]],[[3],[1]]]){
+    const read=tracker({seed:'fixture',conversation:true});
+    const scan=counts=>read.tick(counts.map(giftRow)).map(e=>e.count);
+    scan([]);
+    assert.deepEqual(scan([1,2]),[1,2]);
+    assert.deepEqual(scan([2]),[]);
+    assert.deepEqual(scan(next),expected);
+    assert.deepEqual(scan(next),[]);
+  }
+});
+
+test('带稳定行标识的同名同礼物保留两条真实增量，复读不重复触发',()=>{
+  const read=tracker({seed:'fixture',conversation:true});
+  const a={...giftRow(1),ref:'123.1'},b={...giftRow(1),ref:'123.2'};
+  read.tick([]);
+  assert.deepEqual(read.tick([a,b]).map(e=>e.count),[1,1]);
+  assert.deepEqual(read.tick([b]),[]);
+  assert.deepEqual(read.tick([{...giftRow(3),ref:b.ref}]).map(e=>e.count),[2]);
+});
+
+test('老版保留原规则，正式版的新字段不进入旧版快照和统计',()=>{
+  const {g,give,api}=fixture(false);
+  g.tick(ROUND-.1);
+  assert.equal(give('闪耀星辰','老版').action.queued,false);
+  assert.equal(g.snapshot().nextFull,undefined);
+  assert.equal(api.summary().giftWindow,undefined);
+});

@@ -164,7 +164,7 @@ export function createStage({ clock, encoderFile, localPanel = false, preview=fa
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
     connected:()=>team.host.ready && !team.host.mic && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
-  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,
+  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
     output:()=>desks.size>0 && emitting(),
     sessionAlive:()=>desks.size>0 && inSession(),clear:()=>narrator.clear()});
 

@@ -7,12 +7,24 @@ import {drawName,fitName,virtualStar} from './nametags.mjs';
 
 const green='#155743',ink='#4c341f',paper='#fffdf3',red='#9f3046';
 const paused={waiting:'教练准备中',paused:'教练暂停了互动',closed:'本场互动已结束',
-  output:'画面同步暂停',offline:'互动连接中断'};
+  output:'画面同步暂停',offline:'互动连接中断',unattended:'互动已暂停'};
 export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
-export const showGifts=s=>ready(s) && !s.host.manual && !s.host.poll && s.host.gifts===true && s.players.length<LIMIT;
+const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
+const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
+export const showGifts=s=>ready(s) && !s.host.manual && !s.host.poll && !s.host.caution &&
+  s.host.gifts===true && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s) && s.giftWindow!=='mixed';
+function reminder(s){
+  if(s.host.caution)return '即将暂停，暂勿送礼';
+  if(noSeats(s))return '下场已满，暂勿送礼';
+  if(nextOnly(s))return s.host.gifts?'礼物排下场，暂勿送礼':'报名排到下一场';
+  if(s.players.length>=LIMIT)return '本场已满，暂勿送礼';
+  if(s.host.gifts&&s.giftWindow==='mixed')return '时长不足的特效排下场';
+  return '';
+}
 export function hostStatus(s){
   if(s.host?.ready && !s.source?.connected)return paused.offline;
   if(!ready(s))return paused[s.host?.reason]??'互动暂停中';
+  if(s.host.caution)return '即将暂停';
   return s.host.manual?'主持人代录':s.host.mic?'教练接管中':'弹幕互动';
 }
 
@@ -44,7 +56,8 @@ function receipt(c,item,x,y,width,height,size){
 }
 
 function signUp(s,photo=false){
-  if(photo||s.elapsed>=ROUND-2)return s.waiting>=LIMIT?'下场名额已满':'发「报名」排下一场';
+  if(s.host.caution)return '即将暂停，暂勿送礼';
+  if(photo||nextOnly(s))return noSeats(s)?'下场名额已满':'发「报名」排下一场';
   return s.players.length>=LIMIT?'本场已满，等下一场':'发「报名」免费入队';
 }
 
@@ -115,7 +128,7 @@ export function commandBoard(c,s){
       text(c,speeds[key],217,y,20,96,ink,900);
       text(c,s.host.poll[key]+' 票',322,y,19,90,green,900);
     });
-    text(c,s.players.length>=LIMIT?'本场已满，暂勿送礼':'教练现场决定步速',270,671,16,210,red);
+    text(c,reminder(s)||'教练现场决定步速',270,671,16,210,red);
     return;
   }
   const title=s.host.feedback?.text?signUp(s):'跑操口令';
@@ -126,7 +139,7 @@ export function commandBoard(c,s){
     text(c,word,215.5,y,18,99,i%2?'#7c431d':green,900);
     text(c,label,329,y,17.5,93,ink);
   });
-  text(c,s.players.length>=LIMIT?'本场已满，暂勿送礼':s.host.manual?'主持人代录':'互动无需送礼',270,674,16,210,red);
+  text(c,reminder(s)||(s.host.manual?'主持人代录':'互动无需送礼'),270,674,16,210,red);
 }
 
 export function photoResult(c,s,t){
@@ -140,9 +153,10 @@ export function photoResult(c,s,t){
     return;
   }
   if(item?.text)receipt(c,item,270,y,414,46,19);
-  else text(c,signUp(s,true)+(s.waiting?' · 已排队 '+s.waiting+' 人':''),270,y,20,416,green);
+  else text(c,signUp(s,true)+(s.nextSeats?' · 已占 '+s.nextSeats+' 席':s.waiting?' · 已排队 '+s.waiting+' 人':''),270,y,20,416,green);
   if(!s.photoCaption)text(c,'今天也一起跑过啦！',270,822,22,360,green);
-  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅 · 等教练发令',270,864,17,403,green);
+  const hold=s.host.caution||noSeats(s);
+  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅 · '+(hold?reminder(s):'等教练发令'),270,864,17,403,hold?red:green);
 }
 
 // A cup, straw and two glints sit beside the participating bear.

@@ -153,7 +153,10 @@ export class Commentary {
     if(roomAnswer && (!speechText(roomAnswer) || /\d{5}/.test(roomAnswer)))return false;
     if(this.mode==='off' || (fact ? !isFactIntent(fact) : !Object.hasOwn(topics,topic)))return false;
     const discard=()=>{this.stats.discarded++;return false;};
-    const now=this.now(),queued=!!gift?.queued,round=g.round+Number(queued);
+    // A long effect can be reserved before the finish. Announce the
+    // reservation now, not as an effect currently happening on the track.
+    const reserved=!!(g.hosted && gift?.queued && !g.lobby && !g.photo && secondsLeft(g)>=6);
+    const now=this.now(),queued=!!gift?.queued&&!reserved,round=g.round+Number(queued);
     if((g.lobby && !gift && !roomAnswer) || this.blocked() || (!queued && (g.photo || secondsLeft(g)<1.5)))return discard();
     const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic)) || !!sky[topic];
     if(gift || useful || topic==='scene'){
@@ -167,18 +170,18 @@ export class Commentary {
     }
     // Asking how to sign up and actually signing up share the same intent
     // but require different responses. Suppress only identical fixed lines.
-    const tag=gift ? [round,g.lobby||queued?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
+    const tag=gift ? [round,reserved?'reservation':g.lobby||queued?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
       : round+(g.hosted&&g.lobby?':room:':':cue:')+(roomAnswer||fact||topic);
     const lifetime=gift?.greet?8500:gift ? 22000+(queued?(PHOTO+2)*1000:0) : useful && !sky[topic]?22000:10500;
     const job={round,room:!!g.lobby,queued,tag,topic,fact,roomAnswer,venue:queued||g.lobby?undefined:g.venue,waitable:!!gift||useful,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
-      since:now,until:now+lifetime};
+      reserved,since:now,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Event IDs and cumulative gift counts have already been deduplicated
     // by events.mjs. Don't lose a subsequent gift from the same viewer.
     // Only group pending speech for the same gift in the same scene.
     if(g.hosted && gift && !gift.greet && giftNames.has(gift.gift)){
       const batch=this.pending.find(j=>j.round===round && j.room===job.room &&
-        j.queued===queued && !j.gift?.greet && j.gift?.gift===gift.gift);
+        j.queued===queued && j.reserved===reserved && !j.gift?.greet && j.gift?.gift===gift.gift);
       if(batch){
         batch.units=(batch.units??batch.gift.count??1)+(gift.count??1);
         this.stats.merged++;
@@ -225,7 +228,11 @@ export class Commentary {
     const immediate=!gift && !roomAnswer && counters.has(fact);
     let captionOnly=false;
     let answer;
-    if(job.units){
+    if(job.reserved){
+      const {display,voice}=publicName(gift.name);
+      const line=who=>(job.units?'':who+'，')+gift.gift+'已排到下一场。';
+      answer={text:line(display),spoken:line(voice),source:'local'};
+    }else if(job.units){
       const n=job.units<=9999 ? job.units+(gift.gift==='小心心'?'颗':'份') : '';
       const text='收到'+n+gift.gift+'，谢谢支持！';
       answer={text,spoken:text,source:'local'};

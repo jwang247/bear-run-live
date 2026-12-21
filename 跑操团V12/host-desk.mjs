@@ -1,6 +1,8 @@
 import {venues} from './venues.mjs';
 const el=id=>document.getElementById(id);
 const failures={
+  capacity:'即将合影或下场已满，暂时不能开启礼物反馈。请先核对名额和排队情况。',
+  inactive:'长时间没有主持操作，先核对现场状况，再决定是否恢复礼物反馈。',
   empty:'先邀请一位观众发「报名」，有队员后才能开跑。',stale:'场次刚刚发生变化，请按当前场次操作。',
   paused:'请先恢复主持。',offline:'消息还没有接通，请检查直播伴侣的评论和礼物面板。',output:'请先启动本机视频源，确认输出正常。',
   roster:'本轮已有队员，不能中途切换身份来源。',pause_first:'切换消息来源前，请先暂停互动。',
@@ -8,7 +10,7 @@ const failures={
   unknown:'当前环节暂不支持这个操作。',closed:'本机活动已结束，重新启动程序可开新场。',invalid_identity:'请核对观众昵称。',
   action_rejected:'这次操作未执行。请看回执，别重复赠礼。',unsupported:'未执行，请由主持人核对。'
 };
-const reasons={waiting:'等待主持',ready:'主持中',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断'};
+const reasons={waiting:'等待主持',ready:'互动已启用',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断',unattended:'主持操作超时'};
 const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
 export function hostDesk(refresh){
   const panel=el('hostPanel');
@@ -59,6 +61,12 @@ export function hostDesk(refresh){
     if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
     el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
     el('hostState').textContent=reasons[h.reason]||'准备中';
+    const safe=el('safetyHint');
+    safe.hidden=simulated||closed;
+    safe.dataset.alert=String(h.caution||h.reason==='unattended');
+    safe.textContent=h.reason==='unattended'?'已暂停游戏和礼物反馈。请核对未处理的互动。直播伴侣仍可能在播，若离席请立即下播。':
+      h.caution?'约 '+Math.max(1,Math.ceil((d.untilPauseMs??0)/1000))+' 秒后自动暂停。请回应观众或在伴侣结束直播。':
+      '连续 3 分钟无主持操作会暂停互动。话筒声音、面板在线和观众消息不会延长时间。';
     const attention=d.notices;
     el('attention').hidden=closed||!(attention?.check||attention?.host);
     el('attentionText').textContent=[
@@ -90,10 +98,11 @@ export function hostDesk(refresh){
     el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
     el('endHost').hidden=simulated;
     el('hostGifts').hidden=h.manual||simulated||!live;
+    el('hostGifts').disabled=busy||(!h.gifts&&(h.caution||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
     el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'客厅集合':frame.phase==='race'?'跑操中':'合影中');
-    el('hostRoster').textContent=count+' 人入队'+(frame.waiting?' · '+frame.waiting+' 排队':'');
+    el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
     el('hostDepart').hidden=!lobby;
     el('hostDepart').disabled=!live||busy||!count;
     el('hostDepart').textContent=count?'教练发令开跑':'等第一位队员报名';
@@ -127,6 +136,10 @@ export function hostDesk(refresh){
     const alert=d.disconnects?' · 断联 '+d.disconnects+' 次':'';
     const elapsed=a?.lastHandledMs;
     el('hostMetrics').textContent='已处理评论 '+(a?.comments||0)+' · 礼物 '+(a?.gifts||0)+alert+
+      (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
+      (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请向观众说明。':'')+
+      (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
+      (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+
       '\n'+(Number.isFinite(elapsed)?'上次有效处理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚无有效互动')+
       (d.grouped?' · '+d.grouped+' 条合并提示':'')+
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
@@ -147,7 +160,8 @@ export function hostDesk(refresh){
   for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
     const key=b.dataset.host;
     if(key==='dismiss')return void act(key,info.director.notices.version);
-    if(key==='close'&&!confirm('结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
+    if(key==='close'&&!confirm((frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
+      '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。'))return;
     if(key==='gifts'&&!frame.host.gifts&&!confirm('请先核对账号具有相应权限，评论和礼物可正常接收，确认启用本场礼物反馈？暂停后需重新确认。'))return;
     void act(key,key==='testSignal'?!info.director.available:['mic','gifts'].includes(key)?!frame.host[key]:b.dataset.pick);
   };

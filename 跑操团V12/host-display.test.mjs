@@ -183,3 +183,26 @@ test('投票卡显示发令前的三档真实票数，关闭或暂停后不再�
   s.host.poll=null;
   assert.ok(showGifts(s));
 });
+
+test('临近合影、下场占满与主持人即将超时，均隐藏礼物牌，展示真实状态',()=>{
+  const s=race(state());
+  s.host.gifts=true;
+  assert.equal(showGifts(s),true);
+  for(const [props,line] of [
+    [{giftWindow:'mixed'},'时长不足的特效排下场'],
+    [{giftWindow:'next',elapsed:299.8},'礼物排下场，暂勿送礼'],
+    [{giftWindow:'next',elapsed:299.8,nextFull:true,nextSeats:51,waiting:50},'下场已满，暂勿送礼'],
+    [{host:{...s.host,caution:true}},'即将暂停，暂勿送礼'],
+  ]){
+    const v={...s,...props};
+    assert.ok(!showGifts(v));
+    const p=board(v);
+    assert.ok(p.text.includes(line),p.text);
+    assert.doesNotMatch(p.text,/闪耀星辰|小心心/);
+    inFrame(p,phone);
+  }
+  const full=result({...s,nextFull:true,nextSeats:51});
+  assert.doesNotMatch(full.text,/报名/);
+  assert.match(full.text,/已占 51 席/);
+  inFrame(full,photoCam);
+});

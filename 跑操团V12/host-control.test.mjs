@@ -13,7 +13,7 @@ function setup(t,pipe=false){
   const rx=createInteractions(()=>now,null,()=>{},false,true);
   const g=rx.game;
   const reader=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
-  const stage=createDirector({interactions:rx,localPanel:true,preview:false,output:()=>output,clear(){cleared++;},
+  const stage=createDirector({interactions:rx,localPanel:true,preview:false,clock:()=>now,output:()=>output,clear(){cleared++;},
     readerFactory(receiver){
       starts++;link=receiver;
       return pipe?connectReader(receiver,()=>reader):()=>{};
@@ -115,6 +115,40 @@ test('面板完整链路，历史基线、连送增量、暂停与掉线、重�
   assert.equal(command('close').ok,true);
 });
 
+test('观众提到刚才的赠礼只通知主持核对，文字不能变成入队或礼物',t=>{
+  const {command,send,rx,g,stage}=setup(t,true);
+  command('input','panel');
+  send([]);
+  command('open');
+  command('gifts',true);
+  const comment=(...parts)=>({area:'chat',structured:true,parts});
+  const rows=[comment('小花','送了','小心心'),comment('小雪','我送出小心心')];
+  send(rows);
+  assert.equal(stage.status().notices.check,0);
+  send([...rows,comment('小雨','刚才送了小心心')]);
+  assert.equal(stage.status().notices.check,1);
+  assert.match(g.host.recent[0].text,/核实/);
+  assert.equal(g.players.length,0);
+  assert.equal(rx.summary().hearts.received,0);
+});
+
+test('开关与主持台一致，临近合影只可关闭礼物，返回客厅后再确认',t=>{
+  const {command,reader,g}=setup(t);
+  command('input','panel');
+  reader().heartbeatUpdate({connected:true});
+  assert.ok(command('open').ok);
+  assert.ok(command('gifts',true).ok);
+  reader().event({type:'chat',name:'小雨',text:'报名',id:'a1'});
+  assert.ok(command('depart').ok);
+  g.tick(ROUND-1);
+  assert.ok(command('gifts',false).ok);
+  assert.equal(command('gifts',true).reason,'capacity');
+  g.tick(1);
+  assert.equal(command('gifts',true).reason,'capacity');
+  g.tick(PHOTO);
+  assert.ok(command('gifts',true).ok);
+});
+
 test('心跳过期、画面中断及讲话释放均清空声音，恢复必须主动确认',t=>{
   const {advance,reader,command,stage,flush,output}=setup(t);
   command('input','panel');
@@ -203,4 +237,63 @@ test('主持问题和礼物疑问交给真人，不自动声称在播或收到�
   assert.equal(stage.status().notices.host,0);
   assert.equal(stage.status().notices.check,0);
   assert.match(g.host.recent[0].text,/核实/);
+});
+
+test('无人操作时，面板心跳、真实观众动作、拉取记录、重复打开不会续期；恢复后礼物默认关闭',t=>{
+  const {g,command,stage,advance,reader,rx}=setup(t);
+  command('input','panel');
+  const beat=()=>reader().heartbeatUpdate({connected:true});
+  beat();command('open');command('gifts',true);
+  for(let i=1;i<=36;i++){
+    advance(5000);beat();
+    if(i===26)assert.equal(g.host.caution,false);
+    if(i===27)assert.equal(g.host.caution,true);
+    if(i<36){
+      assert.equal(command('open').ok,true);
+      command('log');
+      assert.ok(reader().event({type:'chat',name:'来宾'+i,text:'我在',id:'q'+i}).body.ok);
+      if(i===30)assert.equal(command('gifts',true).reason,'inactive');
+    }
+  }
+  assert.equal(stage.status().reason,'unattended');
+  assert.equal(stage.status().manualActions,1);
+  assert.equal(stage.status().unattendedPauses,1);
+  assert.equal(g.paused,true);
+  assert.equal(g.host.current,null);
+  assert.equal(g.host.gifts,false);
+  const gift=id=>reader().event({id,type:'gift',name:'来宾',gift:'小心心'});
+  assert.equal(gift('g1').status,409);
+  assert.equal(rx.summary().hearts.received,0);
+  assert.equal(stage.status().rejectedWhilePaused,1);
+  beat();
+  assert.ok(command('open').ok);
+  assert.equal(stage.status().untilPauseMs,180000);
+  assert.equal(gift('g2').body.reason,'gifts_off');
+  assert.equal(stage.status().unopenedGifts,1);
+});
+
+test('无人控制的单场跑步到期冻结，真实发令续期，挂机不消耗特效',t=>{
+  const {g,command,advance,stage}=setup(t);
+  command('open');command('record','报名');command('depart');
+  advance(140000);stage.refresh();assert.equal(g.host.caution,true);
+  command('poll');assert.equal(g.host.caution,false);
+  advance(120000);stage.refresh();command('pace','fast');
+  assert.equal(stage.status().untilPauseMs,180000);
+  advance(145000);stage.refresh();command('pace','fast');
+  assert.equal(stage.status().untilPauseMs,35000);
+  advance(35000);stage.refresh();
+  assert.equal(g.host.reason,'unattended');
+  const pos=g.distance;g.tick(300);assert.equal(g.distance,pos);
+  command('open');g.tick(1);assert.ok(g.distance>pos);
+});
+
+test('离线试玩保持独立，公开主持默认长时间不操作会暂停',t=>{
+  const rx=createInteractions(()=>0,null,()=>{},true,true);
+  rx.heartbeatUpdate({connected:true});
+  let now=0;
+  const d=createDirector({interactions:rx,preview:true,output:()=>false,clock:()=>now,clear(){}});
+  t.after(()=>d.close());
+  d.refresh();now+=3600000;d.refresh();
+  assert.equal(d.status().ready,true);
+  assert.equal(d.status().untilPauseMs,null);
 });

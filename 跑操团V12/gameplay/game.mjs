@@ -22,6 +22,12 @@ const positions = new Map([['love','leader'], ['swan','yiMate'], ['flowers','buM
 export const FLIGHT_SECONDS=6;
 export const effectSeconds=Object.freeze({water:5,emperor:60,tycoon:60,hug:20});
 const specials = new Set(Object.keys(effectSeconds));
+const giftIcons=new Map(gifts.map(g=>[g.gift,g.icon]));
+const GIANT_SECONDS=12;
+const MAX_SINGLE_SECONDS=Math.max(...Object.values(effectSeconds),GIANT_SECONDS,FLIGHT_SECONDS);
+const MAX_PENDING=500;
+const extendedTime=(old,duration,n)=>Math.min(duration*3,Math.max(0,old)+duration*n);
+const rotations=(old,n)=>Math.min(n,Math.max(0,3-Math.ceil(Math.max(0,old)/FLIGHT_SECONDS)));
 export const skies = {auto:'自动', sun:'晴天', rain:'下雨', snow:'下雪'};
 const demoNames = '奶糖 阿布 小满 团团 桃子 晚风 小米 豆豆 芝麻 泡芙 橘子 晚晚 布丁 奶盖 芋圆 奶茶 糯米 年糕 糖糖 皮皮 果果 雪糕 香菜 星星 可可 汤圆 仔仔 点点 豆包 优优 小鱼 橙子 安安 大栗 花卷 白白 朵朵 圆圆 糖豆 小熊 小梨 米粒'.split(' ');
 const ok = message => ({ok:true,message});
@@ -136,13 +142,37 @@ export class Game {
   get front() { return wrapped(PACER_ROW/20 + this.distance); }
   get photo() { return this.photoUntil>this.now; }
 
-  // Don't let a brand-new heart entry disappear in the final animation
-  // frames. Later gifts for that same queued runner stay in order.
-  queueForNext(uid,type,gift,text) {
-    const signup=this.hosted && type==='chat' && text==='加入';
+  // Estimate the effect the renderer can actually finish, including a
+  // second gift extending an existing action and the three-duration cap.
+  actionSeconds(uid,gift,count=1){
+    const kind=giftIcons.get(gift),p=this.ids.get(uid);
+    if(kind==='water')return effectSeconds.water;
+    if(kind==='rose'){
+      const targets=Math.min(12,3+2*count,this.players.filter(q=>q!==p&&!this.special(q.id)).length);
+      return Math.max(4,.44+(targets-1)*.28+1.65);
+    }
+    if(kind==='popper'){
+      const old=Math.max(0,(p?.flightUntil??0)-this.now);
+      return old+rotations(old,count)*FLIGHT_SECONDS;
+    }
+    if(kind==='candy')return extendedTime((p?.giant??0)-this.now,GIANT_SECONDS,count);
+    if(!specials.has(kind))return 0;
+    const old=p&&this.effects.find(e=>e.id===p.id&&e.kind===kind);
+    return extendedTime((old?.until??0)-this.now,effectSeconds[kind],count);
+  }
+  queueForNext(uid,type,gift,text,count=1) {
+    if(this.hosted && !this.carryPlayers){
+      if(this.photo)return true;
+      if(this.lobby)return false;
+      const remaining=ROUND-this.elapsed;
+      if(type==='gift')return remaining<=2 ||
+        this.actionSeconds(uid,gift,count)>remaining+1e-8;
+      return remaining<=2 && type==='chat' && text==='加入' && !this.ids.has(uid);
+    }
+    // Preserve the old non-hosted rule for final-second heart arrivals.
     return this.photo || (!this.carryPlayers && this.elapsed>=ROUND-2 &&
-      !this.ids.has(uid) && (signup || (type==='gift' &&
-        (gift==='小心心' || this.pending.some(cmd=>cmd.uid===uid)))));
+      !this.ids.has(uid) && type==='gift' &&
+        (gift==='小心心' || this.pending.some(cmd=>cmd.uid===uid)));
   }
 
   // The portrait replaces the track for PHOTO seconds. Freeze the remaining
@@ -157,13 +187,26 @@ export class Game {
     return rides;
   }
 
-  hasNextSeat(uid) {
+  reservedIds() {
     const rides=this.remainingRides();
     const seats=new Set(this.pending.map(cmd=>cmd.uid));
     for (const [key,p] of this.ids) {
       if (!p.demo && (this.carryPlayers ? p.lastRound>=this.round : rides.has(p.id))) seats.add(key);
     }
+    return seats;
+  }
+
+  hasNextSeat(uid) {
+    const seats=this.reservedIds();
     return seats.has(uid) || seats.size<LIMIT;
+  }
+
+  nextInfo(){
+    const nextSeats=this.reservedIds().size;
+    const nextFull=nextSeats>=LIMIT || this.pending.length>=MAX_PENDING;
+    const remaining=ROUND-this.elapsed;
+    const giftWindow=this.photo||remaining<=2?'next':remaining+1e-8<MAX_SINGLE_SECONDS?'mixed':'now';
+    return {nextSeats,nextFull,giftWindow};
   }
 
   add(uid,name,demo=false) {
@@ -253,11 +296,12 @@ export class Game {
     }
     if (this.hosted && type==='chat' && text!=='加入' && (this.photo || !this.ids.has(uid)))
       return fail(this.photo?'请在跑道上互动':'请先发「报名」入队');
-    if (this.queueForNext(uid,type,gift,text)) {
+    const count=Math.max(1,Math.min(9999,Math.trunc(Number(input.count)) || 1));
+    if (this.queueForNext(uid,type,gift,text,count)) {
       if (this.hosted && type==='chat' &&
           (this.pending.some(cmd=>cmd.uid===uid) || this.remainingRides().has(this.ids.get(uid)?.id)))
         return {ok:true,ignored:'already_queued'};
-      if (this.pending.length>=500) return fail('合照期间等待人数过多');
+      if (this.pending.length>=MAX_PENDING) return fail(this.hosted?'下场队列已满，暂时无法排队':'合照期间等待人数过多');
       if (!this.hasNextSeat(uid)) return fail('下一场已满，暂时无法排队');
       this.pending.push({...input,uid,name});
       if(!this.photo)this.note(name+' · 下一场出发！','pop',2);
@@ -265,7 +309,7 @@ export class Game {
     }
     // Final-second heart reservations can predate a new ride. Never promise
     // a 52nd seat and silently discard one of the accepted gifts at reset.
-    if (!this.carryPlayers && gift==='墨镜' && this.pending.length && !this.hasNextSeat(uid)) {
+    if (!this.hosted && !this.carryPlayers && gift==='墨镜' && this.pending.length && !this.hasNextSeat(uid)) {
       return fail('下一场已满，暂时无法排队');
     }
     let p=this.ids.get(uid);
@@ -289,7 +333,6 @@ export class Game {
     p.highlight=this.now+5;
     p.lastRound=this.round;
     if (type==='chat') return this.chat(p,text,isNew,target);
-    const count=Math.max(1,Math.min(9999,Math.trunc(Number(input.count)) || 1));
     const rule = preview ? {icon:input.action,action:trials.get(input.action)}
       : gifts.find(g=>g.gift===gift);
     return this.gift(p,rule,count,isNew);
@@ -387,7 +430,7 @@ export class Game {
 
   gift(p,rule,n,isNew) {
     const t=this.now;
-    const extend=(end,duration)=>Math.min(t+duration*3,Math.max(end,t)+duration*n);
+    const extend=(end,duration)=>t+extendedTime(end-t,duration,n);
     const kind=rule.icon;
     const position=positions.get(kind);
     const old=this.effects.find(e=>e.id===p.id && e.kind===kind);
@@ -418,13 +461,13 @@ export class Game {
     }
     switch (rule.icon) {
       case 'beer': if (n%2) p.white=!p.white; break;
-      case 'candy': p.giant=extend(p.giant,12); break;
+      case 'candy': p.giant=extend(p.giant,GIANT_SECONDS); break;
       case 'wand': this.costumeUntil=extend(this.costumeUntil,15); break;
       case 'rose': this.banana(p, n); break;
       case 'popper':
         // Queue complete rotations. A second flower never snaps a flying runner back to the track.
         if (!(p.flightUntil>t)) p.flightStart=p.flightUntil=t;
-        p.flightUntil+=FLIGHT_SECONDS*Math.min(n,Math.max(0,3-Math.ceil((p.flightUntil-t)/FLIGHT_SECONDS)));
+        p.flightUntil+=FLIGHT_SECONDS*rotations(p.flightUntil-t,n);
         break;
       default: break;
     }
@@ -563,7 +606,7 @@ export class Game {
   snapshot() {
     const {now,elapsed,round,paused,auto,demo,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,costumeUntil,
       frozenUntil,effects,invites,feed,photoUntil,album,front,distance}=this;
-    return {jump:this.jump,jumpsThisRound:this.jumpsThisRound,previousRace:this.previousRace,
+    return {...(this.hosted?this.nextInfo():{}),jump:this.jump,jumpsThisRound:this.jumpsThisRound,previousRace:this.previousRace,
       now,elapsed,round,paused,auto,demo,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,costumeUntil,
       frozenUntil,effects,invites,feed,photoUntil,album,front,distance};
   }

@@ -3,20 +3,31 @@ import {randomUUID} from 'node:crypto';
 
 const fail=reason=>({ok:false,reason});
 const ok={ok:true};
+// Product safeguards, not platform thresholds. Neither a reader heartbeat
+// nor a viewer's comment or gift can extend the host's period of activity.
+export const unattendedMs=180_000, alertBeforeMs=45_000;
 
 // Transport, event and speaker health are deliberately separate. Keep
 // host controls out of the mock gift path, including in manual entry.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, sessionAlive=output, clear}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, sessionAlive=output, clear,clock=Date.now}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'manual':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
   let testOffline=false;
+  let lastControl=null,manualActions=0,unattendedPauses=0;
+  const idleMs=()=>lastControl===null?null:Math.max(0,clock()-lastControl);
+  function acted(){
+    lastControl=clock();
+    h.caution=false;
+    manualActions++;
+  }
   h.manual=input==='manual';
   const available=()=>input==='manual'||(!testOffline && summary().source.connected);
   const pause=reason=>{
     if(h.ready){
       breaks++;
       if(reason==='offline')disconnects++;
+      if(reason==='unattended')unattendedPauses++;
     }
     clear();
     return h.pause(reason);
@@ -25,6 +36,11 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     if(!h.ready)return;
     if(!preview && !sessionAlive())pause('output');
     else if(!available())pause('offline');
+    else if(!preview && lastControl!==null){
+      const idle=idleMs();
+      if(idle>=unattendedMs)pause('unattended');
+      else h.caution=idle>=unattendedMs-alertBeforeMs;
+    }
   }
   function heartbeatUpdate(value){
     guard();
@@ -88,10 +104,17 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(h.ready)return ok;
       if(h.manual)interactions.heartbeatUpdate({connected:true});
       if(preview)h.gifts=true;
-      return h.open();
+      const result=h.open();
+      if(result.ok)acted();
+      return result;
     }
     if(!h.ready)return fail('paused');
     if(!preview&&!output())return fail('output');
+    if(action==='gifts'&&value===true){
+      if(h.caution)return fail('inactive');
+      const {nextFull,giftWindow}=g.nextInfo();
+      if(nextFull||giftWindow==='next')return fail('capacity');
+    }
     if(action==='mic')clear();
     if(action==='record'){
       if(!preview&&!h.manual)return fail('panel_active');
@@ -102,9 +125,15 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(h.manual)interactions.heartbeatUpdate({connected:true});
       const result=interactions.event({type:'chat',name,text:value.trim(),id:randomUUID()});
       if(!result.body.ok)return fail(result.body.error||'unsupported');
+      if(!result.body.ignored)acted();
       return result.body;
     }
-    return h.control(action,value);
+    const previousMic=h.mic,previousPace=h.pace,closingPoll=!!h.poll;
+    const result=h.control(action,value);
+    if(result.ok && (['depart','activity','poll'].includes(action) ||
+        (action==='mic'&&h.mic!==previousMic) ||
+        (action==='pace'&&(previousPace!==h.pace||closingPoll))))acted();
+    return result;
   }
   function refresh(){
     guard();
@@ -112,6 +141,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
+      manualActions,unattendedPauses,idleMs:idleMs(),untilPauseMs:!preview&&h.ready&&lastControl!==null?Math.max(0,unattendedMs-idleMs()):null,
       mic:h.mic,gifts:h.gifts,pace:h.pace,seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
       rejectedWhilePaused,unopenedGifts,disconnects,breaks};
   }

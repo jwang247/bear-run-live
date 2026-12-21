@@ -12,6 +12,7 @@ export class HostSession {
     this.manual=false;
     this.gifts=game.preview;
     this.mic=false;
+    this.caution=false;
     this.reason=this.ready?'ready':'waiting';
     this.pace='normal';
     this.seq=0;
@@ -36,7 +37,7 @@ export class HostSession {
   }
   pause(reason='paused'){
     if(this.reason==='closed')return no('closed');
-    this.ready=this.mic=this.gifts=false;
+    this.ready=this.mic=this.gifts=this.caution=false;
     this.game.paused=true;
     this.resetDisplay();
     this.reason=reason;
@@ -148,6 +149,6 @@ export class HostSession {
   snapshot(){
     const {ready,manual,mic,gifts,pace,reason,current}=this;
     const poll=this.poll?{...this.poll.result}:null;
-    return {ready,manual,mic,gifts:ready && !manual && gifts,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
+    return {ready,manual,mic,caution:this.caution,gifts:ready && !manual && gifts,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
   }
 }

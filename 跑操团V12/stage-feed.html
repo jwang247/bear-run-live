@@ -81,6 +81,8 @@ html:not([data-window]) canvas#field{border-radius:20px;box-shadow:0 24px 55px #
 #hostPanel[data-live="true"] #hostState{color:#91e2b2}
 .badge{background:#2a594a;color:#c6f4d9;font-size:12px;letter-spacing:.06em;font-weight:bold;padding:4px 10px;border-radius:30px}
 #hostHint{color:#d0e6db;line-height:1.55;font-size:14px;margin:6px 0 10px}
+#hostPanel #safetyHint{font-size:13px;line-height:1.45;margin:4px 0 10px;color:#b3d4c4}
+#hostPanel #safetyHint[data-alert="true"]{color:#572400;background:#ffe3a9;border-radius:10px;padding:10px 12px;font-size:14px;font-weight:600}
 #hostPanel #attention{background:#fff1cb;color:#63390b;font-size:14px;line-height:1.5}
 #hostPanel #attention button{background:#865024;margin-top:6px}
 #hostPanel small,#hostMetrics{display:block;font-size:12px;line-height:1.6;color:#c2d8cd;margin:6px 0}
@@ -127,12 +129,13 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V13</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V13.1</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
   </div>
   <p id="hostHint"></p>
+  <div id="safetyHint" hidden></div>
   <div id="attention" class="pad" hidden>
     <div id="attentionText" role="status"></div>
     <button data-host="dismiss">收起提醒</button>
@@ -556,7 +559,7 @@ async function updateRelay(){
       const heading='跑操团 '+(version?'V'+version:'')+' · '+(data.preview?'手机竖屏试玩':mirrored?'手机竖屏同步台':'手机竖屏主持台');
       document.title=heading+' · 现场主持';
       document.querySelector('.desk h2').textContent=heading;
-      replyHelp.textContent=mirrored?'正在同步原主持台的弹幕、礼物和解说，请同时保留原主持台。':version==='13.0' ? defaultHelp :
+      replyHelp.textContent=mirrored?'正在同步原主持台的弹幕、礼物和解说，请同时保留原主持台。':version?.startsWith('13.') ? defaultHelp :
         '请先停播，重启本机服务以加载当前版本。';
     }
     const c=data.commentary;

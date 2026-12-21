@@ -109,7 +109,11 @@ export function parseRow(row,{conversation=false}={}) {
     name=panelName(name); text=cleanChatText(text);
     // A gift notice split across the name and comment is never a command.
     // A genuine question about a missed gift may only become a fixed reply.
-    if(conversation && giftLine.test(comment) && classify(text)!=='missing')return;
+    if(conversation && giftLine.test(comment) && classify(text)!=='missing'){
+      // “刚才送了小心心” is a viewer's request for a check. It is never
+      // proof of delivery. Leave bare, split gift notices out of chat.
+      if(hostedCommand(text)?.action!=='receipt'||!/^(?:我|刚才|刚刚)|[吗呢？?]$/u.test(text))return;
+    }
     const reverse=/^[@＠]([^:：@＠]+?)\s+(贴贴|同意)$/u.exec(text);
     if(reverse) text=reverse[2]+' @'+reverse[1].trim();
     else if(row.structured && /^[@＠]/u.test(text) && /^(贴贴|同意)$/u.test(parts.at(-1))) {
@@ -137,7 +141,7 @@ function overlap(oldRows,newRows) {
 }
 export function tracker({seed=randomUUID(),conversation=false}={}) {
   const previous=new Map();
-  let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null;
+  let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null,hadGiftRows=false;
   const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
   const glasses=health.glasses={passed:0,baseline:0,unreadable:0,recovered:0,lastPassedAt:null,lastUnreadableAt:null};
   const badRows=new Set();
@@ -186,13 +190,26 @@ export function tracker({seed=randomUUID(),conversation=false}={}) {
       const anchors=new Set(lastGifts.filter(g=>g.ref).map(g=>g.key));
       const anchor=gifts.findLastIndex(g=>g.ref&&anchors.has(g.key));
       const shift=anchor<0 ? overlap(lastGifts,gifts) : 0;
-      const fallbackScroll=shift>0 && shift<lastGifts.length && shift<gifts.length &&
-        gifts.every(g=>g.fallback) && lastGifts.every(g=>g.fallback);
+      // The Mac panel can show fewer rows after scrolling without appending
+      // a new row. Preserve the surviving suffix's cumulative count even
+      // when its old same-name ordinal has changed (×1,×2 → ×2).
+      const fallback=shift>0 && gifts.every(g=>g.fallback) && lastGifts.every(g=>g.fallback);
+      const fallbackScroll=fallback && shift<lastGifts.length;
       const rebuilt=anchor<0 && shift>0 && (reattaching ||
         (shift>=2 && gifts.every(g=>g.ref) && shift===gifts.length && shift===lastGifts.length));
       if(rebuilt||fallbackScroll){
-        for(let i=0;i<shift;i++) gifts[i].mapped=lastGifts[lastGifts.length-shift+i].record;
+        for(let i=0;i<shift;i++)gifts[i].mapped=lastGifts[lastGifts.length-shift+i].record;
         if(fallbackScroll)for(const g of gifts.slice(shift))g.appended=true;
+      }else if(fallback && hadGiftRows && !initial && shift===lastGifts.length && shift<gifts.length &&
+          lastGifts.every((g,i)=>g.record.count===gifts[i].action.count)){
+        // After a shrink the surviving row may still own two ordinal keys.
+        // Only an unchanged leading block establishes an actual new tail.
+        // Keep old keys for the converse case (scrolling back into history).
+        const live=new Set(lastGifts.map(g=>g.record.token));
+        for(const g of gifts.slice(shift)){
+          const old=previous.get(g.key);
+          if(old && live.has(old.token) && g.action.count!==old.count)g.appended=true;
+        }
       }
       let index=-1;
       for(const item of items){
@@ -237,6 +254,7 @@ export function tracker({seed=randomUUID(),conversation=false}={}) {
         lastGifts=gifts.map(({key,ref,fingerprint,record,fallback})=>({key,ref,fingerprint,record,fallback}));
         reattaching=false;
       }
+      hadGiftRows=gifts.length>0;
       initial=false;previousScan=now;
       for(const [k,v] of previous) if(!v.identified && now-v.seen>90000)previous.delete(k);
       while(previous.size>4096)previous.delete(previous.keys().next().value);

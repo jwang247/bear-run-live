@@ -288,7 +288,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       if (command.count > 9999) return fail(400, 'invalid_count');
     }
 
-    const queued = command.text!==JUMP_TEXT && game.queueForNext(uid,command.type,command.gift,command.text);
+    const queued = command.text!==JUMP_TEXT && game.queueForNext(uid,command.type,command.gift,command.text,command.count);
     // A photo can already contain a free sign-up or a preserved ride.
     const returning = queued
       ? waitingList(game).has(uid) || game.remainingRides().has(game.ids.get(uid)?.id)
@@ -317,7 +317,11 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (!result.ok) {
       if(hosted){
         if(id!==null)remember(seen,id,true,recentIds);
-        feedback(game,command,result.message||'这个动作暂时无法完成','warn');
+        if(command.type==='gift'){
+          game.host.attention('check');
+          const reason=queued?'下场已满':'本场已满';
+          feedback(game,command,reason+'，未生效，别重复送，请找主持核实','warn');
+        }else feedback(game,command,result.message||'这个动作暂时无法完成','warn');
         return fail(422,'action_rejected');
       }
       // A rejected invitation used to vanish without any explanation. Only
@@ -367,7 +371,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     return { source: source(), count: game.players.length, total, lastAction,hearts:{...hearts},
       room:game.roomInfo(),glasses:{...glasses,active:game.photo||game.lobby?0:game.effects.filter(e=>e.kind==='emperor'&&e.at<=game.now&&e.until>game.now).length},
       waiting:waitingList(game).size,
-      ...(hosted?{interaction:{...interaction,lastHandledMs:lastHandledAt===null?null:Math.max(0,Math.round(clock()-lastHandledAt))}}:{}),
+      ...(hosted?{...game.nextInfo(),interaction:{...interaction,lastHandledMs:lastHandledAt===null?null:Math.max(0,Math.round(clock()-lastHandledAt))}}:{}),
       ...(readerHealth ? {reader:{...readerHealth}} : {}),
       allowChatJoin: game.allowChatJoin, carryPlayers: game.carryPlayers };
   }

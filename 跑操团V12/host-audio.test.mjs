@@ -28,6 +28,19 @@ function desk(t,render=async()=>wav){
   return {game,host,narrator,step,depart,spoken,calls,network(ok){online=ok;narrator.tick()}};
 }
 
+test('长特效提前排队时说明下场执行，合影后不再重复播报',async t=>{
+  const {depart,step,narrator,spoken,calls}=desk(t);
+  depart();step(ROUND-45);
+  assert.equal(narrator.cue({fact:'nextRound'},
+    {gift:'闪耀星辰',count:1,queued:true,name:'小雨',uid:'demo-user'}),true);
+  await settle();narrator.tick();await settle();
+  assert.match(narrator.frame().text,/闪耀星辰已排到下一场/);
+  assert.match(spoken[0],/下一场/);
+  step(45);step(PHOTO);step(2);await settle();
+  assert.equal(spoken.length,1);
+  assert.equal(calls.length,0);
+});
+
 // Exercise the real scheduler without opening a speaker, camera or encoder.
 function player(t){
   const starts=[],requests=[];

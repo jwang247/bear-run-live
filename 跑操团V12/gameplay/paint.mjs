@@ -509,7 +509,7 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const msg=s.feed?.[0],h=s.host;
-    const hostKey=s.hosted?[h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,
+    const hostKey=s.hosted?[h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,s.giftWindow,s.nextFull,
       h?.poll?.slow,h?.poll?.normal,h?.poll?.fast,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
     const key=hostKey+(!s.hosted && msg && t<msg.until?'msg:'+msg.message:s.invites?.length
       ? 'invite:'+Math.floor(t/4)+':'+s.invites.map(v=>[v.from,v.to,Math.ceil(v.until-t)].join('/')).join(',')

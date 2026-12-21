@@ -270,6 +270,7 @@ const cases=[
   '贴贴 @小雨1','取消贴贴','同意','天鹅之梦','水枪扫射','公主抱','换','来点花花',
 ];
 for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条面板输入和额外重复扫描',t=>{
+  t.mock.method(Math,'random',seeded(43000+n)); // Also seed the first activity selected during construction.
   const random=seeded(130000+n),pick=a=>a[Math.floor(random()*a.length)];
   const {api,g,cues,advance}=boot();
   let receipts=0,duplicates=0;
