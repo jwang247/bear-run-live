@@ -40,11 +40,14 @@ export function hostMast(c,s,clock){
   text(c,s.source.preview?'离线试玩':'北京时间',104,142,10.5,75,'#ffe9a8');
   text(c,clock,104,157,15.5,75,paper,900);
   const title=photo?'毕业合影':venueFor(s.venue).name+' · '+(s.trackShape==='square'?'方块':'椭圆');
-  text(c,title,217,150.5,photo?16:14.5,128,ink,900);
-  box(c,289,140,1,21,.5,'#d8c8aa');
+  text(c,title,214,150.5,photo?16:14.5,124,ink,900);
+  box(c,281,140,1,21,.5,'#d8c8aa');
   const status=hostStatus(s);
-  if(live)oval(c,304,150.5,3.5,3.5,'#369a65');
-  text(c,status,live?347:341,150.5,live?14:13,live?72:90,live?green:red,900);
+  const notice=live && !s.source.preview && !s.demo;
+  const y=notice?157.5:150.5;
+  if(notice)text(c,'正常直播无不良引导',337,143,10.8,99,green,800);
+  if(live)oval(c,306,y,3.2,3.2,'#369a65');
+  text(c,status,live?343:337,y,live?13:12.8,live?60:102,live?green:red,900);
 }
 
 function receipt(c,item,x,y,width,height,size){

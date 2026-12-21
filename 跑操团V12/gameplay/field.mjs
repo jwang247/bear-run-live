@@ -85,7 +85,7 @@ const companions = [
   [.1, 1.23], [1.9, 1.23], [1, 2.2], [.1, 3.17], [1.9, 3.17],
 ];
 export const COMPANION_COUNT=companions.length;
-// Original, offline character roster. The five entries in each row are a set.
+// Original character names. They are never used for real viewers or gift receipts.
 const roster = [
   ["半颗话梅","小方不圆","周五快来","阿屿ovo","橘子海"],
   ["晚风签收员","小卷毛","酸奶盖儿","困困Zz","南枝"],
@@ -148,22 +148,32 @@ const roster = [
   ["桂花乌龙茶","下楼晒被子","球衣07","追云去","半朵棉花糖"],
   ["煎个荷包蛋","六月吹过风","慢慢走吧","阿圆呀","等个大晴天"],
 ];
-// Every system character in the live show identifies itself even if the
-// legend is obscured by the phone's live controls. Keep nicknames offline.
-const companionLabels=companions.map((_,i)=>'陪跑'+(i+1)+'号');
-function companionRow(round, extra, players, labelSystem) {
-  const group=labelSystem?companionLabels:roster[(round-1)%roster.length];
+// Shuffle once per session, not on every frame. Deal five distinct names
+// per round, without reusing any of the 300 names until the deck wraps.
+let deckSeed,deck;
+function companionRow(round, extra, players, seed) {
+  if(!deck || deckSeed!==seed){
+    const random=seeded(seed);
+    deck=roster.flat();
+    for(let i=deck.length-1;i>0;i--){
+      const j=Math.floor(random()*(i+1));
+      [deck[i],deck[j]]=[deck[j],deck[i]];
+    }
+    deckSeed=seed;
+  }
+  const start=((round-1)*COMPANION_COUNT)%deck.length;
   return companions.map(([lane, offset],i)=>{
-    let name=group[i],suffix=1;
+    const base=deck[start+i];
+    let name=base,suffix=1;
     // Never rename a viewer when a character happens to share their name.
-    while(players.some(p=>p.name===name)) name=group[i]+'·'+(++suffix);
+    while(players.some(p=>p.name===name)) name=base+'·'+(++suffix);
     return {id:-3-i, name, white:(round+i)%2===0, companion:true, lane, row:gap+extra+offset};
   });
 }
 
 // The two mascot pairs have their own rows. Reserve a full slot for each
 // large effect, so a passenger and their old place are never both drawn.
-export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=0,effects=[]}) {
+export function runningOrder({players,leader,now,source,round=1,companionSeed=0,yiMate=0,buMate=0,effects=[]}) {
   const special=new Map(), carried=new Set(), pairLinks=new Map();
   const active=effects.filter(e=>e.until>now && e.at<=now);
   for(const e of active)if(e.kind==='hug')carried.add(e.partner);
@@ -183,7 +193,7 @@ export function runningOrder({players,leader,now,source,round=1,yiMate=0,buMate=
     if(!carried.has(p.id) && paired)r+=1.18;
   }
   const offset=(paired?Math.max(start,r-1.18):start)-gap;
-  const escorts=source?companionRow(round,offset,players,!source.preview):[];
+  const escorts=source?companionRow(round,offset,players,companionSeed):[];
   const tail=escorts.length?escorts.at(-1).row:gap+offset;
   const rides=active.filter(e=>e.kind==='emperor'||e.kind==='tycoon'||e.kind==='hug')
     .sort((a,b)=>a.at-b.at || a.id-b.id);

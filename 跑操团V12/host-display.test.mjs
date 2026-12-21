@@ -53,12 +53,16 @@ function inFrame({labels},cam={x:0,scale:1}){
   }
 }
 
-test('三阶段只显示时间、场地和互动状态，长屏不裁掉标题或口令',()=>{
+test('三阶段均保留右上角文案和互动状态，长屏不裁掉标题或口令',()=>{
   const s=state();
   for(const step of [s,race(s),photo(s)]){
     const top=capture(c=>liveNotice(c,step));
     assert.match(top.text,/弹幕互动/);
-    assert.doesNotMatch(top.text,/正常直播|非录播|主持|AI|解说|接管|真人|系统陪跑/);
+    const notice=top.labels.filter(l=>l.label==='正常直播无不良引导');
+    assert.equal(notice.length,1);
+    assert.ok(notice[0].x-notice[0].w/2>281);
+    assert.ok(top.labels.find(l=>l.label==='弹幕互动').y-notice[0].y>=13);
+    assert.doesNotMatch(top.text,/非录播|主持|AI|解说|接管|真人|系统陪跑/);
     assert.ok(top.labels.every(l=>l.x+l.w/2<=394));
     inFrame(top);
   }
@@ -387,19 +391,40 @@ test('临近合影与下场占满时，固定礼物表并展示真实状态',()=
   inFrame(full,photoCam);
 });
 
-test('正式画面直接标明五只陪跑熊的身份，昵称碰撞只改系统牌，真实队员与试玩不变',()=>{
-  const player={id:1,name:'陪跑2号',row:0,lane:1};
-  const state={players:[player],now:30,source:{connected:true}};
+test('五只星标熊同场同名，重连和镜像一致，换场不重名，碰撞只改系统名牌',()=>{
+  const state={players:[],now:30,source:{connected:true},companionSeed:42};
   const labels=s=>runningOrder(s).team.filter(p=>p.companion).map(p=>p.name);
-  const names=['陪跑1号','陪跑2号·2','陪跑3号','陪跑4号','陪跑5号'];
-  assert.deepEqual(labels(state),names);
-  assert.deepEqual(labels({...state,round:13,source:{connected:false}}),names);
-  assert.equal(runningOrder(state).team.find(p=>p.id===1).name,'陪跑2号');
-  assert.equal(state.players.length,1);
-  const preview={...state,source:{connected:true,preview:true}};
-  assert.equal(labels(preview).length,5);
-  assert.notDeepEqual(labels(preview),names);
-  assert.notDeepEqual(labels(preview),labels({...preview,round:2}));
+  const names=labels(state);
+  assert.equal(names.length,5);
+  assert.ok(names.every(name=>name && !/^陪跑\d+号$/.test(name)));
+  assert.deepEqual(labels({...state,source:{connected:false}}),names);
+  assert.deepEqual(labels({...state,source:{connected:true,preview:true}}),names);
+  assert.notDeepEqual(labels({...state,companionSeed:1}),names);
+  assert.deepEqual(labels({...state,now:112}),names);
+  const rounds=Array.from({length:60},(_,i)=>labels({...state,round:i+1}));
+  assert.equal(new Set(rounds.flat()).size,300);
+  assert.ok(labels({...state,round:61}).every(n=>!rounds.at(-1).includes(n)));
+  const players=[{id:1,name:names[1],row:0,lane:1},{id:2,name:names[1]+'·2',row:0,lane:2}];
+  assert.equal(labels({...state,players})[1],names[1]+'·3');
+  const team=runningOrder({...state,players}).team;
+  assert.equal(team.find(p=>p.id===1).name,names[1]);
+  assert.ok(team.filter(p=>p.companion).every(p=>p.id<0));
+  assert.equal(players.length,2);
+});
+
+test('同场热身到跑操沿用一组昵称，下一场自动换组，系统熊不参加毕业照',()=>{
+  const g=new LobbyGame();
+  g.host.open();
+  const labels=()=>runningOrder({...g.snapshot(),source:{connected:true}}).team.filter(p=>p.companion).map(p=>p.name);
+  const first=labels();
+  assert.equal(first.length,5);
+  g.tick(WARMUP);
+  assert.deepEqual(labels(),first);
+  assert.equal(g.players.length,0);
+  g.tick(ROUND);
+  assert.equal(g.album.players.length,0);
+  g.tick(PHOTO);
+  assert.ok(labels().every(name=>!first.includes(name)));
 });
 
 const seek={kind:'seek',title:'找一找，谁带着小星星？',hint:'发「一二」或「布布」',target:-1,mark:'star',age:1};

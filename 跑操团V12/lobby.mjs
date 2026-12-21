@@ -20,6 +20,8 @@ export class LobbyGame extends Game {
     this.coach=new CoachEvents(this);
     this.activities=new TrackActivity();
     this.random=random;
+    // Send the same shuffle to the desk and every renderer, even after reconnects.
+    this.companionSeed=Math.floor(Math.random()*0x100000000);
     this.prepareTrack();
   }
   prepareTrack(){
@@ -112,7 +114,7 @@ export class LobbyGame extends Game {
   }
   snapshot(){
     return {...super.snapshot(),...this.roomInfo(),hosted:true,host:this.host.snapshot(),coach:this.coach.snapshot(),
-      activity:this.activities.view(this),coachDrinkUntil:this.coachDrinkUntil,
+      activity:this.activities.view(this),coachDrinkUntil:this.coachDrinkUntil,companionSeed:this.companionSeed,
       lobby:this.lobby?{...this.lobby}:null};
   }
 }

@@ -9,7 +9,7 @@ import {flowerFlight,windColumn} from './spiral.mjs';
 import {phone,playSpace,paintShade,paintAlbum,photoCam,lowerRow} from './phone-stage.mjs';
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
-import {drawBadges,drawName,fitName} from './nametags.mjs';
+import {drawBadges,drawName,fitName,virtualStar} from './nametags.mjs';
 import {ROUND,LAP,JUMP_SECONDS,PACER_ROW,gifts,skies} from './game.mjs';
 import {field,clipScenery,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
@@ -531,5 +531,11 @@ export function renderer(canvas) {
     liveNotice(c,s);
     forecast(c,s);
     drawCoach(c,s,t);
+    if(s.source){
+      const x=lowerRow.deskX,y=lowerRow.y+lowerRow.height+5;
+      box(c,x,y,lowerRow.deskWidth,21,10,'#fffdf3ed');
+      virtualStar(c,x+14,y+10.5,6);
+      text(c,'星标为系统陪跑',x+65,y+10.5,11.5,91,'#563879');
+    }
   };
 }
