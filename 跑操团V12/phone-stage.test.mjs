@@ -40,22 +40,17 @@ test('phone framing is display-only and the saved live URL works on later starts
   assert.deepEqual(launchMode(['--phone','--mirror']),{port:8810,mirror:true,localPanel:false,preview:false});
 });
 
-
-test('weather stays below both tracks. The room and race rotate the like prompt',async()=>{
+test('天气条只在开跑后显示，位于两种跑道下方',async()=>{
   globalThis.Image=class {};
-  const {racePrompt,hintsFor,forecast}=await import('./gameplay/paint.mjs');
-  const {roomLines}=await import('./gameplay/room.mjs');
-  const line='点赞和大家一起玩吧！';
-  const prompts=Array.from({length:46},(_,i)=>racePrompt({liveReplies:true,jumpsThisRound:0,round:5,elapsed:6*i,players:[]},6*i)?.join('')??'');
-  assert.ok(prompts.some(x=>x.endsWith(line)));
-  assert.ok(prompts.every(x=>!x.includes('天气')));
-  assert.ok(hintsFor([]).some(x=>x.includes(line)));
-  const s={source:{connected:true},lobby:{activity:{start:0,serial:5,kind:'balloon'}}};
-  assert.equal(roomLines(s,5.3).text,line);
+  const {forecast}=await import('./gameplay/paint.mjs');
+  delete globalThis.Image;
+  const s={source:{connected:true},host:{ready:true},votes:{sun:1,snow:2,rain:0}};
   const text=[];
   const c=new Proxy({fillText:(label,x,y)=>text.push({label,x,y})},{get:(obj,k)=>obj[k]??(()=>{})});
-  forecast(c,{source:{connected:false}});assert.equal(text.length,0);
-  forecast(c,{source:{connected:true},votes:{sun:1,snow:2,rain:0}});
+  forecast(c,{...s,source:{connected:false}});
+  forecast(c,{...s,lobby:{time:0,hop:null}});
+  assert.equal(text.length,0);
+  forecast(c,s);
   assert.ok(text.some(t=>t.label.includes('弹幕换天气')));
   assert.ok(text.every(t=>t.y>phone.y+phone.scale*877.5 && t.y<843));
   assert.equal(text.length,4);

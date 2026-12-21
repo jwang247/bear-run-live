@@ -13,7 +13,7 @@ const help={fact:'join',roomAnswer:'弹幕不入队，仅支持已绑定礼物�
 function desk(t,render=async()=>wav){
   let now=0,online=true;
   const calls=[],spoken=[];
-  const game=new LobbyGame({hosted:true,preview:true,demo:false,allowChatJoin:false});
+  const game=new LobbyGame({preview:true});
   const host=game.host;
   const narrator=new Commentary({game,connected:()=>online,now:()=>now,
     voice:{render(s,text){spoken.push(text);return render(s,text)},close(){}},
@@ -74,8 +74,7 @@ function player(t){
 test('即使网络给了旧的可播放标记，断线、主持中断和暂停都让音乐与音效停止',async t=>{
   const {game,depart,step}=desk(t);
   const {audio,starts}=player(t);
-  await audio.load({hosted:true,recording:true});
-  audio.standbyMusic=true;
+  await audio.load({recording:true});
   for(const phase of ['lobby','race','photo']){
     if(phase==='race')depart();
     if(phase==='photo')step(ROUND);
@@ -97,12 +96,12 @@ test('即使网络给了旧的可播放标记，断线、主持中断和暂停�
 test('主持场起跑线与完整跑操没有主动解说、预制对白或口号，保留音乐和动作音效',async t=>{
   const {game,depart,step,narrator,calls,spoken}=desk(t);
   const {audio,ctx,starts,requests}=player(t);
-  assert.deepEqual(await audio.load({hosted:true,recording:true}),[]);
+  assert.deepEqual(await audio.load({recording:true}),[]);
   assert.deepEqual(requests,['/audio/running.mp3']);
   // Even a preloaded bank from an older client must never play.
   const prerecorded={duration:500};
   for(const key of ['yi','er','go','halt','rest','wake'])audio.bank[key]=prerecorded;
-  audio.dialogue=new Dialogue(audio,prerecorded);
+  audio.dialogue=new Dialogue(audio);
   const update=()=>{
     audio.update({...game.snapshot(),source:{connected:true}});
     assert.equal(narrator.frame(),null);
@@ -122,8 +121,54 @@ test('主持场起跑线与完整跑操没有主动解说、预制对白或口�
   assert.ok(starts.some(x=>x.buffer.url==='/audio/running.mp3'));
   assert.ok(starts.some(x=>x.buffer===audio.bank.shutter));
   assert.ok(!starts.some(x=>x.buffer===prerecorded));
-  assert.equal(audio.dialogue.playCount,0);
+  assert.equal(audio.dialogue.liveBusy,false);
   assert.deepEqual(calls,[]);assert.deepEqual(spoken,[]);
+});
+
+test('同一时刻只放一条互动语音，静音和阶段切换后不补播',t=>{
+  const {game,depart}=desk(t);
+  const {audio,ctx,starts}=player(t);
+  const d=audio.dialogue=new Dialogue(audio);
+  const update=()=>audio.update({...game.snapshot(),source:{connected:true}});
+  const line={room:true,kind:'local',speaker:'布布',text:'欢迎来操场！',buffer:{duration:1}};
+  update();
+  assert.ok(d.offerLive(line));
+  const playing=starts.at(-1);
+  ctx.currentTime+=.2;
+  assert.equal(d.caption().text,line.text);
+  assert.ok(!d.offerLive(line));
+  assert.ok(!d.offerLive({...line,buffer:null}));
+  d.setVolume(0);
+  assert.equal(d.caption(),null);
+  assert.ok(playing.stopAt<ctx.currentTime+.05);
+  d.setVolume(88);update();
+  assert.equal(d.caption(),null);
+  assert.ok(d.offerLive(line));
+  depart();update();
+  assert.equal(d.liveBusy,false);
+  assert.equal(d.offerLive(line),false);
+  assert.ok(d.offerLive({...line,room:false}));
+});
+
+test('无声字幕只跟随当前比赛读数，不影响下一条语音和背景音乐',t=>{
+  const {game,depart}=desk(t);
+  const {audio,ctx}=player(t);
+  const d=audio.dialogue=new Dialogue(audio);
+  const update=()=>audio.update({...game.snapshot(),source:{connected:true}});
+  depart();update();
+  const reply={speaker:'一二',text:'已经开跑啦！',kind:'local',seconds:4};
+  assert.ok(d.offerLive({...reply,fact:'count'}));
+  ctx.currentTime+=.15;
+  assert.equal(d.liveBusy,false);
+  assert.equal(audio.bed.gain.value,1);
+  assert.equal(d.caption().text,'本场观众入队1人');
+  game.dispatch({type:'gift',uid:'second',name:'小树',gift:'小心心'});
+  game.tick(.15);update();
+  assert.equal(d.caption().text,'本场观众入队2人');
+  assert.ok(d.offerLive({...reply,buffer:{duration:.75}}));
+  assert.equal(d.liveBusy,true);
+  ctx.currentTime+=.1;
+  assert.equal(d.caption().text,reply.text);
 });
 
 test('起跑线固定帮助在本机答复，合成失败留字幕，不让不安全文案进入语音',async t=>{
@@ -142,7 +187,7 @@ test('起跑线固定帮助在本机答复，合成失败留字幕，不让不�
 test('主持人接管立即停止本机播放，压低音乐，恢复时不重放',async t=>{
   const {game,host,narrator:n}=desk(t);
   const {audio,starts,ctx}=player(t);
-  audio.dialogue=new Dialogue(audio,null);
+  audio.dialogue=new Dialogue(audio);
   const update=()=>audio.update({...game.snapshot(),source:{connected:true}});
   update();
   assert.ok(n.cue(help));await settle();
@@ -210,7 +255,7 @@ test('十位观众的同类反馈按实际数量合并，另一种礼物单独�
 test('问路和报名只答入队规则，同一人连送只合并新增数，重复事件不再答谢',async t=>{
   let now=1000;
   const spoken=[];
-  const room=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true,true);
+  const room=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true);
   const n=new Commentary({game:room.game,now:()=>now,connected:()=>room.summary().source.connected,
     voice:{render(_,text){spoken.push(text);return wav},close(){}},api:{used:0}});
   t.after(()=>n.close());

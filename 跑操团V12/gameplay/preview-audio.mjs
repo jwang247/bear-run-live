@@ -3,7 +3,7 @@ import {Dialogue} from '../dialogue.mjs';
 
 // The preview has an opt-in local destination, no recorder and no second clock.
 // Only fetch a spoken line while its exact scene and sequence are still visible.
-const scene=s=>s.round+':'+(s.lobby?(s.trackOnly?'start':'lobby:'+s.lobby.activity?.serial):
+const scene=s=>s.round+':'+(s.lobby?'start':
   s.photoUntil>s.now?'photo':s.phase??'race');
 export function previewAudio(button,onListening=()=>{}) {
   let latest=null,session=null;
@@ -35,10 +35,9 @@ export function previewAudio(button,onListening=()=>{}) {
   }
   function offer(trial,entry){
     if(!entry.buffer||entry.offered||!current(trial,entry))return;
-    const audio=trial.audio,dialogue=audio.dialogue;
-    // A prerecorded count can end between snapshots. Keep the decoded clip
-    // until the count ends, but never carry it into a later sentence or scene.
-    if(dialogue.liveBusy||trial.ctx.currentTime<audio.voiceUntil+.08)return;
+    // Keep a decoded reply only while its original scene and sequence are current.
+    const dialogue=trial.audio.dialogue;
+    if(dialogue.liveBusy)return;
     entry.offered=dialogue.offerLive({...latest.commentary,buffer:entry.buffer});
   }
   async function receive(trial,entry){
@@ -111,20 +110,10 @@ export function previewAudio(button,onListening=()=>{}) {
       // A Blob-backed player avoids retaining 13 minutes of stereo PCM while
       // auditioning. Use the recorder's decoder if media elements are absent.
       const recording=typeof Audio!=='function'||typeof ctx.createMediaElementSource!=='function';
-      async function clip(url){
-        const response=await fetch(url,{signal:trial.abort.signal,mode:'same-origin',redirect:'error'});
-        if(!response.ok)throw new Error('missing clip');
-        return ctx.decodeAudioData(await response.arrayBuffer());
-      }
-      const hosted=!!latest?.hosted;
-      const [lines,missing]=await Promise.all([
-        hosted?null:clip('/dialogue.wav'),
-        audio.load({recording,signal:trial.abort.signal,hosted}),
-      ]);
+      await audio.load({recording,signal:trial.abort.signal});
       if(session!==trial)return;
       if(!latest?.source?.preview||button.hidden){stop();return}
-      if(missing.some(key=>key!=='music'))throw new Error('missing voice');
-      audio.dialogue=new Dialogue(audio,lines);
+      audio.dialogue=new Dialogue(audio);
       const musicError=()=>{if(session===trial)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
       audio.onMusicError=musicError;
       trial.ready=true;

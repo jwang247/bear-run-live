@@ -53,7 +53,7 @@ function Update-Game {
 try {
     if ($Action -eq 'Update') { Update-Game; exit 0 }
     & (Join-Path $PSScriptRoot 'restore-runtime.ps1')
-    foreach ($file in @($node, (Join-Path $game 'StudioPanel-v8.exe'), (Join-Path $game 'StudioLikes.exe'))) {
+    foreach ($file in @($node, (Join-Path $game 'StudioPanel-v8.exe'))) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "缺少文件 $file" }
     }
     Set-Location -LiteralPath $game

@@ -1,36 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {gifts,giftRule,giftImages,giftForQuestion} from './gameplay/gifts.mjs';
 import {track} from './gameplay/field.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {ROUND,PHOTO,LAP} from './gameplay/game.mjs';
 import {venues} from './gameplay/venues.mjs';
 import {createStage} from './stage-feed.mjs';
 
-test('Every venue supports both tracks. Exactly one draw at departure, stable through photo and reconnect.',()=>{
-  for(const v of venues){
-    const samples=[0,.4999,.5,.9999,.15,.71],sequence=['oval','oval','square','square','oval','square'];
-    let n=0;
-    const g=new LobbyGame({random:()=>samples[n++],demo:false,preview:true,carryPlayers:false});
-    for(const [i,expected] of sequence.entries()){
-      assert.equal(g.snapshot().trackShape,null);
+test('All eight courses stay fixed through warmup, running and the photo. Next round skips the previous venue.',()=>{
+  for(const [i,v] of venues.entries()){
+    for(const shape of ['oval','square']){
+      const samples=[i/venues.length,shape==='oval'?.4999:.5,0,.8];
+      let n=0;
+      const g=new LobbyGame({random:()=>samples[n++],preview:true});
+      g.tick(180);
       assert.equal(g.phase,'lobby');
-      g.voteVenue('A',v.key);
-      if(i%2)g.tick(180);
-      else g.observeTotal(2000,g.round,'preview');
       assert.equal(g.venue,v.key);
-      assert.equal(g.roomInfo().trackShape,expected);
-      assert.equal(g.snapshot().trackShape,expected);
-      assert.equal(n,i+1);
+      assert.equal(g.roomInfo().trackShape,shape);
+      assert.equal(g.depart('host').ok,true);
+      assert.equal(n,2);
       g.tick(LAP);
       assert.ok(Math.abs(g.distance-1)<1e-6);
       g.dispatch({type:'weather',value:'rain'});
       g.tick(ROUND-LAP);
       assert.equal(g.phase,'photo');
-      assert.equal(g.snapshot().album.trackShape,expected);
+      assert.equal(g.snapshot().album.trackShape,shape);
       assert.equal(g.snapshot().album.venue,v.key);
-      assert.equal(n,i+1);
+      assert.equal(n,2);
       g.tick(PHOTO);
-      assert.equal(g.trackShape,null);
+      assert.equal(n,4);
+      assert.notEqual(g.venue,v.key);
+      assert.equal(g.trackShape,'square');
     }
   }
 });
@@ -83,9 +83,24 @@ test('Preview serves the module graph and cannot output a live stream',async()=>
       }
     }
     await walk(base+'/');
-    for(const f of ['paint','preview-audio','background','sound','activity-board','room-rides','field','winter-art','summer-art','venue-board','venues'])
+    assert.ok(visited.has(base+'/gifts.mjs'));
+    assert.equal(new Set(gifts.map(rule=>rule.icon)).size,12);
+    for(const rule of gifts){
+      assert.equal(giftRule(rule.gift),rule);
+      assert.equal(giftForQuestion(rule.question),rule);
+      const path=giftImages[rule.icon];
+      const response=await fetch(base+'/'+path);
+      assert.ok(response.ok,path);
+      assert.match(response.headers.get('content-type'),/^image\//);
+      assert.ok((await response.arrayBuffer()).byteLength>0);
+    }
+    for(const f of ['paint','preview-audio','background','sound','host-display','dialogue','field','winter-art','summer-art','venues'])
       assert.ok(visited.has(base+'/'+f+'.mjs'),f);
-    assert.equal(visited.has(base+'/venue-music.mjs'),false);
+    for(const path of ['room.mjs','activity-board.mjs','room-rides.mjs','venue-board.mjs',
+      'venue-music.mjs','dialogue-lines.mjs','dialogue.wav','audio/yi.wav']){
+      assert.equal(visited.has(base+'/'+path),false);
+      assert.equal((await fetch(base+'/'+path)).status,404,path);
+    }
     for(const p of ['stage.flv','event','source','frame','stop','scene'])assert.equal((await fetch(base+'/'+p)).status,403);
     const s=await (await fetch(base+'/status')).json();
     assert.equal(s.encoder,null);assert.equal(s.commentary.used,0);assert.equal(s.preview,true);

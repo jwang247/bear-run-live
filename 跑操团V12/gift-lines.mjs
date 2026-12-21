@@ -1,3 +1,4 @@
+import {giftRule} from './gameplay/gifts.mjs';
 import {canonicalGift, cleanNickname, MAX_NICKNAME_LENGTH} from './gameplay/game.mjs';
 
 // Describe only the action the game accepted. A splash or a banana peel need
@@ -184,17 +185,10 @@ function thanksLine({display,voice},gift,action,wording){
 }
 
 const greetings=[
-  n=>'欢迎'+n+'来客厅玩！',
-  n=>n+'，欢迎来小熊的客厅！',
-  n=>'嗨，'+n+'！欢迎来客厅坐坐。',
-  n=>'欢迎'+n+'，客厅里见到你真好！',
-  n=>'你好呀，'+n+'！欢迎来客厅。',
-  n=>'欢迎'+n+'来客厅，隔空击个掌！',
-  n=>'小熊在客厅欢迎'+n+'！',
-  n=>n+'，欢迎来客厅和我们打招呼！',
+  n=>'欢迎'+n+'来跑操团！',n=>n+'，你好呀，一起看小熊跑步吧！',
+  n=>'嗨，'+n+'，咱们在操场见面啦！',n=>'你好，'+n+'！跟着鼓点打个招呼吧！',
 ];
-const departures=['出发时生效！','出发时生效，记好啦！','好啦，出发时生效！','已经登记，出发时生效！',
-  '出发时生效，跑道见！','准备好啦，出发时生效！','出发时生效，操场见！','记下啦，出发时生效！'];
+export const GREET_VARIANTS=greetings.length;
 const roomCheckIn=['爱心打卡成功！','打卡收到啦！','老队友，打卡啦！','小熊帮你记好打卡啦！',
   '又一次爱心打卡！','打卡记好，操场见！','打卡成功，击个掌！','爱心打卡，集合啦！'];
 
@@ -204,11 +198,21 @@ export function lobbyLine({name,gift,returning,greet}={},variant=0){
   const i=variantIndex(variant);
   if(greet===true){
     const {display,voice}=publicName(name);
-    return {text:greetings[i](display),spoken:greetings[i](voice)};
+    const greetLine=greetings[i%GREET_VARIANTS];
+    return {text:greetLine(display),spoken:greetLine(voice)};
   }
   gift=canonicalGift(gift);
   if(!lines.has(gift))return null;
-  const action=gift==='小心心'?(returning?roomCheckIn:lines.get(gift))[i]:
-    returning===false?'欢迎入队，出发时生效！':departures[i];
-  return thanksLine(publicName(name),gift,action,i);
+  if(gift==='小心心'){
+    const action=(returning?roomCheckIn:lines.get(gift))[i];
+    return thanksLine(publicName(name),gift,action,i);
+  }
+  const {display,voice}=publicName(name);
+  const {position}=giftRule(gift);
+  const detail=position?'位置可以被接替。':'动作冲突时以后一个为准。';
+  const receipt='，'+gift+'已登记，';
+  const hint=Math.max(display.length,voice.length)+receipt.length+detail.length<=48
+    ? detail : position?'位置可接替。':'冲突时后者优先。';
+  const line=who=>who+receipt+hint;
+  return {text:line(display),spoken:line(voice)};
 }

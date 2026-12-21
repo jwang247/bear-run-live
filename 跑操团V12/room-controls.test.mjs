@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStage} from './stage-feed.mjs';
-import {RunAudio} from './gameplay/sound.mjs';
+import {JUMP_SECONDS} from './gameplay/game.mjs';
 import {LobbyGame} from './lobby.mjs';
 
 for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和模拟点赞 · '+preview,async()=>{
@@ -15,8 +15,7 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
       return {status:r.status,data:await r.json()};
     };
     assert.equal(g.trackOnly,true);
-    assert.equal(g.lobby.activity,null);
-    assert.equal(g.riders,null);
+    assert.equal(g.phase,'lobby');
     assert.equal((await send('switch','balloon',1,'https://example.com')).status,403);
     for(const [kind,value] of [['switch','balloon'],['switch','hide'],['switch','pillow'],['play','rescue'],['play','yi'],['total',7000],['like'],['beach']]){
       assert.equal((await send(kind,value)).status,409);
@@ -24,7 +23,7 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
     const status=await (await fetch(uri+'/status')).json();
     assert.equal(status.commentary.used,0);assert.equal(status.encoder,null);
     assert.equal(status.room.trackOnly,true);
-    assert.equal(g.snapshot().lobby.activity,null);
+    assert.deepEqual(Object.keys(g.snapshot().lobby).sort(),['hop','time']);
     assert.equal(g.players.length,0);
     assert.equal((await send('signup')).status,409);
     assert.equal(g.players.length,0);
@@ -34,17 +33,19 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
   }finally{await stage.stop();}
 });
 
-test('Paused jump ignored. Sound effects cross each impact once and never replay on fresh snapshots.',()=>{
-  const g=new LobbyGame({preview:true,demo:false});
-  g.paused=true;assert.equal(g.jumpOnce().ignored,'jump_unavailable');g.paused=false;
-  const r=g.lobby,calls=[];
-  const audio={play(...args){calls.push(args);}};
-  const step=()=>RunAudio.prototype.roomEffects.call(audio,r,r.time+.02);
-  g.activities.start(r,0,'pillow');step();calls.length=0;g.tick(.05);
-  g.dispatch({type:'chat',name:'小熊',text:'一二'});step();step();
-  assert.equal(calls.filter(c=>c[1]==='shaker').length,1);
-  g.tick(.45);step();step();
-  assert.equal(calls.filter(c=>c[1]==='bonk').length,1);
-  g.tick(.55);step();
-  assert.equal(calls.filter(c=>c[1]==='bonk').length,1);
+test('候跑时暂停不响应热身跳，落地前不重复触发，等教练发令才开始计时',()=>{
+  const g=new LobbyGame({preview:true});
+  g.host.control('pause');
+  assert.equal(g.jumpOnce().ignored,'jump_unavailable');
+  assert.equal(g.lobby.hop,null);
+  g.host.open();
+  assert.equal(g.jumpOnce().ok,true);
+  const first=g.lobby.hop;
+  g.tick(JUMP_SECONDS/2);
+  assert.equal(g.jumpOnce().ignored,'jump_busy');
+  assert.equal(g.lobby.hop,first);
+  g.tick(JUMP_SECONDS/2);
+  assert.equal(g.lobby.hop,null);
+  assert.equal(g.elapsed,0);
+  assert.equal(g.phase,'lobby');
 });

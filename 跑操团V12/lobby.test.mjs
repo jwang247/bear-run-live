@@ -2,81 +2,101 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
 import {createStage} from './stage-feed.mjs';
-import {parseRow} from './panel-events.mjs';
-import {ROUND,PHOTO} from './gameplay/game.mjs';
+import {parseRow,tracker} from './panel-events.mjs';
+import {ROUND,PHOTO,JUMP_SECONDS} from './gameplay/game.mjs';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
-import {likeSampler} from './studio-likes.mjs';
 
-function boot(){
-  const api=createInteractions(()=>0,null,()=>{}),g=api.game;
+const row=(name,text,key)=>({area:'chat',structured:true,key,parts:['等级 8',name,'：',...text]});
+function boot(offerChat){
+  const api=createInteractions(()=>0,null,()=>{},true,offerChat),g=api.game;
   api.heartbeatUpdate({connected:true});
   let seq=0;
-  const chat=(name,text,id=++seq)=>api.event({...parseRow({area:'chat',parts:[name+'：',text]},{conversation:true}),id}).body;
+  const chat=(name,text,id=++seq)=>api.event({...parseRow(row(name,text),{conversation:true,singleChat:true}),id}).body;
   const gift=(name,gift,id=++seq)=>api.event({type:'gift',name,gift,id}).body;
   return {api,g,chat,gift};
 }
-test('Likes count from the first exact total, not the live session history',()=>{
-  const {g,chat}=boot();
-  for(const msg of ['出发','跑操','去跑操','点赞','为主播点赞了','加入'])chat('小熊',msg);
-  g.tick(21);assert.equal(g.phase,'lobby');assert.equal(g.lobby.likes,0);
-  for(const bad of [null,NaN,-1,'3.9万','2000',0.5,Infinity])assert.equal(g.observeTotal(bad,1).ok,false);
-  assert.equal(g.observeTotal(45000,1).likes,0);
-  assert.equal(g.observeTotal(46999,1).likes,1999);
-  assert.equal(g.observeTotal(46999,1).likes,1999);
-  assert.equal(g.observeTotal(1200,1).ok,false);
-  assert.equal(g.observeTotal(47000,1).started,true);assert.equal(g.phase,'race');
-  assert.equal(g.observeTotal(55555,1).ok,false);
-  g.tick(ROUND+PHOTO);assert.equal(g.phase,'lobby');assert.equal(g.lobby.likes,0);
-  assert.equal(g.observeTotal(80000,1).ok,false);
-  assert.equal(g.observeTotal(81000,2).likes,0);
-  assert.equal(g.observeTotal(83125,2).started,true);assert.equal(g.round,2);
-});
-test('Timer is independent of reading and heartbeat. Photo admissions persist and old runners clear.',()=>{
-  const {g,api,gift}=boot();
-  api.heartbeatUpdate({connected:false});
-  g.tick(179.99);assert.equal(g.phase,'lobby');assert.equal(g.now,0);
-  g.tick(.01);assert.equal(g.phase,'race');assert.equal(g.elapsed,0);
-  assert.equal(g.observeTotal(99999,1).ok,false);
-  api.heartbeatUpdate({connected:true});
-  gift('小熊丁','小心心');
-  g.tick(299.99);assert.equal(g.phase,'race');
-  g.tick(.01);assert.equal(g.phase,'photo');
-  gift('小熊戊','小心心');
-  g.tick(PHOTO);assert.equal(g.phase,'lobby');assert.equal(g.lobby.time,0);
+test('Only the host starts each race. The chosen track persists through the photo and reservations cross rounds.',()=>{
+  const {g,api,gift,chat}=boot();
+  const {venue,trackShape}=g;
+  assert.equal(chat('小熊','海边').intent,'venueHelp');
+  assert.equal(chat('小熊','我选圣诞').intent,'venueHelp');
+  for(const reason of ['likes','time'])assert.equal(g.depart(reason).reason,'host_required');
+  g.tick(3600);
+  assert.deepEqual(api.summary().room,{phase:'lobby',round:1,trackOnly:true,venue,trackShape});
+  assert.equal(g.now,0);
+  assert.equal(g.host.control('depart').ok,true);
+  assert.equal(g.phase,'race');
+  assert.equal(g.venue,venue);
+  assert.equal(g.trackShape,trackShape);
+  assert.equal(gift('小熊丁','小心心').action.queued,false);
+  g.tick(ROUND);
+  assert.equal(g.phase,'photo');
+  assert.equal(g.album.venue,venue);
+  assert.equal(g.album.trackShape,trackShape);
+  assert.equal(gift('小熊戊','小心心').action.queued,true);
+  g.tick(PHOTO+999);
+  assert.equal(g.phase,'lobby');
+  assert.equal(g.lobby.time,0);
+  assert.notEqual(g.venue,venue);
+  assert.equal(api.summary().waiting,0);
   assert.deepEqual(g.players.map(p=>p.name),['小熊戊']);
-  g.observeTotal(9000,2);g.observeTotal(10999,2);
-  g.tick(179.99);assert.equal(g.phase,'lobby');
-  g.tick(.01);assert.equal(g.phase,'race');assert.equal(g.round,2);
+  g.tick(1800);
+  assert.equal(g.phase,'lobby');
+  assert.equal(g.host.control('depart').ok,true);
+  assert.equal(g.phase,'race');
+  assert.equal(g.round,2);
 });
-test('Sampling is independent, drops stale callbacks, and does not count periods with no output',async()=>{
-  const {g}=boot();let finish;
-  const poll=likeSampler(g,()=>new Promise(resolve=>{finish=resolve;}));
-  async function sample(now,total){
-    const work=poll.update(true,now);await Promise.resolve();finish(total);await work;
-  }
-  await sample(0,90000);await sample(2500,91001);assert.equal(g.lobby.likes,1001);
-  const late=poll.update(true,5000);await Promise.resolve();poll.update(false,5010);
-  finish(999999);await late;assert.equal(g.lobby.likes,1001);
-  await sample(5011,120000);assert.equal(g.lobby.likes,1001);await sample(7511,120998);assert.equal(g.lobby.likes,1999);
-  await sample(10000,120999);assert.equal(g.phase,'race');poll.close();
-});
-test('Timed gifts in the lobby are preserved, including after a long wait.',()=>{
-  const {chat,g,gift}=boot();
-  gift('乐乐','墨镜','sx');g.tick(153);gift('团团','闪耀星辰');g.tick(7);
-  assert.equal(g.now,0);assert.equal(g.phase,'lobby');chat('小熊','去跑操');g.tick(20);
+test('Timed gifts last for their full duration after a long wait at the start line.',()=>{
+  const {g,gift}=boot();
+  gift('乐乐','墨镜','sx');g.tick(153);gift('团团','闪耀星辰');g.tick(1800);
+  assert.equal(g.now,0);assert.equal(g.phase,'lobby');
+  assert.equal(g.host.control('depart').ok,true);
   assert.equal(g.phase,'race');assert.equal(g.players.length,2);
   assert.equal(g.effects.find(e=>e.kind==='emperor').until-g.now,60);
   assert.equal(g.effects.find(e=>e.kind==='tycoon').until-g.now,60);
   assert.equal(gift('乐乐','墨镜','sx').ignored,'duplicate');
   g.tick(60);assert.equal(g.effects.filter(e=>['tycoon','emperor'].includes(e.kind)).length,0);
 });
-test('Busy jumps do not queue. Disconnected commands cannot trigger a start.',()=>{
+test('Busy jumps do not queue, replay after landing or run when disconnected.',()=>{
   const {chat,g,api}=boot();
-  chat('小白','小熊跳一下');assert.ok(g.lobby.hop);
-  assert.equal(chat('小黑','小熊跳一下').ignored,'jump_busy');g.tick(2);assert.equal(g.lobby.hop,null);
-  api.heartbeatUpdate({connected:false});assert.equal(chat('小白','出发').ok,false);
-  assert.equal(g.lobby.likes,0);
+  chat('小白','小熊跳一下');const hop=g.lobby.hop;assert.ok(hop);
+  for(let id=10;id<45;id++)assert.equal(chat('小黑','一二一',id).ignored,'jump_busy');
+  assert.equal(g.lobby.hop,hop);
+  g.tick(JUMP_SECONDS);assert.equal(g.lobby.hop,null);
+  assert.equal(chat('小黑','一二一',10).ignored,'duplicate');
+  api.heartbeatUpdate({connected:false});assert.equal(chat('小白','一二一').error,'source_offline');
+  assert.equal(g.lobby.hop,null);
+});
+test('A panel rescan or reconnect cannot replay a previous warm-up jump.',()=>{
+  const {g,api}=boot(),scan=tracker({seed:'offline-fixture',conversation:true});
+  const old=row('旧消息','一二一','time:10:05:00:1');
+  const input=row('小叶','小熊跳一下','time:10:05:01:2');
+  assert.deepEqual(scan.tick([old],10),[]);
+  const events=scan.tick([old,input],20);
+  assert.equal(events.length,1);
+  assert.ok(api.event(events[0]).body.ok);assert.ok(g.lobby.hop);
+  g.tick(JUMP_SECONDS);
+  assert.deepEqual(scan.tick([{...input,key:'time:10:05:01:1'}],30),[]);
+  scan.reset();
+  assert.deepEqual(scan.tick([old,input],40),[]);
+  assert.equal(g.lobby.hop,null);
+});
+test('Retired commands stay local in both warm-up and race, even with single-message chat enabled.',()=>{
+  let offered=0;
+  const {g,chat}=boot(()=>{offered++;return true;});
+  for(const phase of ['lobby','race']){
+    if(phase==='race')assert.equal(g.host.control('depart').ok,true);
+    for(const word of ['救布布','再飞高点','窗帘','沙发','纸箱','一二','布布']){
+      assert.equal(chat('小叶',word,phase+word).ignored,'retired_command',word);
+      assert.equal(chat('小叶',word,phase+word).ignored,'duplicate');
+    }
+    assert.equal(g.phase,phase);
+    assert.equal(g.players.length,0);
+    assert.equal(offered,0);
+  }
+  assert.equal(chat('小叶','今天路上看到小猫了').intent,'singleChat');
+  assert.equal(offered,1);
 });
 test('No simulation on the live desk or streaming on the preview. Exercise both routes.',async()=>{
   for(const preview of [true,false]){
@@ -102,7 +122,7 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         assert.equal(stage.interactions.game.phase,'race');
         assert.equal((await cmd('photo','race')).status,200);
         stage.interactions.game.tick(8);
-        assert.equal(stage.interactions.game.lobby.activity,null);
+        assert.equal(stage.interactions.game.lobby.activity,undefined);
         assert.equal((await cmd('like','lobby',2)).status,409);
         assert.equal((await cmd('signup','lobby',2)).status,409);
         assert.equal((await cmd('heart','lobby',2)).status,200);
@@ -112,8 +132,11 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         for(const k of ['signup','hello','heart','jump','call','start','photo','like','total'])assert.equal((await cmd(k)).status,409);
         assert.equal(stage.interactions.game.players.length,0);
       }
-      for(const url of ['/','/room-art.mjs','/room.mjs','/paint.mjs','/sound.mjs','/gifts/heart.svg']){
+      for(const url of ['/','/host-display.mjs','/venues.mjs','/paint.mjs','/sound.mjs','/gifts/heart.svg']){
         const resp=await fetch(origin+url);assert.equal(resp.status,200,url);await resp.arrayBuffer();
+      }
+      for(const url of ['/room.mjs','/room-art.mjs','/activities.mjs']){
+        const resp=await fetch(origin+url);assert.equal(resp.status,404,url);await resp.arrayBuffer();
       }
     }finally{await stage.stop();}
   }

@@ -5,7 +5,7 @@ import {createInteractions} from './events.mjs';
 import {parseRow} from './panel-events.mjs';
 import {createStage} from './stage-feed.mjs';
 import {ROUND,PHOTO,LAP,JUMP_SECONDS,gifts} from './gameplay/game.mjs';
-import {resolveVenue} from './gameplay/venues.mjs';
+import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
 // Literal fixtures exercise the actual viewer vocabulary, independently of the UI.
 const courses=[
@@ -14,12 +14,10 @@ const courses=[
   ['beach','海边','海边操场','sun'],
   ['snow','雪地','雪地操场','snow'],
 ];
-const none={tulip:0,xmas:0,beach:0,snow:0};
 const clearSkyVotes={sun:0,rain:0,snow:0};
 function boot(){
   let seq=0;
-  const cues=[];
-  const api=createInteractions(()=>0,null,cue=>cues.push(cue));
+  const api=createInteractions(()=>0,null,undefined,true);
   const g=api.game;
   api.heartbeatUpdate({connected:true});
   function send(area,parts,extra={}){
@@ -31,74 +29,29 @@ function boot(){
   }
   const chat=(name,text,extra)=>send('chat',[name+'：',text],extra);
   const gift=(name,label,extra)=>send('gift',[name,'送出了',label,'×1'],extra);
-  return {api,g,cues,send,chat,gift};
+  return {api,g,chat,gift};
 }
 
 for(const [key,short,name,sky] of courses){
-  test('选场 · '+name+' 全名和短名都能投票，截止后锁定直到合照',()=>{
-    const {g,chat,send,api}=boot();
-    assert.equal(chat('甲',short).venue,key);
-    assert.equal(send('chat',['乙：',name.slice(0,2),name.slice(2)]).venue,key);
-    assert.deepEqual(g.roomInfo().venueVotes,{...none,[key]:2});
-    assert.deepEqual(api.votes(),clearSkyVotes);
-    assert.equal(g.lobby.likes,0);
+  test(name+' · 场地名只查规则，不改场地或生成投票',()=>{
+    const {g,chat,api}=boot();
+    const original=g.venue;
+    assert.equal(venueFor(key).sky,sky);
+    for(const label of [short,name,'投给'+short]){
+      chat('甲',label);
+      assert.equal(g.venue,original);
+      assert.equal(g.roomInfo().venueVotes,undefined);
+      assert.deepEqual(api.votes(),clearSkyVotes);
+    }
     assert.equal(g.players.length,0);
-    g.tick(179.99);
+    g.tick(180);
     assert.equal(g.phase,'lobby');
-    g.tick(.01);
-    assert.equal(g.phase,'race');
-    assert.deepEqual(g.venueResult,{venue:key,total:2,count:2,reason:'vote'});
-    assert.equal(g.weather,sky);
-    assert.equal(chat('丙','雪地').ignored,'vote_unavailable');
-    assert.equal(g.venue,key);
-    g.tick(ROUND);
-    assert.equal(g.album.venue,key);
-    assert.equal(g.album.weather,sky);
-    assert.equal(chat('甲','海边').ignored,'vote_unavailable');
-    g.tick(PHOTO);
-    assert.equal(g.phase,'lobby');
-    assert.deepEqual(g.roomInfo().venueVotes,none);
-    assert.equal(g.roomInfo().venueResult,null);
-    assert.equal(chat('甲',short).changed,false);
+    assert.ok(g.depart('host').ok);
+    assert.equal(g.venue,original);
   });
 }
 
-test('同一人仅保留最后一票，重放旧消息不会改票，页面只公开汇总',()=>{
-  const {g,api,chat,cues}=boot();
-  const first={uid:'private-user-A',id:'private-event-A'};
-  const name='私有昵称甲';
-  assert.equal(chat(name,'郁金香',first).changed,false);
-  assert.equal(chat('改名甲','郁金香校园',{uid:first.uid}).ignored,'already_voted');
-  assert.equal(chat('改名甲','海边',{uid:first.uid}).changed,true);
-  assert.equal(chat(name,'郁金香',first).ignored,'duplicate');
-  assert.equal(chat(name,'圣诞',{uid:'private-user-B'}).changed,false);
-  chat('私有昵称乙','海边操场');
-  assert.equal(chat('私有昵称乙','海边').ignored,'already_voted');
-  assert.equal(cues.filter(c=>c.topic==='venueVote').length,4);
-  assert.deepEqual(api.summary().room.venueVotes,{...none,beach:2,xmas:1});
-  const snap=g.snapshot();
-  const riders=snap.lobby.riders;
-  assert.ok(riders.some(r=>r.name==='私有昵称甲'));
-  assert.doesNotMatch(JSON.stringify(riders),/private-|observer:|uid|venue|vote/i);
-  delete snap.lobby.riders;
-  for(const payload of [snap,api.summary(),g.roomInfo()]){
-    assert.doesNotMatch(JSON.stringify(payload),/私有昵称|改名甲|private-|observer:|venueVoters/);
-  }
-  g.snapshot().lobby.venueVotes.beach=99;
-  g.roomInfo().venueVotes.beach=42;
-  assert.equal(g.observeTotal(87000,1).likes,0);
-  assert.equal(g.observeTotal(88999,1).likes,1999);
-  assert.equal(g.phase,'lobby');
-  assert.equal(g.observeTotal(89000,1).started,true);
-  assert.deepEqual(g.venueResult,{venue:'beach',count:2,total:3,reason:'vote'});
-  assert.equal(g.roomInfo().venueVotes,null);
-  assert.equal(g.venueVoters.size,0);
-  g.tick(ROUND+PHOTO);
-  assert.equal(chat(name,'郁金香',first).ignored,'duplicate');
-  assert.deepEqual(g.roomInfo().venueVotes,none);
-});
-
-test('无票首次四等分，之后排除上次场地并三等分，边界只取一次随机数',()=>{
+test('首次四等分，之后排除上次场地并三等分，边界只取一次随机数',()=>{
   const keys=courses.map(([key])=>key);
   for(const last of [undefined,...keys]){
     const choices=keys.filter(key=>key!==last);
@@ -106,73 +59,28 @@ test('无票首次四等分，之后排除上次场地并三等分，边界只�
       // Both ends of each half-open interval, including 0 and just below 1.
       for(const draw of [i/choices.length,(i+1)/choices.length-Number.EPSILON]){
         let calls=0;
-        const selected=resolveVenue(none,last,()=>{calls++;return draw});
+        const selected=nextVenue(last,()=>{calls++;return draw});
         assert.equal(calls,1);
-        assert.deepEqual(selected,{venue,count:0,total:0,reason:'random'});
+        assert.equal(selected,venue);
       }
     }
   }
 });
 
-test('无票连续多轮不重复，上一轮的观众票选结果也必须排除',()=>{
-  for(const [winner,word] of courses){
-    const {g,chat}=boot();
-    let draws=[.15]; // The voted race only draws a track shape.
-    g.random=()=>{assert.ok(draws.length,'unexpected extra random draw');return draws.shift()};
-    chat('投票员',word);
-    g.tick(180);
-    assert.equal(g.venue,winner);
-    assert.equal(draws.length,0);
-    let last=winner;
-    for(let i=0;i<24;i++){
-      g.tick(ROUND+PHOTO);
-      const pool=courses.map(([key])=>key).filter(key=>key!==last);
-      const index=i%3;
-      draws=[(index+.5)/3,i%2?.95:.05];
-      g.tick(180);
-      assert.equal(draws.length,0);
-      assert.equal(g.venue,pool[index]);
-      assert.notEqual(g.venue,last);
-      assert.equal(g.venueResult.reason,'random');
-      last=g.venue;
-    }
-  }
-});
-
-test('带票并列只在最高票中顺序轮换，单独高票可以连选，无需抽签',()=>{
-  const {g,chat}=boot();
-  let draws=0;
-  g.random=()=>{draws++;return .2};
-  function round(names,expect,reason){
-    names.forEach((name,i)=>chat('投票员'+i,name));
-    draws=0;
-    g.tick(180);
-    assert.equal(draws,1,'only the track shape should be random');
-    assert.equal(g.venue,expect);
-    assert.equal(g.venueResult.reason,reason);
-    assert.equal(g.venueResult.total,names.length);
-    g.tick(ROUND+PHOTO);
-  }
-  round(['郁金香'],'tulip','vote');
-  const two=['郁金香','雪地','海边','郁金香','雪地'];
-  round(two,'snow','tie');
-  round(two,'tulip','tie');
-  round(['郁金香','郁金香校园','圣诞'],'tulip','vote');
-});
-
 test('天气票和选场互不串用，三人同选后清票，断线与合影均重置',()=>{
   const {g,api,chat}=boot();
-  assert.equal(chat('甲','下雪').ignored,'race_only');
-  assert.deepEqual(g.roomInfo().venueVotes,none);
+  assert.equal(chat('甲','下雪').intent,'snow');
+  assert.deepEqual(api.votes(),clearSkyVotes);
+  const sky=venueFor(g.venue).sky;
   chat('甲','雪地');
-  g.tick(180);
-  assert.equal(g.weather,'snow');
+  assert.ok(g.depart('host').ok);
+  assert.equal(g.weather,sky);
   assert.equal(chat('甲','下雨').intent,'rain');
   assert.equal(chat('甲','晴天').ignored,'already_voted');
   chat('丙','晴天');
   chat('乙','下雨');
   assert.deepEqual(api.votes(),{sun:1,rain:2,snow:0});
-  assert.equal(g.weather,'snow');
+  assert.equal(g.weather,sky);
   chat('丁','下雨');
   assert.equal(g.weather,'rain');
   assert.equal(g.weatherPicks,1);
@@ -180,7 +88,7 @@ test('天气票和选场互不串用，三人同选后清票，断线与合影�
   chat('甲','晴天');
   api.heartbeatUpdate({connected:false});
   assert.deepEqual(api.votes(),clearSkyVotes);
-  assert.equal(g.weather,'snow');
+  assert.equal(g.weather,sky);
   api.heartbeatUpdate({connected:true});
   for(const who of ['甲','乙','丙'])chat(who,'晴天');
   assert.equal(g.weather,'sun');
@@ -193,8 +101,8 @@ test('天气票和选场互不串用，三人同选后清票，断线与合影�
   g.tick(PHOTO);
   assert.equal(g.weatherPicks,0);
   chat('甲','海边');
-  g.tick(180);
-  assert.equal(g.weather,'sun');
+  assert.ok(g.depart('host').ok);
+  assert.equal(g.weather,venueFor(g.venue).sky);
   assert.deepEqual(api.votes(),clearSkyVotes);
 });
 
@@ -236,7 +144,7 @@ test('礼物清单与十二种效果断言逐个对应',()=>{
   assert.equal(gifts.length,12);
 });
 for(const [label,check] of Object.entries(effects)){
-  test('礼物面板 → 客厅保留效果 → 开跑生效 · '+label,()=>{
+  test('礼物面板 → 起跑线保留效果 → 开跑生效 · '+label,()=>{
     const {g,api,gift}=boot();
     if(['玫瑰','爱你呦'].includes(label))gift('同伴','小心心');
     if(label==='大啤酒')gift('甜筒','小心心');
@@ -247,7 +155,7 @@ for(const [label,check] of Object.entries(effects)){
     g.tick(179);
     assert.equal(g.phase,'lobby');
     assert.equal(g.now,0);
-    g.tick(1);
+    assert.ok(g.depart('host').ok);
     const p=g.players.find(q=>q.name==='甜筒');
     assert.ok(p);
     const find=kind=>g.effects.find(e=>e.kind===kind&&e.id===p.id);
@@ -258,8 +166,8 @@ for(const [label,check] of Object.entries(effects)){
 test('跑操时关闭旧自动突发，弹幕“加速”和旧控制事件不能改变速度',()=>{
   const {g,chat,gift}=boot();
   gift('测试队员','小心心');
-  g.tick(180);
-  assert.equal(g.auto,false);
+  assert.ok(g.depart('host').ok);
+  assert.equal(g.snapshot().auto,false);
   assert.equal(g.dispatch({type:'auto',value:true}).ok,false);
   for(const value of ['sleep','freeze','speed','boost']){
     assert.equal(g.dispatch({type:'event',value}).ok,false);
@@ -267,17 +175,16 @@ test('跑操时关闭旧自动突发，弹幕“加速”和旧控制事件不�
   for(let sec=1;sec<ROUND;sec++){
     if(sec%10===1)chat('测试队员','加速');
     g.tick(1);
-    assert.equal(g.auto,false);
-    assert.equal(g.frozenUntil,0);
+    assert.equal(g.snapshot().auto,false);
     assert.deepEqual(g.effects,[]);
     assert.ok(Math.abs(g.distance-sec/LAP)<1e-8);
   }
 });
 
-test('客厅和跑道同时只跳一次，忙时弹幕不会排队或重新播放',()=>{
+test('起跑线和跑道同时只跳一次，忙时弹幕不会排队或重新播放',()=>{
   const {chat,g}=boot();
   for(const phase of ['lobby','race']){
-    if(phase==='race')g.tick(180);
+    if(phase==='race')assert.ok(g.depart('host').ok);
     const hop=()=>g.lobby?g.lobby.hop:g.jump;
     assert.ok(chat('甲','小熊跳一下').action);
     const first={...hop()};
@@ -299,7 +206,7 @@ for(const preview of [true,false]){
   test('/room · '+(preview?'试玩端直接显示操场，保留三人天气投票':'正式端拒绝全部选场和天气模拟按钮'),async()=>{
     // Ephemeral loopback fixture. No panel process, studio reader, model or encoder.
     const stage=createStage({preview,localPanel:!preview,clock:()=>0,
-      readLikes:async()=>null,commentaryOptions:{api:{used:0},voice:{close(){}}}});
+      commentaryOptions:{api:{used:0},voice:{close(){}}}});
     stage.server.listen(0,'127.0.0.1');
     await once(stage.server,'listening');
     try{

@@ -57,14 +57,6 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
                 "images": items.indices.filter { items[$0].image }]
     }
 }
-func exactLikes(_ label: String) -> Int? {
-    let prefix = #"(?:本场(?:累计)?点赞(?:次数|数|总数)?|累计点赞(?:次数|数)?|总点赞(?:次数|数)|点赞(?:次数|数|总数))"#
-    let count = #"(?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)"#
-    let text = label.replacingOccurrences(of: "：", with: ":").replacingOccurrences(of: "，", with: ",")
-    guard text.range(of: "^(?:" + prefix + #"\s*:?\s*"# + count + "次?|" + count + #"\s*次?\s*"# + prefix + ")$", options: .regularExpression) != nil,
-          let n = Int(text.filter { $0.isNumber }), n <= 9007199254740991 else { return nil }
-    return n
-}
 func validZones(_ gift: CGRect, _ chat: CGRect, _ win: CGRect) -> Bool {
     let width = max(chat.width, gift.width)
     return width >= 120 && width <= win.width * 0.48 && min(chat.width, gift.width) >= width * 0.8
@@ -93,25 +85,6 @@ final class Scan {
         }
         guard let children = attr(a,"AXChildren") as? [AX] else { return }
         for c in children where !truncated { walk(c,depth+1) }
-    }
-    func likes() -> Int? {
-        let live = ["结束直播","直播中","正在直播","下播","停止直播","关播"]
-        let data = ["实时数据","直播数据","本场数据","实时直播数据","数据概览","本场直播数据","核心数据","实时在线","累计观看"]
-        guard !truncated, !pieces.contains(where: { ["开始直播","未开播","已下播","直播已结束","直播复盘"].contains($0.text) }),
-              pieces.contains(where: { live.contains($0.text) }) else { return nil }
-        let panels = pieces.filter { $0.text == "互动消息" }
-        let metrics = pieces.filter { data.contains($0.text) }
-        var totals = Set<Int>()
-        for p in pieces where p.text.contains("点赞") && !p.image {
-            if panels.contains(where: { abs($0.box.midX - p.box.midX)<270 && p.box.minY >= $0.box.minY }) { continue }
-            guard metrics.contains(where: { abs($0.box.midX - p.box.midX)<440 && abs($0.box.midY - p.box.midY)<160 }) else { continue }
-            if let n = exactLikes(p.text) { totals.insert(n); continue }
-            for q in pieces where !q.image && (abs(q.box.midX-p.box.midX)<26 && abs(q.box.midY-p.box.midY)<46 ||
-                abs(q.box.midY-p.box.midY)<7 && abs(q.box.minX-p.box.maxX)<18) {
-                if let n = exactLikes(p.text+q.text) { totals.insert(n) }
-            }
-        }
-        return totals.count == 1 ? totals.first : nil
     }
 }
 // Learn the two rectangles only from distinct, labelled sections. Forget
@@ -167,7 +140,7 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
     learned = (pid,win,label.box,g,c)
     return ["connected":true,"rows":rows(scan.pieces,g,"gift") + rows(scan.pieces,c,"chat")]
 }
-func readPanel(_ likes: Bool) -> JSON {
+func readPanel() -> JSON {
     guard AXIsProcessTrusted() else { return ["connected":false,"reason":"permission"] }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
           !app.isHidden else { learned=nil; return ["connected":false,"reason":"window"] }
@@ -175,7 +148,7 @@ func readPanel(_ likes: Bool) -> JSON {
     AXUIElementSetMessagingTimeout(ax, 0.35)
     // Electron may expose only a top-level window until a trusted assistive
     // client requests its accessibility tree. This grants no system access.
-    if !likes && announced != app.processIdentifier {
+    if announced != app.processIdentifier {
         if AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
             announced = app.processIdentifier
         }
@@ -187,7 +160,6 @@ func readPanel(_ likes: Bool) -> JSON {
               (attr(window,"AXTitle") as? String ?? "").contains("直播伴侣") else { continue }
         let scan = Scan()
         scan.walk(window)
-        if likes { return ["total":scan.likes() as Any? ?? NSNull()] }
         return feeds(scan,rect,app.processIdentifier)
     }
     learned = nil
@@ -200,16 +172,9 @@ func emit(_ result: JSON) {
 }
 let args = CommandLine.arguments
 if args.contains("--self-test") {
-    precondition(exactLikes("本场累计点赞：1,234") == 1234 && exactLikes("点赞数 3万") == nil && exactLikes("小白：点赞数300") == nil)
     let w=CGRect(x:0,y:0,width:1200,height:800), g=CGRect(x:900,y:350,width:260,height:100), c=CGRect(x:900,y:460,width:260,height:255)
     func part(_ y: Int, _ text: String) -> Piece { Piece(box:CGRect(x:922,y:y,width:80,height:17),text:text,image:false) }
     let s=Scan()
-    s.pieces = [part(20,"在线观众"),part(60,"实时数据"),part(82,"点赞次数 762")]
-    precondition(s.likes() == nil)
-    s.pieces.append(part(112,"直播中"))
-    precondition(s.likes() == 762)
-    s.pieces.append(part(138,"点赞次数 763"))
-    precondition(s.likes() == nil)
     s.groups = [g,c]
     s.pieces = [part(314,"互动消息"),part(492,"A：送出墨镜")]
     precondition(feeds(s,w,1)["connected"] as? Bool == false)
@@ -245,14 +210,12 @@ if args.contains("--self-test") {
     s.groups=[g,c]
     s.pieces=[part(314,"互动消息"),part(492,"甲：送出小心心")] + [sender,verb,heart,fragment(1050,"gift-icon"),amount]
     precondition(feeds(s,w,5)["connected"] as? Bool == false)
-    print("Mac 消息分区与精确点赞解析自检通过（离线样例）。")
-} else if args.contains("--likes") {
-    emit(readPanel(true))
+    print("Mac 消息分区与礼物解析自检通过（离线样例）。")
 } else if args.count == 3, args[1] == "--pipe", let parent = Int32(args[2]) {
     while getppid() == parent {
         autoreleasepool {
             let start = ProcessInfo.processInfo.systemUptime
-            var result = readPanel(false)
+            var result = readPanel()
             let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
             if ms > 3500 { result = ["connected":false, "reason":"slow"] }
             result["readMs"] = ms

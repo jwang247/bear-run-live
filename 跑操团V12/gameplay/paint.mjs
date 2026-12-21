@@ -1,21 +1,21 @@
-import {ready,atStart,signUp,giftsActive,giftHeading,hostBanners,paceBallot,photoResult,waterCup} from './host-display.mjs';
-import {venueFor,venues} from './venues.mjs';
+import {giftImages} from './gifts.mjs';
+import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,paceBallot,photoResult,waterCup} from './host-display.mjs';
+import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
 import {flowerFlight,windColumn} from './spiral.mjs';
-import {drawAway,roomLines} from './room.mjs';
-import {phone,playSpace,mast,lobbyMeter,roomBackground,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
+import {phone,playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
-import {drawBadges,drawName,fitName,virtualStar} from './nametags.mjs';
+import {drawBadges,drawName,fitName} from './nametags.mjs';
 import {ROUND,LAP,JUMP_SECONDS,PACER_ROW,gifts,skies} from './game.mjs';
-import {field,clipScenery,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H,COMPANION_COUNT} from './field.mjs';
+import {field,clipScenery,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const icons={};
-for (const icon of [...gifts.map(g=>g.icon),'banana']) {
+for(const [icon,path] of Object.entries(giftImages)){
   const im=icons[icon]=new Image(128,128);
-  im.src=icon==='water'?'/gifts/water.png':'/gifts/'+(icon==='hug'?'lovehand':icon)+'.svg';
+  im.src='/'+path;
 }
 function icon(c,key,x,y,w) {
   const im=icons[key];
@@ -24,12 +24,11 @@ function icon(c,key,x,y,w) {
 export const clock=secs=>[Math.floor(Math.ceil(secs)/60),Math.ceil(secs)%60].map(v=>String(v).padStart(2,'0')).join(':');
 const forest='#193f2b';
 const midX=W/2;
-const teacherY=408;
+const teacherY=415;
 const rand=seeded(8283);
 const drops=Array.from({length:138},()=>({x:rand()*W,y:rand()*H,r:rand(),v:rand()+.55}));
 
-// Wall time must keep advancing even when the game clock stops. The venue,
-// lobby backdrop and group portrait are cached, so paint this after each.
+// Keep wall time independent of the cached scenery and the simulation clock.
 const beijing=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',hourCycle:'h23',numberingSystem:'latn',
   hour:'2-digit',minute:'2-digit',second:'2-digit'
@@ -44,7 +43,7 @@ export function clockInBeijing(ms=Date.now()){
   return wallText;
 }
 export function liveNotice(c,s,ms=Date.now()) {
-  mast(c,s,clockInBeijing(ms),!!s.album && s.photoUntil>s.now);
+  hostMast(c,s,clockInBeijing(ms));
 }
 
 function paw(c,x,y,size,color) {
@@ -61,15 +60,13 @@ export function header(c,s,progress,time) {
   drawBear(c,96,184,23,{pose:'stand',time,dir:-1});
   text(c,'一二布布跑操团',171,184,16.5,123,forest,900);
   text(c,'观众入队 '+s.players.length+' 人',299,184,13.7,110,forest,800);
+  box(c,386,181,84,23,11,v.ink);
   if(atStart(s)){
-    // Reserve the same middle strip for live captions as during the race.
-    box(c,386,181,84,23,11,v.ink);
     text(c,'等待发令',428,192.5,15.8,73,'#fffdf4',900);
     text(c,'第 '+s.round+' 场',93,206,13.6,57,forest);
-    text(c,ready(s)?signUp(s):'暂勿送礼',252,206,14.5,240,'#9f3046',900);
+    text(c,signUp(s),252,206,14.5,240,'#9f3046',900);
     return;
   }
-  box(c,386,181,84,23,11,v.ink);
   c.save();c.beginPath();c.arc(398,192.5,5.8,0,TAU);c.moveTo(398,188);c.lineTo(398,192.5); c.lineTo(401,194);
   c.strokeStyle='#ffffe8';c.lineWidth=1.5;c.stroke();c.restore();
   text(c,clock(Math.max(0,ROUND-s.elapsed)),438,192.5,17.4,54,'#fffdf4',900);
@@ -82,96 +79,24 @@ export function header(c,s,progress,time) {
   text(c,Math.floor(n*100)+'%',431,213,11.5,46,forest);
 }
 
-export const welcome='欢迎来操场，弹幕可问「还有多久」';
-const jumpLines=['弹幕发送「小熊跳一下」','随机一只小熊跳一下'];
-const jumpHint=jumpLines.join('');
-const timeLines=['弹幕发「还有多久」','查看本轮剩余时间'];
-const timeHint=timeLines.join('');
-const likeLines=['双击屏幕','点赞和大家一起玩吧！'];
-const likeHint=likeLines.join('');
-export function hintsFor(team) {
-  const tips=[welcome,timeHint,likeHint,jumpHint];
-  if(team.length)tips.push('发「定位小熊」点亮自己的小熊');
-  return tips;
-}
-// Slot the prompts between real events. Keep the first four controls easy
-// to discover, then vary what the audience can ask as the race progresses.
-export function racePrompt(s,t){
-  if(!s.liveReplies || !Number.isInteger(s.jumpsThisRound))return null;
-  const slot=Math.floor((s.elapsed??t)/6);
-  if(slot<4 && s.round===1)return null;
-  if(s.elapsed>=ROUND-12)return ['准备拍毕业照','合影有 8 秒可以截图'];
-  if(slot===0 && s.previousRace)return ['想看上场的结果？','弹幕发「上场回顾」'];
-  const prompts=[
-    ['认出自己的熊了吗？','已入队发「定位小熊」'],
-    ['你猜现在是第几圈？','弹幕问「第几圈了」'],
-    ['小耳朵一起抖一抖','发「小熊跳一下」'],
-    likeLines,
-    ['合影怎么留念？','弹幕问「怎么保存合照」'],
-    ['跑操时最爱哪一段？','转弯、跳跃还是合影？'],
-    ['你跑操时喊什么口号？','和大家聊聊学校跑操吧'],
-    ['还有多久到终点？','弹幕问「还有多久」'],
-    ['跑道上谁戴着星星？','弹幕问「星标是什么」'],
-    ['第一次来跑道吗？','弹幕问「怎么加入」'],
-    ['猜猜这一场跳了几次？','弹幕问「跳了几次」'],
-    ['脚步跟上节奏了吗？','一起喊「一二一」吧！'],
-  ];
-  const i=(slot+5*(s.round-1))%prompts.length;
-  if(i===0 && !s.players.length)return ['想跟小熊打个招呼？','弹幕里可以说「你好」'];
-  if(i===5 && s.previousRace)return ['错过了刚才的合照？','发「上场回顾」看结果'];
-  return prompts[i];
-}
 const menuItems=['heart','love','swan','flowers','hug','water','emperor','tycoon','beer','candy','rose','popper']
   .map(key=>gifts.find(g=>g.icon===key));
 const menuColors=['#ffdee8','#ffefc9','#eaf3ff','#ffe7ed','#ffe5ee','#daf5ff','#ffebd6','#eee8ff','#fff1d4','#f4e9ff','#ffe9e5','#e2f6e5'];
-function raceMessage(c,s,t){
-  const latest=s.feed?.[0],active=latest&&t<latest.until;
-  // A browser refresh can load these assets before the old server restarts.
-  const hints=hintsFor(s.liveReplies===undefined ? [] : s.players);
-  const title=active?latest.message:hints[Math.floor(t/6)%hints.length];
-  const prompt=!active && racePrompt(s,t);
-  box(c,156,328,228,50,24,active?'#fff1aa':'#f5ffe3',active?'#eea039':'#526128',1.8,3);
-  if(prompt){
-    text(c,prompt[0],270,342,17,211,forest);
-    text(c,prompt[1],270,363,17,211,'#aa3755',900);
-  }else if(title===timeHint||title===likeHint||title===jumpHint){
-    const lines=title===timeHint?timeLines:title===likeHint?likeLines:jumpLines;
-    text(c,lines[0],270,342,17,211,forest);
-    text(c,lines[1],270,363,17,211,'#aa3755',900);
-  }else if(title===welcome){
-    const [first,second]=welcome.split('，');
-    text(c,first+'，',270,342,17,212,forest);
-    text(c,second,270,363,17,216,'#aa3755',900);
-  }else drawName(c,fitName(c,title,214,18,2,42),270,353,active?'#783914':forest);
-}
 
 export function menu(c,s,t) {
-  if(s.hosted){
-    hostBanners(c,s,t);
-  }else if(s.source?.connected!==true){
-    box(c,156,328,228,50,24,'#fff1df','#a65a35',1.8,3);
-    text(c,'互动未接通，请勿送礼',270,353,19,214,'#873f25',800);
-    box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
-    drawBear(c,227,540,74,{pose:'run',white:true,time:t,strideTime:t});
-    drawBear(c,313,540,74,{pose:'run',time:t,strideTime:t,dir:-1});
-    text(c,'等待直播间互动接入',270,627,21,213,'#735b42',800);
-    return;
-  }else raceMessage(c,s,t);
+  hostBanners(c,s,t);
   // Keep every gift visible on the infield. The two hand-holding gifts
   // share one row, as do the two one-minute rides.
-  const top=s.hosted?474:452.5,step=s.hosted?37:40;
+  const top=474,step=37;
   box(c,150,449,240,247,19,'#fffdf3','#fff',3,5);
-  if(s.hosted){
-    const active=giftsActive(s);
-    const tone=active?'#175940':'#923248';
-    box(c,153,451,234,23,[15,15,6,6],tone);
-    const label=giftHeading(s);
-    if(active){
-      paw(c,173,463,10,'#ffdb89');
-      paw(c,367,463,10,'#ffdb89');
-    }
-    text(c,label,270,462.5,14,active?166:218,'#fffdf6',900);
+  const active=giftsActive(s);
+  const tone=active?'#175940':'#923248';
+  box(c,153,451,234,23,[15,15,6,6],tone);
+  if(active){
+    paw(c,173,463,10,'#ffdb89');
+    paw(c,367,463,10,'#ffdb89');
   }
+  text(c,giftHeading(s),270,462.5,14,active?166:218,'#fffdf6',900);
   box(c,269.5,top+5,1,6*step-12,.5,'#e7e3d4');
   for(let row=1;row<6;row++){
     for(const x of [159,278])box(c,x,top+step*row,103,.8,.4,'#e7e3d4');
@@ -182,12 +107,12 @@ export function menu(c,s,t) {
     icon(c,key,x+15,y,key==='water'?28:23);
     const tx=x+32, isHeart=key==='heart';
     text(c,gift,tx,y-8,11.5,79,isHeart?'#a6395d':'#765d49',500,'left');
-    text(c,s.hosted&&isHeart?'入队或打卡':action,tx,y+7.5,action.length>5?13:13.5,79,isHeart?'#ab2450':'#214833',600,'left');
+    text(c,isHeart?'入队或打卡':action,tx,y+7.5,action.length>5?13:13.5,79,isHeart?'#ab2450':'#214833',600,'left');
   });
 }
 
 const forecasts=[
-  ['sun','#ffedb7','#81460c'],['snow','#e0f5ff','#1a5775'],['rain','#e7e5ff','#484288']
+  ['sun','#81460c'],['snow','#1a5775'],['rain','#484288']
 ];
 function skyIcon(c,key,x,y) {
   c.save();
@@ -215,26 +140,19 @@ function skyIcon(c,key,x,y) {
 // A small, quiet weather strip below the outer lane, in screen space.
 // It stays outside the track and never replaces a player's event or a gift.
 export function forecast(c,s) {
-  if(atStart(s)||!s.source?.connected||s.hosted&&!ready(s))return;
+  if(atStart(s)||!ready(s))return;
   c.save();
-  if(s.hosted&&s.host.poll){paceBallot(c,s.host.poll);c.restore();return;}
+  if(s.host.poll){paceBallot(c,s.host.poll);c.restore();return;}
   box(c,87,810,366,28,13,'#fffdf0dd','#ffffff7d',.9,1);
   text(c,'弹幕换天气 · 3人同选',161,824,12.6,135,'#3a5247',700);
   box(c,235,816,1,16,.5,'#77857970');
-  forecasts.forEach(([key,,ink],i)=>{
+  forecasts.forEach(([key,ink],i)=>{
     const x=249+i*68,n=s.votes?.[key]??0;
     c.save();c.translate(x,824);c.scale(.76,.76);skyIcon(c,key,0,0);c.restore();
     text(c,skies[key]+' '+n,x+30,824,12.7,44,ink,700);
   });
   c.restore();
 }
-function disclosure(c){
-  box(c,326,844,150,39,14,'#132f42c9','#faffff95',1);
-  text(c,'AI 辅助解说',401,855.5,12,126,'#fff8db',700);
-  virtualStar(c,346,872,6.4);
-  text(c,'星标为 '+COMPANION_COUNT+' 位系统队员',411,872,11.8,118,'#fffdf7',700);
-}
-
 function weather(c,sky,t,venue) {
   c.save();
   if(sky==='rain') {
@@ -295,7 +213,7 @@ function formation(slots,p,t) {
 // Timed rides, airborne effects and the lap clock start on the whistle.
 export function startingLine(s){
   const hop=s.lobby.hop;
-  return {...s,leader:0,yiMate:0,buMate:0,effects:[],costumeUntil:0,
+  return {...s,leader:0,yiMate:0,buMate:0,effects:[],
     jump:hop&&ready(s)?{id:hop.white?-1:-2,at:hop.at,until:hop.at+JUMP_SECONDS}:null};
 }
 
@@ -305,8 +223,6 @@ export function cast(s,front,t,slots,order) {
   const props=s.effects.filter(e=>e.at<=t && e.until>t && ['emperor','tycoon','hug','water'].includes(e.kind));
   const entering=props.some(e=>slots.get(e.id)?.prop!==e.kind);
   if(entering) for(const e of props)slots.delete(e.id);
-  const freeze=t<s.frozenUntil;
-  const sleep=s.effects.find(e=>e.kind==='sleep');
   const leader=s.leader;
   const result=[];
   for (const p of order.team) {
@@ -326,13 +242,13 @@ export function cast(s,front,t,slots,order) {
       result.push({p,isLeader,progress:0,...flowerFlight(p,t,x,y,s.weather==='sun'?35:32)});
       continue;
     }
-    const dressed=s.weather!=='sun'||s.costumeUntil>t;
-    let pose=freeze?'stand':'run', size=dressed ? 32 : 35, progress=0;
+    const dressed=s.weather!=='sun';
+    let pose='run', size=dressed ? 32 : 35, progress=0;
     if (p.pacer || isLeader) size+=10;
     const high=p.highlight>t;
     // Follow the selected runner in place. Moving the full camera loses the
     // opposite edge of the track on a 9:20 screen.
-    if(s.hosted&&high&&!p.companion&&!p.pacer&&p.joined+1<t){
+    if(high&&!p.companion&&!p.pacer&&p.joined+1<t){
       size+=9*ease((p.highlight-t)/.45)*ease((t-p.joined-1)/.45);
     }
     if (p.giant>t) {
@@ -344,17 +260,7 @@ export function cast(s,front,t,slots,order) {
     }
     if (p.fall>t) {
       pose='slip';progress=clamp(1-(p.fall-t)/1.65);
-    } else if (!isLeader && sleep?.id===p.id) {
-      const resting=order.slot(sleep);
-      const old=track(sleep.front,resting.row,resting.lane,s.trackShape);
-      const elapsed=t-sleep.at, sprint=ease((elapsed-4.6)/2.4);
-      const nap=ease(elapsed/.66)*(1-sprint);
-      x=mix(mix(old.x,x,sprint),345,nap);
-      y=mix(mix(old.y,y,sprint),418,nap);
-      size=mix(size,61,nap);
-      if (elapsed>.4 && elapsed<4.6) pose='sleep';
-      if (elapsed>=4.6) y-=Math.sin(sprint*Math.PI)*55;
-    } else if (t-p.joined<1 && !(s.trackOnly&&p.joined<=s.now-s.elapsed+1e-6) &&
+    } else if (t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
         !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon','hug'].includes(e.kind))) {
       const a=ease(t-p.joined);
       x=mix(midX,x,a);y=mix(432,y,a)-Math.sin(a*Math.PI)*72;
@@ -373,28 +279,15 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     const live=new Set(group.map(a=>a.p.id));
     for (const id of slots.keys()) if(!live.has(id)) slots.delete(id);
   }
-  const nap=s.effects.find(e=>e.kind==='sleep' && e.id!==s.leader);
   for (const e of s.effects) if (e.kind==='peel') {
     const peel=order.slot(e);
     const pos=track(e.front-.02,peel.row,peel.lane,s.trackShape);
     icon(c,'banana',pos.x,pos.y+10-46*Math.sin(clamp((t-e.at)/.4)*Math.PI),33);
   }
-  const coachX=midX;
   const crowded=group.filter(a=>a.vortex).length>5;
-  let x=coachX,y=teacherY+7;
-  const ch=nap && group.find(a=>a.p.id===nap.id);
-  if (ch) {
-    const at=t-nap.at;
-    const u=ease((at-1.6)/2.3)*ease((7-at)/2.3);
-    x=mix(coachX,286,u);y-=Math.abs(Math.sin(u*Math.PI*3))*5;
-  }
-  ground(c,x,y,63);
-  drawBear(c,x,y,63,{pose:ch?'chase':'coach',time:t,dir:x<midX-20?-1:1});
-  if(atStart(s)&&ready(s)&&s.lobby.drinkUntil>t)waterCup(c,x+20,y+11,t,1.12);
-  if (ch && t-nap.at>3.8 && t-nap.at<5) {
-    box(c,159,392,88,40,16,'#fffbe1','#ae6227',1.5);
-    text(c,'起床！',203,412,20,78,'#833a16');
-  }
+  ground(c,midX,teacherY,63);
+  drawBear(c,midX,teacherY,63,{pose:'coach',time:t,dir:1});
+  if(atStart(s)&&ready(s)&&s.lobby.drinkUntil>t)waterCup(c,midX+20,teacherY+11,t,1.12);
   for(const a of group)if(!atStart(s)&&a.p.mate && a.p.pacer){
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
@@ -402,7 +295,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   group.sort((a,b)=>Number(!!a.vortex)-Number(!!b.vortex)||Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
   const tags=[],obstacles=[
     {x:midX,y:353,w:234,h:52,weight:18},{x:midX,y:572.5,w:244,h:251,weight:8},
-    {x:coachX,y:teacherY+7,w:62,h:62}
+    {x:midX,y:teacherY,w:62,h:62}
   ];
   for (const a of group) {
     const {p,x,y,size,dir,pose,progress,high,isLeader}=a;
@@ -418,16 +311,14 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
     if(a.hop) drawHop(c,a);
     if(a.tilt){c.save();c.translate(x,y);c.rotate(a.tilt);c.translate(-x,-y);}
     if(high&&!a.vortex) flash(c,x,y,t);
-    const costume=s.costumeUntil>t;
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
-      paired:!!p.mate,costume,weather:s.weather});
+      paired:!!p.mate,weather:s.weather});
     if(a.tilt)c.restore();
-    if(s.hosted && !atStart(s) && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
-    if(pose==='sleep') text(c,'Z z',x+17,y-30+Math.sin(t*5)*3,17,40,'#36253e');
+    if(!atStart(s) && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
     if(a.vortex) windColumn(c,a,true,crowded);
     if (x<=0 || x>=W) continue;
-    const top=y-size*(s.weather!=='sun'||costume ? .67 : .55);
+    const top=y-size*(s.weather!=='sun' ? .67 : .55);
     obstacles.push({x,y,w:size*.82,h:size*.90});
     obstacles.push({x,y:y-size*.12,w:size*.66,h:size*.51,weight:9});
     if (p.pacer) {
@@ -440,7 +331,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
       box(c,cx-25,cy-9,50,18,8,p.white?'#fff0f2':'#ffedb6',p.white?'#ce5465':'#ab5b22',1.2,1.5);
       paw(c,cx-15,cy,11,p.white?'#c44158':'#9d4d18');
       text(c,p.name,cx+7,cy,13.6,30,'#452113',900);
-    } else if (isLeader || pose!=='sleep') {
+    } else {
       tags.push({id:p.id,name:p.name,x,top,bottom:y+size*.53,high,leader:isLeader,companion:!!p.companion});
     }
   }
@@ -448,7 +339,7 @@ function drawTeam(c,s,t,front,slots,paintRunner) {
   drawBadges(c,tags,obstacles);
 }
 
-export function portrait(album,hosted=false) {
+export function portrait(album) {
   const c=layer();
   const {players,round}=album;
   c.fillStyle=grad(c,0,H,'#85d4fd','#fdfbdd','#ceec76','#9fd44e'); c.fillRect(0,0,W,H);
@@ -459,10 +350,10 @@ export function portrait(album,hosted=false) {
     '第 '+round+' 场  ·  '+players.length+' 位队员  ·  跑完 '+album.laps+' 圈'+
       (album.jumps?'  ·  跳跃 '+album.jumps+' 次':album.weatherPicks?'  ·  选天气 '+album.weatherPicks+' 次':'') :
     '第 '+round+' 场    /    '+players.length+' 位小伙伴';
-  text(c,hosted&&!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,162,19,420,'#718056');
+  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,162,19,420,'#718056');
   // Give a first-time or small team a proper close-up without inserting
   // extra runners into the real participants' graduation picture.
-  const small=hosted&&players.length<=4;
+  const small=players.length<=4;
   const cols=small&&players.length===1?1:Math.min(7,Math.max(2,Math.ceil(Math.sqrt(players.length*.88))));
   const rows=Math.ceil(players.length/cols);
   const cw=448/cols,rh=Math.min(small?346:175,520/Math.max(1,rows));
@@ -480,7 +371,6 @@ export function portrait(album,hosted=false) {
     drawBear(c,345,444,171,{pose:'photo',white:true,dir:-1,time:2.6});
   }
 
-  if(!hosted)text(c,'今天也一起跑过啦！',270,822,22,360,forest);
   const random=seeded(round);
   for(let i=0;i<55;i++) {
     const x=random()*W,y=random()*H;
@@ -500,20 +390,6 @@ export function renderer(canvas) {
     }
     return courses.get(id);
   }
-  let warmKey;
-  // Prepaint both possibilities when a new venue takes the lead. The
-  // server draws the actual shape once, at departure, never during a vote.
-  function warm(r){
-    if(typeof requestIdleCallback!=='function')return;
-    const v=venues.reduce((a,b)=>r.venueVotes[a.key]>=r.venueVotes[b.key]?a:b);
-    if(warmKey===v.key)return;
-    warmKey=v.key;
-    requestIdleCallback(()=>{
-      if(warmKey!==v.key)return;
-      course(v,'oval');
-      requestIdleCallback(()=>{if(warmKey===v.key)course(v,'square');});
-    });
-  }
   let photoImage,lastPhoto,card,cardKey;
   // The connected menu is static between hints or incoming actions. Keep
   // a small transparent crop separate from the weather and the moving coach.
@@ -528,11 +404,9 @@ export function renderer(canvas) {
       card=surface.getContext('2d');
       card.setTransform(2,0,0,2,-280,-636);
     }
-    const msg=s.feed?.[0],h=s.host;
-    const hostKey=s.hosted?[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
-      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
-    const key=s.hosted?hostKey:msg && t<msg.until?'msg:'+msg.message:
-      [Math.floor(t/6),Math.floor(s.elapsed/6),s.liveReplies,s.players.length].join('|');
+    const h=s.host;
+    const key=[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
+      !!h?.poll,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|');
     if (key!==cardKey) {
       card.clearRect(140,318,260,398);
       menu(card,s,t);
@@ -545,35 +419,17 @@ export function renderer(canvas) {
   return (s,t)=>{
     if(s.round!==lastRound || t<lastTime) { slots.clear();cardKey=undefined; }
     lastRound=s.round;lastTime=t;
-    if(s.lobby&&!atStart(s)){
-      warm(s.lobby);
-      c.save();playSpace(c);
-      drawAway(c,s,t,roomBackground,true);
-      lobbyMeter(c,s,roomLines(s,t).aside);
-      c.restore();
-      paintShade(c,'lobby');
-      liveNotice(c,s);
-      return;
-    }
     if(s.photoUntil>s.now && s.album) {
-      if(lastPhoto!==s.album.round) {photoImage=portrait(s.album,s.hosted);lastPhoto=s.album.round;}
+      if(lastPhoto!==s.album.round) {photoImage=portrait(s.album);lastPhoto=s.album.round;}
       paintAlbum(c,photoImage);
       paintShade(c,'photo');
       c.save();playSpace(c,photoCam);
-      if(s.hosted){
-        photoResult(c,s,t);
-      }else{
-        if(!s.photoCaption)box(c,76,751,388,43,18,s.source?.connected?'#e1f2c8':'#fff1df');
-        const join=s.waiting?'已登记 '+s.waiting+' 人 · 下一场出发':'合照时间 · 可以截图留念啦';
-        if(!s.photoCaption)text(c,s.source?.connected?join:'互动未接通，请勿送礼',270,773,18,358,forest);
-        text(c,Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回客厅集合',270,860,17,390,forest);
-      }
+      photoResult(c,s,t);
       c.restore();
-      if((!s.hosted||ready(s))&&t-s.album.at<.35) {
+      if(ready(s)&&t-s.album.at<.35) {
         c.fillStyle='rgba(255,255,255,'+clamp(1-(t-s.album.at)/.35)+')'; c.fillRect(0,0,W,H);
       }
       liveNotice(c,s);
-      if(!s.hosted)text(c,'AI 辅助解说',421,828,13,120,forest,700);
       return;
     }
     const v=venueFor(s.venue);
@@ -584,7 +440,7 @@ export function renderer(canvas) {
     weather(c,s.weather,t,v.key);
     paintShade(c,v.key);
     const waiting=atStart(s);
-    const travel=waiting?0:s.distance+Math.max(0,t-Math.max(s.frozenUntil,s.now))/LAP*(s.host?.paceFactor??1);
+    const travel=waiting?0:s.distance+Math.max(0,t-s.now)/LAP*(s.host?.paceFactor??1);
     c.save();playSpace(c);
     drawMenu(s,t);
     if(waiting)drawTeam(c,startingLine(s),t,PACER_ROW/20,slots,paintRunner);
@@ -592,10 +448,6 @@ export function renderer(canvas) {
     c.restore();
     header(c,s,travel,t);
     liveNotice(c,s);
-    if(s.source){forecast(c,s);if(!s.hosted)disclosure(c);}
-    if (s.paused&&!s.hosted) {
-      box(c,176,220,188,34,17,'#233e32eb');
-      text(c,'跑操已暂停',270,237,19,146,'#fff');
-    }
+    forecast(c,s);
   };
 }

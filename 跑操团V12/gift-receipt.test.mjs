@@ -4,7 +4,7 @@ import {createInteractions} from './events.mjs';
 import {ROUND,PHOTO,LIMIT,gifts} from './gameplay/game.mjs';
 
 function desk(){
-  const api=createInteractions(()=>0,null,undefined,true,true);
+  const api=createInteractions(()=>0,null,undefined,true);
   api.heartbeatUpdate({connected:true});
   const g=api.game;
   function give(gift,name='小雨',count=1){

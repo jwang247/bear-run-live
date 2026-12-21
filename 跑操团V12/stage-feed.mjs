@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import {giftImages} from './gameplay/gifts.mjs';
 import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
@@ -19,8 +20,20 @@ const game = new URL('./gameplay/', root);
 const audioAssets = new URL('../yierbubu-live/public/', root);
 import {releaseId} from './release.mjs';
 export {releaseId};
-const stageFiles = new Set(['/host-desk.mjs','/smooth-clock.mjs', '/dialogue.mjs', '/dialogue-caption.mjs',
-  '/dialogue-lines.mjs', '/dialogue.wav']);
+// Only expose this finite list. Startup checks exactly the same files
+// that the stage may serve, including modules imported by the browser.
+const assets=new Map();
+function expose(base,paths){
+  for(const path of paths)assets.set('/'+path,new URL(path,base));
+}
+expose(root,['host-desk.mjs','smooth-clock.mjs','dialogue.mjs','dialogue-caption.mjs']);
+expose(audioAssets,['audio/running.mp3']);
+expose(game,[
+  ...['host-display','phone-stage','preview-audio','venues','summer-art','winter-art',
+    'background','bears','effects','field','game','gifts','nametags','paint','rides','score',
+    'sound','spiral'].map(name=>name+'.mjs'),
+  ...Object.values(giftImages),
+]);
 const search = ['../', '../试播工具/'].map(path => new URL(path, root));
 const find = name => search.map(path => new URL(name, path)).find(path => existsSync(path));
 const relayFile = find('flv-relay.mjs');
@@ -40,7 +53,6 @@ const mime = {
   mjs: 'text/javascript; charset=utf-8', html: 'text/html; charset=utf-8', svg: 'image/svg+xml', png: 'image/png',
   wav: 'audio/wav', mp3: 'audio/mpeg',
 };
-const assetPath = /^\/(?:host-display|phone-stage|room|room-art|activities|activity-board|room-rides|room-hide|room-play|preview-audio|venues|venue-board|summer-art|winter-art|venue-music|background|bears|effects|field|game|nametags|paint|rides|score|sound|spiral)\.mjs$|^\/(?:audio\/(?:yi|er|go|halt|wake|rest)\.wav|audio\/running\.mp3|gifts\/(?:banana|beer|candy|emperor|flowers|heart|hug|love|lovehand|popper|rose|swan|tycoon|wand)\.svg|gifts\/water\.png)$/;
 const mediaId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 const optionsForEncoder = [
@@ -118,17 +130,13 @@ function requireRenderer(req) {
   }
 }
 
-async function renderedPaint() {
-  return readFile(new URL('paint.mjs',game),'utf8');
-}
-
 export function createStage({ clock, outputClock=Date.now, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
   if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
     throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
   if(preview && (localPanel || upstream))throw Error('试玩与正式数据不能混用');
   const follower=mirror?createMirror(mirrorFetch,clock):null;
-  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,true,
+  const interactions = mirror?null:createInteractions(clock,priorStats,(cue,gift)=>narrator.cue(cue,gift),preview,
     localPanel?(...args)=>narrator.single(...args):undefined);
   const { game: team, summary } = interactions??{};
   const previewBeat=()=>{if(preview)interactions.heartbeatUpdate({connected:true});};
@@ -408,9 +416,8 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       }
       const player = windowMode && url.pathname==='/window.html' && req.headers['user-agent']?.includes('BearStage/1');
       const home = player || url.pathname === '/';
-      const stageFile = stageFiles.has(url.pathname);
-      if (!home && !stageFile && !assetPath.test(url.pathname)) throw reject(404, 'unknown_resource');
-      const file = home ? new URL('stage-feed.html', root) : new URL(url.pathname.slice(1), stageFile ? root : url.pathname.startsWith('/audio/') ? audioAssets : game);
+      const file = home ? new URL('stage-feed.html',root) : assets.get(url.pathname);
+      if (!file) throw reject(404, 'unknown_resource');
       const kind = file.pathname.split('.').at(-1);
       let body = await readFile(file);
       if(home && process.platform==='darwin'){
@@ -470,15 +477,8 @@ export async function check() {
   });
   if (!/\blibx264\b/.test(stdout) || !/\baac\b/.test(stdout)) throw new Error('FFmpeg 缺少 H.264 或 AAC 编码器');
   await Promise.all([
-    renderedPaint(),
-    readFile(new URL('phone-stage.mjs',game)),
-    readFile(new URL('stage-feed.html', root)),
-    ...[...stageFiles].map(path => readFile(new URL(path.slice(1), root))),
-    ...['audio/yi.wav', 'audio/er.wav', 'audio/go.wav', 'audio/halt.wav', 'audio/wake.wav', 'audio/rest.wav','audio/running.mp3']
-      .map(path => readFile(new URL(path, audioAssets))),
-    ...['activities.mjs','activity-board.mjs','room-rides.mjs','room-play.mjs','room-hide.mjs','preview-audio.mjs','venues.mjs','venue-board.mjs','summer-art.mjs','winter-art.mjs','venue-music.mjs','room.mjs','room-art.mjs','game.mjs','field.mjs','effects.mjs','spiral.mjs','rides.mjs','bears.mjs','nametags.mjs','sound.mjs','background.mjs','score.mjs',
-      ...['heart','beer','candy','rose','popper','love','lovehand','swan','flowers','emperor','tycoon','banana'].map(i=>'gifts/'+i+'.svg'),'gifts/water.png']
-      .map(path=>readFile(new URL(path,game))),
+    readFile(new URL('stage-feed.html',root)),
+    ...Array.from(assets.values(),file=>readFile(file)),
   ]);
   console.log('消息舞台自检通过 · 原版声画资源、FLV 中继、H.264/AAC 可用');
 }

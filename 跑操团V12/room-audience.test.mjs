@@ -4,7 +4,6 @@ import {createInteractions} from './events.mjs';
 import {Commentary} from './commentary.mjs';
 import {parseRow} from './panel-events.mjs';
 import {PHOTO,gifts} from './gameplay/game.mjs';
-import {Dialogue} from './dialogue.mjs';
 
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const clip=Buffer.alloc(48000+44).toString('base64');
@@ -27,25 +26,20 @@ function boot(t,render){
   const frame=async()=>{await settle();return n.frame();};
   return {g,n,api,voices,apiCalls,send,chat,pay,step,frame};
 }
-test('客厅互动才骑车，发言去重，转正式队员不重复，不带进下一轮',t=>{
+test('候跑问候和跳跃不占席，真实礼物只加一名队员，下一场重新组队',t=>{
   const {g,chat,pay,api,step}=boot(t);
-  g.activities.start(g.lobby,0,'pillow');
-  const names=()=>g.snapshot().lobby.riders.map(r=>r.name);
-  for(const text of ['加我','找我','🙂','加入','点赞','救布布'])chat('空白测试',text);
-  assert.deepEqual(names(),[]);
-  chat('小软糖','你好','fixed-uid');chat('小软糖','布布','fixed-uid');
-  chat('桃桃','海边');chat('果冻','小熊跳一下');chat('布丁','一二');chat('芝士','太可爱啦');
-  assert.deepEqual(names(),['小软糖','桃桃','果冻','布丁','芝士']);
+  chat('小软糖','你好','fixed-uid');
+  chat('果冻','小熊跳一下');
   assert.equal(g.players.length,0);
   pay('小软糖','小心心','fixed-uid');
   assert.equal(g.players.length,1);
-  assert.equal(names().filter(n=>n==='小软糖').length,1);
   assert.doesNotMatch(JSON.stringify(g.snapshot()),/private-user|fixed-uid|observer:/);
-  assert.doesNotMatch(JSON.stringify(api.summary()),/小软糖|桃桃|芝士/);
-  g.depart('time');
-  assert.equal(g.riders,null);assert.equal(g.players.length,1);
+  assert.doesNotMatch(JSON.stringify(api.summary()),/小软糖|果冻/);
+  assert.ok(g.depart('host').ok);
+  assert.equal(g.players.length,1);
   g.event('photo');step(PHOTO);
-  assert.deepEqual(names(),[]);
+  assert.equal(g.phase,'lobby');
+  assert.equal(g.players.length,0);
 });
 test('真实面板格式的欢迎只点名，收到小心心才报入队，老队员再来是打卡',async t=>{
   const {n,api,g,send,frame,voices,step,apiCalls}=boot(t);
@@ -58,22 +52,22 @@ test('真实面板格式的欢迎只点名，收到小心心才报入队，老�
   assert.ok(line.room && line.welcome && !line.thanks && line.hasAudio);
   assert.match(line.text,/芝士团子/);assert.doesNotMatch(line.text,/入队/);assert.equal(g.players.length,0);
   assert.equal(n.audio(String(line.seq)).length,48044);
-  assert.equal(line.text,g.lobby.hello.text);
-  step(2);send(greet,'same');assert.equal(await frame(),null);assert.equal(g.lobby.hello.at,0);
+  assert.doesNotMatch(line.text,/客厅/);
+  step(2);send(greet,'same');assert.equal(await frame(),null);
   const first={...gift,id:'unique-heart'};
   send(first,'same');assert.equal(send(first,'same').ignored,'duplicate');
   line=await frame();
   assert.ok(line.thanks && line.room);assert.match(line.text,/芝士团子/);assert.match(line.text,/欢迎.*入队/);
-  assert.equal(line.text,g.lobby.receipt.text);assert.match(g.lobby.receipt.text,/芝士团子/);assert.equal(g.players.length,1);
+  assert.match(g.host.recent[0].text,/芝士团子.*加入跑操/);assert.equal(g.players.length,1);
   step(5);send(gift,'same');line=await frame();
   assert.match(line.text,/打卡/);
   assert.equal(voices.length,3);assert.ok(voices.every(v=>v.includes(nick)));
   assert.deepEqual(apiCalls,[]);
   assert.doesNotMatch(JSON.stringify([api.summary(),n.info()]),/芝士团子|unique-heart/);
 });
-for(const room of [true,false])test((room?'客厅':'跑操')+'的十二种礼物都在本机读出昵称和礼物名',async t=>{
+for(const room of [true,false])test((room?'候跑':'跑操')+'的十二种礼物都在本机读出昵称和礼物名',async t=>{
   const {g,pay,step,frame,voices,apiCalls}=boot(t);
-  if(!room)g.depart('time');
+  if(!room)g.depart('host');
   for(const {gift} of gifts){
     const name='薄荷拿铁';
     assert.equal(pay(name,gift,'guest').ok,true,gift);
@@ -84,10 +78,10 @@ for(const room of [true,false])test((room?'客厅':'跑操')+'的十二种礼物
   }
   assert.deepEqual(apiCalls,[]);
 });
-test('正在合成的客厅致谢不串场，跑操问候带名字，合影时登记的礼物在新客厅播报',async t=>{
+test('正在合成的候跑致谢不串场，跑操问候带名字，合影时登记的礼物在下一场播报',async t=>{
   const p=Promise.withResolvers();let first=true;
   const {g,pay,chat,step,frame,n,apiCalls}=boot(t,()=>{if(first){first=false;return p.promise;}return clip;});
-  pay('糖果','小心心');g.depart('time');n.tick();p.resolve(clip);
+  pay('糖果','小心心');g.depart('host');n.tick();p.resolve(clip);
   assert.equal(await frame(),null);
   chat('小南瓜','大家好');let line=await frame();assert.ok(line.welcome && !line.room);
   assert.match(line.text,/小南瓜/);assert.doesNotMatch(line.text,/客厅|入队/);
@@ -96,28 +90,29 @@ test('正在合成的客厅致谢不串场，跑操问候带名字，合影时�
   step(PHOTO);line=await frame();assert.ok(line?.room&&line.thanks);assert.match(line.text,/菠萝包/);
   assert.equal(g.players.length,1);assert.deepEqual(apiCalls,[]);
 });
-test('语音窗口只接收同场景的一句本机话，开口压低背景，转场立即停止',()=>{
-  const gains=[],plays=[],stops=[];
-  const ctx={currentTime:10,state:'running',createGain:()=>({connect(){},gain:{value:1,setTargetAtTime(){}}}),
-    createBufferSource:()=>({connect(){},start(t){plays.push(t);},stop(t){stops.push(t);}})};
-  const audio={mode:'lobby',ctx,channels:{voice:{}},voiceUntil:0,bed:{gain:{cancelScheduledValues(){},setTargetAtTime(x){gains.push(x);}}}};
-  const d=new Dialogue(audio,null);
-  d.update({source:{connected:true},lobby:{}},10.02,{});
-  const line={speaker:'布布',kind:'local',text:'欢迎软糖来客厅！',buffer:{duration:2.5},room:true};
-  assert.ok(d.voiceGap>15);
-  assert.equal(d.offerLive({...line,room:false}),false);assert.equal(d.offerLive({...line,kind:'ai'}),false);
-  assert.equal(d.offerLive(line),true);assert.equal(d.offerLive(line),false);
-  assert.equal(plays.length,1);assert.deepEqual(gains,[.32,1]);
-  d.reset();assert.equal(stops.length,1);assert.equal(d.voiceGap,0);
-});
 test('合影期间按下一场名册欢迎，不和上一场混淆',async t=>{
   const {g,pay,step,frame}=boot(t);
-  g.depart('time');pay('小团子','小心心','old');await frame();step(2);
+  g.depart('host');pay('小团子','小心心','old');await frame();step(2);
   g.event('photo');
-  pay('小团子','小心心','old');pay('新糖果','棒棒糖','new');pay('新糖果','小心心','new');
+  pay('小团子','小心心','old');pay('新糖果','棒棒糖','new');
   step(PHOTO);
   const first=await frame();assert.match(first.text,/小团子/);assert.match(first.text,/欢迎.*入队/);
-  step(2);const second=await frame();assert.match(second.text,/新糖果/);assert.match(second.text,/欢迎.*入队/);
-  step(2);const third=await frame();assert.match(third.text,/新糖果/);assert.match(third.text,/打卡/);
+  step(2);const second=await frame();assert.match(second.text,/新糖果/);assert.match(second.text,/棒棒糖已登记/);
+  step(2);pay('新糖果','小心心','new');
+  const third=await frame();assert.match(third.text,/新糖果/);assert.match(third.text,/打卡/);
   assert.equal(g.players.length,2);
+});
+test('合影同时排队的同类礼物合并播报，数量与新一场的实际席位分开',async t=>{
+  const {g,pay,step,frame}=boot(t);
+  g.depart('host');g.event('photo');
+  pay('小团子','小心心','old');pay('新糖果','棒棒糖','new');pay('新糖果','小心心','new');
+  assert.equal(g.nextInfo().nextSeats,2);
+  assert.equal(await frame(),null);
+  step(PHOTO);
+  assert.match((await frame()).text,/收到2颗小心心/);
+  step(2);
+  assert.match((await frame()).text,/棒棒糖已登记/);
+  step(2);
+  assert.equal(await frame(),null);
+  assert.deepEqual(g.players.map(p=>p.name),['小团子','新糖果']);
 });

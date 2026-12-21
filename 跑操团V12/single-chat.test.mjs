@@ -18,7 +18,7 @@ function fixture(t,{mode='chat',send,getKey}={}){
     requests.push(messages);
     return send?send(messages[1].content,req.signal):response('小熊听见啦，给你一个熊抱！');
   }});
-  const io=createInteractions(now,null,(...a)=>n.cue(...a),false,true,(...a)=>n.single(...a));
+  const io=createInteractions(now,null,(...a)=>n.cue(...a),false,(...a)=>n.single(...a));
   const g=io.game;
   n=new Commentary({game:g,now,api,connected:()=>io.summary().source.connected,
     voice:{close(){},async render(speaker,text){

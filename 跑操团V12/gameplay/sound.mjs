@@ -4,21 +4,13 @@ import {instruments,march,pitch} from './score.mjs';
 
 export const defaults={music:67,steps:22,voice:82,effects:47};
 const warmup=[60,0,64,67,69,0,67,64,62,0,65,69,67,64,62,0];
-const roomTunes={
-  balloon:[64,67,71,0,69,67,62,0,60,64,67,72,71,0,67,0],
-  hide:[64,0,62,60,0,0,67,0,65,0,64,62,0,60,0,0],
-  pillow:[67,64,0,67,72,0,69,67,65,69,0,72,71,0,67,0]
-};
-const voices=['yi','er','go','halt','wake','rest'];
 const chimes={
   heart:[72,76,79],join:[72,79],beer:[67,76,72],love:[72,76,79,84],
   candy:[65,69,72,77],wand:[67,72,76,79,84],
-  rose:[76,72,67],weather:[79,81,76],sleep:[72,67,60],photo:[72,76,79,84,88]
+  rose:[76,72,67],weather:[79,81,76],photo:[72,76,79,84,88]
 };
-// A rising arpeggio accelerates into the launch, before the two voices enter.
+// A rising arpeggio accelerates into the launch.
 const flowerLift=[[67,0],[72,.090],[76,.168],[79,.234],[84,.288],[88,.330]];
-const count=['yi','er','yi',null,'yi','er','yi'];
-
 // All cues use the same game clock as the canvas. Queue one snapshot ahead so even
 // a background tab can play between updates, without relying on requestAnimationFrame.
 export class RunAudio {
@@ -45,25 +37,16 @@ export class RunAudio {
     this.hostMusic=ctx.createGain();
     this.bed.connect(this.hostMusic);
     this.hostMusic.connect(this.channels.music);
-    this.hosted=false;
     this.hostTalking=false;
     this.startCue=this.cue=clipStart;
     this.stop();
   }
-  async load({recording=false,signal,hosted=false}={}) {
-    this.hosted=hosted;
+  async load({recording=false,signal}={}) {
     const missing=[];
     const bg=new Background();
     const song=bg.load(this.ctx,this.bed,recording,signal).then(()=>{
       if(signal?.aborted)bg.dispose();else this.bg=bg;
     }).catch(()=>{bg.dispose();missing.push('music');});
-    if(!this.hosted)await Promise.all(voices.map(async name=>{
-      try {
-        const r=await fetch('/audio/'+name+'.wav',{signal,mode:'same-origin',redirect:'error'});
-        if (!r.ok) throw new Error('HTTP '+r.status);
-        this.bank[name]=await this.ctx.decodeAudioData(await r.arrayBuffer());
-      } catch { missing.push(name); }
-    }));
     await song;
     return missing;
   }
@@ -78,10 +61,9 @@ export class RunAudio {
       this.mode=undefined;
     }
   }
-  startMusic(s,at) {
+  startMusic(s) {
     const position=this.cue;
     const stepsAway=this.next*STEP-s.now;
-    const intro=position===clipStart;
     this.cue=undefined;
     const bg=this.bg;
     if (bg) bg.play(stepsAway,position).catch(error=>{
@@ -90,9 +72,6 @@ export class RunAudio {
       this.bg=null;
       this.onMusicError?.();
     });
-    // Keep the recording's cadence, using the game's own commands.
-    if (intro && !s.effects.some(e=>e.kind==='sleep')) this.speak('go',at+.34);
-    this.call=this.next+(intro ? 8 : position===0 ? 60 : 14)-this.next%2;
   }
   mix(values) {
     if (Number.isFinite(values.voice)) {
@@ -126,7 +105,6 @@ export class RunAudio {
       source.stop(t+.021);
     }
     this.active.clear();
-    this.voiceUntil=0;
     this.bed.gain.cancelScheduledValues(t);
     this.bed.gain.setValueAtTime(1,t);
   }
@@ -134,17 +112,6 @@ export class RunAudio {
     this.fade();
     this.last=this.mode=this.seq=undefined;
     this.lastTrip=this.lastChime=-Infinity;
-  }
-  speak(sample,at,rate=1) {
-    if (this.hosted || !this.bank[sample] || this.voiceMuted || this.channels.voice.gain.value<.001) return;
-    if (at<this.voiceUntil && ['rest','yi','er'].includes(sample)) return;
-    this.dialogue?.yieldToCue(at);
-    this.voiceUntil=at+this.bank[sample].duration/rate;
-    const duck=this.bed.gain;
-    duck.cancelScheduledValues(at);
-    duck.setTargetAtTime(.44,at,.017);
-    duck.setTargetAtTime(1,at+this.bank[sample].duration/rate+.04,.15);
-    this.play('voice',sample,at,sample==='rest' ? .68 : 1,rate);
   }
   chime(kind,at) {
     if (kind==='popper') {
@@ -164,16 +131,9 @@ export class RunAudio {
         this.play('effects','skid',at,.39,1+(e.id%5)*.08);
         this.play('effects','bonk',at+.29,.42,.95+(e.id%3)*.12);
       }
-      if (e.kind==='sleep' && e.id!==s.leader) {
-        if (crossed(e.at+.68)) this.speak('rest',at);
-        if (crossed(e.at+2.15)) this.speak('rest',at,.92);
-        if (crossed(e.at+3.86)) this.speak('wake',at);
-      }
     }
-    if (this.mode==='halt' && crossed(s.frozenUntil-.9)) this.speak('go',at);
   }
   running(s,at) {
-    const resting=s.effects.some(e=>e.kind==='sleep' && e.at+5>s.now);
     while (this.next*STEP<=s.now+.27) {
       const k=this.next++, due=Math.max(at,this.origin+k*STEP);
       const side=k%2 ? 'right' : 'left';
@@ -181,83 +141,37 @@ export class RunAudio {
       // All courses share the original recording. The old synthesized march
       // only covers an unavailable audio file or an unsupported MP3 decoder.
       if(!this.bg)march(k,(key,level,rate=1,delay=0)=>this.play('music',key,due+delay,level,rate));
-      if (resting) this.call=Math.max(this.call,k+9);
-      const i=k-this.call;
-      if (count[i]) this.speak(count[i],due,[1,.99,1.03,1,1.04,1.02,.96][i]);
-      if (i===count.length-1) this.call+=64;
-    }
-  }
-  roomEffects(room,at){
-    const a=room.activity;
-    if(!a)return;
-    const fresh=this.activityId!==a.serial;
-    const before=fresh?a.start-.01:this.roomTime;
-    const crossed=when=>when!=null && when>before && when<=room.time && room.time-when<.36;
-    this.roomTime=room.time;
-    this.activityId=a.serial;
-    if(fresh && room.time-a.start<.3){
-      this.play('effects','mallet',at,.13,pitch(72));
-      this.play('effects','mallet',at+.12,.15,pitch(79));
-    }
-    if(crossed(a.finish)){
-      const phrase=(a.kind==='hide'&&!a.winner)?[67,64]:[72,76,79];
-      phrase.forEach((m,i)=>this.play('effects','mallet',at+.09*i,.19,pitch(m)));
-    }
-    if(a.kind==='balloon' && crossed(a.change?.at)){
-      if(a.change.to<a.change.from)this.play('effects','bonk',at,.29,1.58);
-      else this.play('effects','pluck',at,.25,pitch(81));
-    }
-    if(a.kind==='hide' && !a.done && crossed(a.probe?.at)){
-      this.play('effects','pluck',at,.21,pitch(67));
-      this.play('effects','pluck',at+.1,.16,pitch(63));
-    }
-    if(a.kind==='pillow')for(const shot of a.shots){
-      if(crossed(shot.at))this.play('effects','shaker',at,.14,.75);
-      if(crossed(shot.at+.42))this.play('effects','bonk',at,.29,shot.side==='yi'?1.18:.98);
     }
   }
   update(s) {
-    if(s.hosted && !this.hosted){
-      this.stop();
-      this.hosted=true;
-    }
-    if(s.hosted && (!s.host?.ready || !s.source?.connected || s.paused)){
+    if(!s.host?.ready || !s.source?.connected || s.paused){
       if(this.mode || this.dialogue?.liveBusy)this.stop();
       return;
     }
-    const talking=this.hosted && !!s.host?.mic;
+    const talking=!!s.host.mic;
     if(talking!==this.hostTalking){
       this.hostTalking=talking;
       this.hostMusic.gain.setTargetAtTime(talking ? .22 : 1,this.ctx.currentTime,.045);
     }
     if(s.lobby){
-      // The Mac desk can check its soundtrack before the message panel
-      // connects. Keep receipts, dialogue and activity sounds gated.
-      const connected=!!s.source?.connected;
-      if((!connected&&!this.standbyMusic)||s.paused){if(this.mode)this.stop();return;}
       if(this.mode!=='lobby'||this.roomRound!==s.round){
         this.stop();this.mode='lobby';this.cue=this.startCue;this.roomRound=s.round;
-        this.roomBeat=-1;this.roomEvent=-1;this.activityId=undefined;this.roomTime=-1;
+        this.roomBeat=-1;this.roomEvent=-1;
       }
       const room=s.lobby,at=this.ctx.currentTime+.02,beat=Math.floor(room.time/.49);
-      if(connected && !s.trackOnly)this.roomEffects(room,at);
       if(beat!==this.roomBeat){
-        const note=(s.trackOnly?warmup:roomTunes[room.activity?.kind]||roomTunes.balloon)[beat%16];
-        if(note)this.play('music',room.activity?.kind==='hide'?'pluck':'keys',at,.16,pitch(note));
+        const note=warmup[beat%warmup.length];
+        if(note)this.play('music','keys',at,.16,pitch(note));
         if(beat%4===0)this.play('music','keys',at,.11,pitch([48,55,53,55][(beat/4)%4]));
         this.roomBeat=beat;
       }
-      const cue=Math.max(room.hop?.at??-1,room.hello?.at??-1,room.receipt?.at??-1,room.voteReceipt?.at??-1);
-      if(connected&&cue>this.roomEvent){this.roomEvent=cue;this.play('effects','mallet',at,.23,pitch(79));}
-      this.dialogue?.update(s,at,{fresh:false,change:false,recent:[]});
-      return;
-    }
-    if (s.paused) {
-      if (this.mode) this.stop();
+      const cue=room.hop?.at??-1;
+      if(cue>this.roomEvent){this.roomEvent=cue;this.play('effects','mallet',at,.23,pitch(79));}
+      this.dialogue?.update(s,at);
       return;
     }
     const at=this.ctx.currentTime+.009;
-    const mode=s.photoUntil>s.now ? 'photo' : s.frozenUntil>s.now ? 'halt' : 'run';
+    const mode=s.photoUntil>s.now ? 'photo' : 'run';
     const seq=s.feed[0]?.seq || 0;
     const drift=at-s.now-this.origin;
     if (this.last!==undefined && (s.now<this.last || s.now-this.last>.75 || Math.abs(drift)>.55)) this.stop();
@@ -269,7 +183,7 @@ export class RunAudio {
       this.origin=at-s.now;
       this.next=Math.ceil(s.now/STEP);
       this.mode=mode;
-      if (mode==='run') this.startMusic(s,at);
+      if (mode==='run') this.startMusic(s);
     } else {
       this.origin+=drift*.14;
     }
@@ -279,7 +193,6 @@ export class RunAudio {
       if (mode!=='photo') {
         if (!starting && recent.some(e=>e.sound==='whistle')) {
           this.play('effects','whistle',at,.22);
-          this.speak(mode==='halt'?'halt':'go',at+.21);
         }
         const event=recent.find(e=>!['whistle','photo'].includes(e.sound));
         if (event && s.now-this.lastChime>.20) {
@@ -290,7 +203,7 @@ export class RunAudio {
       }
     }
     if (mode==='run') this.running(s,at);
-    this.dialogue?.update(s,at,{fresh,change,recent});
+    this.dialogue?.update(s,at);
     this.seq=seq;
     this.last=s.now;
   }

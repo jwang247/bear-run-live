@@ -15,7 +15,7 @@ function stage(t,mode='ai'){
     requests.push(JSON.parse(req.body).messages);
     return {ok:false,status:503};
   }});
-  const io=createInteractions(now,null,(...args)=>narrator.cue(...args),false,true),g=io.game;
+  const io=createInteractions(now,null,(...args)=>narrator.cue(...args),false),g=io.game;
   narrator=new Commentary({game:g,now,connected:()=>io.summary().source.connected,api,
     voice:{close(){},async render(_,text){spoken.push(text);return null;}}});
   t.after(()=>narrator.close());

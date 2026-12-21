@@ -8,19 +8,9 @@ export const venues = Object.freeze([
 const words=new Map(venues.flatMap(v=>[[v.short,v.key],[v.name,v.key]]));
 export const venueChoice=text=>words.get(text);
 export const venueFor=key=>venues.find(v=>v.key===key)??venues[0];
-export const emptyVotes=()=>Object.fromEntries(venues.map(v=>[v.key,0]));
-export function resolveVenue(votes,last,random=Math.random){
-  const highest=Math.max(...venues.map(v=>votes[v.key]));
-  if(highest===0){
-    // A first race has four choices. Later draws omit the last course,
-    // even if it was picked by the audience.
-    const pool=venues.filter(v=>v.key!==last);
-    const pick=pool[Math.floor(random()*pool.length)];
-    return {venue:pick.key,count:0,total:0,reason:'random'};
-  }
-  // Only positive ties rotate. A unique winner can return immediately.
-  const start=venues.findIndex(v=>v.key===last)+1;
-  const best=venues.slice(start).concat(venues.slice(0,start)).filter(v=>votes[v.key]===highest);
-  return {venue:best[0].key,count:highest,total:venues.reduce((n,v)=>n+votes[v.key],0),
-    reason:best.length===1?'vote':'tie'};
+
+// Draw once at the start line. Starting the race must keep this course.
+export function nextVenue(last,random=Math.random){
+  const pool=venues.filter(v=>v.key!==last);
+  return pool[Math.floor(random()*pool.length)].key;
 }

@@ -1,9 +1,7 @@
-import {venueChoice} from './gameplay/venues.mjs';
-import {playCommand} from './gameplay/activities.mjs';
+import {giftRule} from './gameplay/gifts.mjs';
 import {createHash, randomUUID} from 'node:crypto';
-import {JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, stripUnsafeText} from './gameplay/game.mjs';
+import {JUMP_TEXT, cleanChatText, cleanNickname, stripUnsafeText} from './gameplay/game.mjs';
 import {classify, hostedCommand, silentComment, singleMessage} from './intents.mjs';
-const giftNames = new Set(gifts.map(({gift})=>gift));
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
 const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
@@ -29,8 +27,8 @@ function giftDetails(value, afterVerb) {
     .replace(/^墨镜([xX×✕*]\d{1,4})连击$/u,'墨镜$1');
   const amount=body.match(/^(?:(一[份束只朵]|\d{1,4}[个份支朵瓶根发枚辆颗束只]?))?(.+?)(?:(?:连击[xX×✕*]?|[xX×✕*])(\d{1,4})[个份支朵瓶根发枚辆颗束只]?)?$/u);
   if(!amount || (amount[1] && amount[3])) return;
-  const gift=canonicalGift(amount[2]);
-  if(!giftNames.has(gift)) return;
+  const gift=giftRule(amount[2])?.gift;
+  if(!gift)return;
   let count=1;
   if(amount[1] && !amount[1].startsWith('一')) count=Number.parseInt(amount[1],10);
   if(amount[3]) count=Number(amount[3]);
@@ -113,7 +111,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
       // proof of delivery. Leave bare, split gift notices out of chat.
       if(hostedCommand(text)?.action!=='receipt'||!/^(?:我|刚才|刚刚)|[吗呢？?]$/u.test(text))return;
     }
-    if(text!==JUMP_TEXT && !venueChoice(text) && !playCommand(text) && text!=='定位小熊' && !(!conversation && text==='找我') &&
+    if(text!==JUMP_TEXT && text!=='定位小熊' && !(!conversation && text==='找我') &&
        !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && singleMessage(text)))))return;
     return {type:'chat',name,text};
   }
@@ -151,7 +149,7 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           // Only a dedicated, structured gift row with an exact menu item
           // can create a review notice. Never infer the sender or quantity.
           if(row?.area==='gift' && row.structured===true && Array.isArray(row.parts) &&
-             row.parts.length<=45 && row.parts.slice(1).some(p=>giftNames.has(canonicalGift(clean(p)))) &&
+             row.parts.length<=45 && row.parts.slice(1).some(p=>giftRule(clean(p))) &&
              giftLine.test(giftText(row.parts.map(clean).join('')))){
             const token=hash(JSON.stringify([refOf(row)??row.key,row.parts]));
             if(!unclearRows.has(token)){

@@ -4,9 +4,12 @@ import { ROUND, PHOTO, LAP, LIMIT, gifts, stripUnsafeText } from './gameplay/gam
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
 
+// These retired game commands must never reach the conversational model.
+const retired=new Set(['救布布','再飞高点','窗帘','沙发','纸箱','一二','布布']);
 // Signup words are local help requests only. No chat creates a runner.
 export function hostedCommand(text) {
   if (typeof text!=='string' || text.length>32 || silentComment(text)) return;
+  if(retired.has(text))return {action:'retired'};
   const key=localQuestion(text);
   if(key)return {action:'aside',key};
   if (/^(?:小熊们?|布布|一二|你们?|这场|这一场)?(?:已经)?跑(?:了)?(?:多久|几分钟|多长时间)(?:了|呀|啊|呢)*[?？]?$/.test(text))return {action:'timeElapsed'};
@@ -28,7 +31,7 @@ export function hostedCommand(text) {
   if (/^(我)?(累了|跑累了|要休息|休息|喝水|补水|喝口水|来杯水|跑不动|好累)[呀啦啊]?$/.test(text)) return {action:'drink'};
   if (text==='一二一' || text==='一二一二') return {action:'chant'};
   if (/^(?:跳|小熊跳一下|小熊跳一跳|一起跳)$/.test(text)) return {action:'jump'};
-  const choice=/^(?:我想去|想去|我选|选|去|投|投票|投给|改投|我要改投|我要去)([\u3400-\u9fff]{2,6}?)吧?$/.exec(text);
+  const choice=/^(?:我想去|想去|我选|选|去|投票|投给|投|改投|我要改投|我要去)([\u3400-\u9fff]{2,6}?)吧?$/.exec(text);
   if(venueChoice(choice?.[1]??text))return {action:'venueHelp'};
   if (/^(?:还剩|还有|还要跑|还得跑|还需要跑|剩)(?:下)?几圈(?:呀|啊|呢|啦|到终点|结束)?[？?]?$/.test(text)) return {action:'lapsLeft'};
   if (/^(?:时间|剩余时间|还剩多久|还要多久|还要跑多久|还剩多少时间|本场时间|下一轮还有多久)[？?]?$/.test(text)) return {action:'timeLeft'};
@@ -165,7 +168,7 @@ export function singleMessage(raw){
     .replace(/,/g,'，').replace(/!/g,'！').replace(/\?/g,'？').replace(/~/g,'～');
   if(!/^[\u3400-\u9fff，。！？、…～0-9]{2,48}$/u.test(value))return;
   const compact=value.replace(/[，。！？、…～]/g,'');
-  if(compact.length<2 ||blocked.test(compact)||privateOrControl.test(compact)||
+  if(compact.length<2 ||retired.has(compact)||blocked.test(compact)||privateOrControl.test(compact)||
     /(\d{3}|(.{1,8})\2{3,})/.test(compact)||giftWords.some(name=>compact.includes(name)))return;
   // Keep short, ordinary quantities but reject other numeric sequences.
   if(/\d/.test(compact.replace(/\d{1,2}(?=点|公里|千米|小时|分钟|只|个|天)/g,'')))return;
@@ -228,8 +231,8 @@ export function localLine(intent, state = {}) {
     case 'repeatHeart': return '如果已经入队，再来小心心算打卡，同一位队员只有一只熊哦。';
     case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';
     case 'bears': return '看前面那一对，白色的是一二，棕色的是布布。';
-    case 'napHelp': return '跑操有个打瞌睡的小插曲，教练一来，小熊就会追上队伍。';
-    case 'haltHelp': return '跑操有个全体立正的环节，停四秒左右就接着跑啦。';
+    case 'napHelp': return '小熊在操场上跟着队伍跑，没有打盹环节。';
+    case 'haltHelp': return '跑操中途没有立正环节，结束后会拍照。';
     case 'pacers': return '星标是陪跑的小熊，不占观众名额，也不参加毕业合影。';
     case 'queue': return '合影时的礼物，还有最后两秒新队员的小心心，排到下一场生效。';
     case 'reset': return '合影后队伍会重排，普通队员离场，皇帝驾到没结束的能接着跑。';

@@ -11,7 +11,7 @@ import {LIMIT,ROUND,PHOTO} from './gameplay/game.mjs';
 
 function setup(t,pipe=false){
   let now=0, output=true, starts=0, cleared=0, link;
-  const rx=createInteractions(()=>now,null,()=>{},false,true);
+  const rx=createInteractions(()=>now,null,()=>{},false);
   const g=rx.game;
   const reader=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
   const stage=createDirector({interactions:rx,localPanel:true,preview:false,clock:()=>now,output:()=>output,clear(){cleared++;},
@@ -56,9 +56,9 @@ test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。系统�
   assert.equal(command('activity','pillow').ok,false);
   const venue=g.venue,shape=g.trackShape;
   assert.ok(venue && ['oval','square'].includes(shape));
-  assert.equal(g.observeTotal(2333,g.round).ok,false);
+  assert.equal(g.depart('likes').reason,'host_required');
   for(let i=0;i<28800;i++)g.tick(1);
-  assert.equal(g.lobby.activity,null);
+  assert.deepEqual(g.snapshot().lobby,{time:28800,hop:null});
   assert.equal(g.elapsed,0);assert.equal(g.distance,0);
   assert.equal(g.venue,venue);assert.equal(g.trackShape,shape);
   assert.equal(g.round,1);assert.equal(g.phase,'lobby');
@@ -271,7 +271,7 @@ test('主持端保留最近 60 条，观众端排队有上限，暂停后不会�
 });
 
 test('本机正式 HTTP 默认只允许同源主持控制，不接受试玩或自行拼接的礼物',async t=>{
-  const s=createStage({localPanel:true,readLikes:async()=>null});
+  const s=createStage({localPanel:true});
   t.after(()=>s.stop());
   s.server.listen(0,'127.0.0.1');await once(s.server,'listening');
   const base='http://127.0.0.1:'+s.server.address().port;
@@ -328,8 +328,9 @@ test('步速投票明示开启，同一人可改票，只有主持人能改变�
 test('代录旧口令和身份问句不回复、不提醒、不续期，礼物疑问仍交主持核实',t=>{
   const {g,command,stage}=setup(t);
   command('open');
+  const before=g.roomInfo();
   for(const text of ['不报名','别人说报名','我要加入吗','怎么才能上跑道','我不选海边','别送东西'])command('record',text);
-  assert.equal(g.players.length,0);assert.equal(g.venueVoters.size,0);
+  assert.equal(g.players.length,0);assert.deepEqual(g.roomInfo(),before);
   const {notices:prior,manualActions,seq}=stage.status();
   for(const text of ['你是真人吗','主播能听见我吗','贴贴 @小雨','同意','取消贴贴']){
     assert.equal(command('record',text).ignored,'silent');
@@ -395,7 +396,7 @@ test('无人控制的单场跑步到期冻结，真实发令续期，挂机不�
 });
 
 test('离线试玩保持独立，公开主持默认长时间不操作会暂停',t=>{
-  const rx=createInteractions(()=>0,null,()=>{},true,true);
+  const rx=createInteractions(()=>0,null,()=>{},true);
   rx.heartbeatUpdate({connected:true});
   let now=0;
   const d=createDirector({interactions:rx,preview:true,output:()=>false,clock:()=>now,clear(){}});

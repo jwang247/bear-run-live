@@ -124,7 +124,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.3</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.4</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -242,7 +242,6 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   </select>
   <label>配乐音量 <input id="volume" type="range" min="0" max="100" value="67"><span id="level">67%</span></label>
   <label>对白音量 <input id="dialogueVolume" type="range" min="0" max="100" value="88"><span id="dialogueLevel">88%</span></label>
-  <small id="cadenceStatus" hidden></small>
   <small id="dialogueStatus">一二和布布 · 实时回应</small>
   <small id="playing">实时解说由观众互动触发</small>
 </div>
@@ -585,31 +584,12 @@ async function connectFrameClock(audioContext, destination, track) {
         super();
         this.rate=options.processorOptions.rate;
         this.ticks=0;
-        this.lastVoice=-1;
-        this.longest=0;
-        this.gaps=0;
         this.index=0;
         this.sent=0;
         this.waiting=false;
-        this.port.onmessage=e=>{
-          this.waiting=false;
-          if(!e.data)this.lastVoice=-1;
-        };
+        this.port.onmessage=()=>{this.waiting=false;};
       }
-      process(inputs, outputs) {
-        // Passive tap on the voice bus only. Leave the clock output silent.
-        const voice=inputs[0][0];
-        if(voice){
-          for(let i=0;i<voice.length;i++){
-            if(Math.abs(voice[i])<.005)continue;
-            const frame=currentFrame+i;
-            if(this.lastVoice>=0 && frame-this.lastVoice>=sampleRate*.25){
-              this.longest=Math.max(this.longest,(frame-this.lastVoice)/sampleRate);
-              this.port.postMessage({longest:this.longest,gaps:++this.gaps});
-            }
-            this.lastVoice=frame;
-          }
-        }
+      process(inputs,outputs) {
         this.ticks+=outputs[0][0].length*this.rate;
         if(this.ticks>=sampleRate) {
           this.ticks-=sampleRate;
@@ -634,15 +614,9 @@ async function connectFrameClock(audioContext, destination, track) {
   });
   node.port.onmessage=event=>{
     if(frameClock!==node) return;
-    if(typeof event.data==='object'){
-      const label=el('cadenceStatus');
-      label.hidden=false;
-      label.textContent='连续对白 · 已测 '+event.data.gaps+' 次人声间隔 · 最长 '+event.data.longest.toFixed(2)+' 秒';
-      return;
-    }
     // The current message has been consumed. Allow one more tick to arrive
     // while the canvas is drawing a large team.
-    node.port.postMessage(!state?.hosted&&state?.source?.connected&&!state.paused&&sound?.dialogue?.level&&!sound.voiceMuted ? 1 : 0);
+    node.port.postMessage(0);
     if(track && track.readyState==='live') track.requestFrame();
     draw(event.data);
   };
@@ -761,32 +735,20 @@ async function begin(id,standby=false){
   meter.connect(destination);
   const buffer=new Float32Array(meter.fftSize);
   const audio=new RunAudio(ctx,meter);
-  audio.standbyMusic=isMac;
-  const hosted=!!state.hosted;
-  const dialogueData=hosted?null:fetch('/dialogue.wav').then(async r=>{
-    if(!r.ok) throw Error('对白音频不可用');
-    return audio.ctx.decodeAudioData(await r.arrayBuffer());
-  }).catch(()=>null);
-  const [missing,clips]=await Promise.all([audio.load({recording:true,hosted}),dialogueData]);
+  await audio.load({recording:true});
   if (sourceId!==id) {
     audio.dispose();
     return;
   }
-  if(missing.some(name=>name!=='music')) {
-    audio.dispose();
-    throw Error('缺少语音 '+missing.filter(name=>name!=='music').join(' '));
-  }
   if(standby){
     try{
-      if(!hosted&&!clips)throw Error('对白音频未就绪');
       await waitForRelease(id);
     }catch(error){audio.dispose();throw error;}
   }
-  // Publish to the event handler only after the recording and voices are ready.
+  // Publish to the event handler only once the music source is ready.
   originalBg=audio.bg;
-  audio.dialogue=new Dialogue(audio,clips);
+  audio.dialogue=new Dialogue(audio);
   audio.dialogue.setVolume(Number(dialogueVolume.value));
-  if(!hosted&&!clips)dialogueStatus.textContent='对白资源未加载';
   audio.onMusicError=()=>{if(sound===audio){originalBg=null;musicStatus();}};
   sound=audio;
   chooseMusic();
@@ -903,7 +865,6 @@ function stop(message) {
   playing.textContent='实时解说由观众互动触发';
   ctx?.close().catch(()=>{});
   ctx=null;
-  el('cadenceStatus').hidden=true;
   const stoppedId=sourceId;
   sourceId=null;
   if(stoppedId) fetch('/stop?id='+stoppedId,{method:'POST',keepalive:true}).catch(()=>{});

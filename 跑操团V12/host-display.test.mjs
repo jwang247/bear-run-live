@@ -14,7 +14,7 @@ const {liveNotice,menu,forecast,cast,header,startingLine}=await import('./gamepl
 delete globalThis.Image;
 
 function state(){
-  const g=new LobbyGame({hosted:true,demo:false});
+  const g=new LobbyGame();
   g.host.open();
   const s=g.snapshot();
   s.source={connected:true};
@@ -65,7 +65,7 @@ test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉�
 test('起跑线沿用本场操场和入队状态，没有旧场景、场地投票或开跑倒计时',()=>{
   const s=state();
   assert.equal(s.trackOnly,true);
-  assert.equal(s.lobby.activity,null);
+  assert.deepEqual(s.lobby,{time:0,hop:null});
   const lines=meter(s).text;
   assert.match(lines,/仅观赛 · 未开放入队/);
   assert.match(lines,/观众入队 2 人/);
@@ -149,7 +149,7 @@ test('不绘制旧观众邀请和配对，仍显示一二和布布的礼物牵�
 
 test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称弹幕能入队',()=>{
   for(const manual of [true,false]){
-    const g=new LobbyGame({hosted:true,demo:false});
+    const g=new LobbyGame();
     g.host.open();
     g.host.manual=manual;
     const frame=()=>({...g.snapshot(),source:{connected:true}});
@@ -213,7 +213,7 @@ test('36 字回执完整可见，合影发声时回执移至字幕下方',()=>{
 
 test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不会在发令时重复入场',()=>{
   for(const preview of [false,true]){
-    const g=new LobbyGame({hosted:true,demo:false,preview});
+    const g=new LobbyGame({preview});
     g.host.open();
     const snapshot=()=>({...g.snapshot(),source:{connected:true,preview}});
     for(const gift of ['墨镜','棒棒糖','小心心']){
@@ -257,14 +257,14 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
 test('查队高亮只放大当前队员，不改变跑道位置或裁掉长屏边缘',()=>{
   const s=race(state());
   s.weather='sun';
-  const player={id:1,joined:0,lane:0,row:1,highlight:48};
-  const view=(front,hosted)=>cast({...s,hosted},front,40,new Map(),{team:[player]})[0];
+  const player={id:1,joined:0,lane:0,row:1};
+  const view=(front,highlight)=>cast(s,front,40,new Map(),{team:[{...player,highlight}]})[0];
   const crop=phoneCrop(9,20);
   for(const shape of ['square','oval']){
     s.trackShape=shape;
     for(let i=0;i<100;i++){
-      const normal=view(i/100,false);
-      const high=view(i/100,true);
+      const normal=view(i/100,0);
+      const high=view(i/100,48);
       assert.ok(high.size>normal.size);
       assert.deepEqual([high.x,high.y],[normal.x,normal.y]);
       const x=phone.x+phone.scale*high.x,half=phone.scale*high.size/2;
@@ -332,13 +332,15 @@ test('临近合影、下场占满与主持人即将超时，固定礼物表并�
 
 test('正式画面直接标明五只陪跑熊的身份，昵称碰撞只改系统牌，真实队员与试玩不变',()=>{
   const player={id:1,name:'陪跑2号',row:0,lane:1};
-  const state={players:[player],now:30,hosted:true,source:{connected:true}};
+  const state={players:[player],now:30,source:{connected:true}};
   const labels=s=>runningOrder(s).team.filter(p=>p.companion).map(p=>p.name);
   const names=['陪跑1号','陪跑2号·2','陪跑3号','陪跑4号','陪跑5号'];
   assert.deepEqual(labels(state),names);
   assert.deepEqual(labels({...state,round:13,source:{connected:false}}),names);
   assert.equal(runningOrder(state).team.find(p=>p.id===1).name,'陪跑2号');
   assert.equal(state.players.length,1);
-  assert.deepEqual(labels({...state,source:{connected:true,preview:true}}),labels({...state,hosted:false}));
-  assert.notDeepEqual(labels({...state,source:{connected:true,preview:true}}),names);
+  const preview={...state,source:{connected:true,preview:true}};
+  assert.equal(labels(preview).length,5);
+  assert.notDeepEqual(labels(preview),names);
+  assert.notDeepEqual(labels(preview),labels({...preview,round:2}));
 });

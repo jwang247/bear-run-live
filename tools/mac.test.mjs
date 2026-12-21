@@ -13,7 +13,7 @@ import {RunAudio} from '../跑操团V12/gameplay/sound.mjs';
 
 const mac=process.platform==='darwin';
 async function setup(t){
-  const stage=createStage({localPanel:true,readLikes:async()=>null});
+  const stage=createStage({localPanel:true});
   t.after(()=>stage.stop());
   stage.server.listen(0,'127.0.0.1');
   await once(stage.server,'listening');
@@ -60,15 +60,20 @@ test('Reader drops old gifts, chat imitations, permissions loss and reconnect re
   }finally{finish()}
 });
 
-test('Mac standby music does not unlock offline interaction effects',()=>{
+test('Mac 起跑线在连接和主持都就绪后才播放伴奏，断线不会播放互动音效',()=>{
   const calls=[];
-  const audio={ctx:{currentTime:0},stop(){},play(group){calls.push(group)},roomEffects(){assert.fail()}};
-  const state={source:{connected:false},lobby:{time:0,receipt:{at:0}},round:1};
+  const audio={ctx:{currentTime:0},stop(){},play(group){calls.push(group)},hostTalking:false};
+  const state={source:{connected:false},host:{ready:true},lobby:{time:0,hop:null},round:1};
   RunAudio.prototype.update.call(audio,state);
   assert.deepEqual(calls,[]);
-  audio.standbyMusic=true;
+  state.source.connected=true;
   RunAudio.prototype.update.call(audio,state);
   assert.ok(calls.length>0 && calls.every(x=>x==='music'));
+  calls.length=0;
+  state.source.connected=false;
+  state.lobby.hop={at:0};
+  RunAudio.prototype.update.call(audio,state);
+  assert.deepEqual(calls,[]);
 });
 
 test('Mac encoder muxes video and sound into a decodable loopback FLV',{skip:!mac,timeout:30000},async t=>{
@@ -111,7 +116,7 @@ test('Native window requires the local reader and excludes previews and mirror s
 test('画面停更后，面板在线或下一次窗口上报均不能恢复礼物与互动', {skip:!mac}, async t=>{
   let now=0,panel;
   const stage=createStage({localPanel:true,windowMode:true,outputClock:()=>now,
-    readLikes:async()=>null,readerFactory(r){panel=r;return ()=>{};},
+    readerFactory(r){panel=r;return ()=>{};},
     commentaryOptions:{voice:{close(){},warm(){},render:async()=>null},api:{used:0}}});
   stage.server.listen(0,'127.0.0.1');await once(stage.server,'listening');
   const origin='http://127.0.0.1:'+stage.server.address().port;
@@ -152,7 +157,7 @@ test('画面停更后，面板在线或下一次窗口上报均不能恢复礼�
 });
 
 test('Mac studio window defaults to local, only the desk can opt into single-turn chat', {skip:!mac}, async t=>{
-  const stage=createStage({localPanel:true,windowMode:true,readLikes:async()=>null,
+  const stage=createStage({localPanel:true,windowMode:true,
     commentaryOptions:{voice:{warm(){},close(){}},api:{used:0,reply(){assert.fail()}}}});
   stage.server.listen(0,'127.0.0.1');
   await once(stage.server,'listening');

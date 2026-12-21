@@ -15,7 +15,7 @@ function fixture(){
     room:{phase:'lobby',round:3},hearts:{received:4},reader:{goodReads:850},
     commentary:{mode:'ai',used:2},waiting:2,privateData:'must not be exposed'};
   const frame={hosted:true,host:{ready:true,manual:false,gifts:true,mic:false},paused:false,round:3,now:20,phase:'lobby',demo:false,
-    lobby:{activity:{kind:'balloon',serial:4},likeSource:'studio',time:4,likes:45},
+    trackOnly:true,trackShape:'oval',venue:'beach',lobby:{time:4,hop:null},
     players:[{id:1,name:'测试名字'}],source:{connected:true,ageMs:7},
     waiting:2,commentary:{room:true,seq:123,hasAudio:true,text:'欢迎测试队员'}};
   const audio=Buffer.alloc(90);audio.write('RIFF');audio.write('WAVE',8);
@@ -48,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261221-14.3');
+  assert.equal(releaseId,'interaction-20261221-14.4');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -128,7 +128,7 @@ test('试玩、失效编码器、模拟画面及镜像链不能冒充真实数�
       assert.equal(mirror.status().upstreamReady,false);
     }finally{mirror.close();}
   }
-  for(const change of [{demo:true},{source:{connected:true,preview:true}},{lobby:{activity:{},likeSource:'preview'}}]){
+  for(const change of [{trackOnly:false},{trackShape:null},{lobby:{time:4,activity:{}}},{demo:true},{source:{connected:true,preview:true}},{lobby:{activity:{},likeSource:'preview'}}]){
     const f=fixture();Object.assign(f.frame,change);
     const mirror=createMirror(f.request);
     try{

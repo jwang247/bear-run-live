@@ -20,16 +20,16 @@ test('客厅、跑操、合影共用角标，暂停或断连保留时间、隐�
     return lines;
   };
   for(const state of [{lobby:{time:15}},{elapsed:32},{album:{},photoUntil:114,now:109}]){
-    const s={...state,source:{connected:true}};
+    const s={...state,hosted:true,trackOnly:true,host:{ready:true},source:{connected:true}};
     const lines=draw(s);
-    const scene=s.lobby?'熊熊客厅':s.album?'毕业合影':'郁金香校园 · 椭圆';
-    assert.deepEqual(lines.map(t=>t.msg),['北京时间','00:00:00',scene,'互动已连接','AI 辅助解说']);
+    const scene=s.album?'毕业合影':'郁金香校园 · 椭圆';
+    assert.deepEqual(lines.map(t=>t.msg),['北京时间','00:00:00',scene,'弹幕互动','AI 辅助解说','系统陪跑']);
     assert.ok(lines.every(t=>t.x-t.w/2>=60 && t.x+t.w/2<=394));
     assert.ok(lines.every(t=>t.y>136 && t.y<166));
     assert.ok(draw(s,midnight+1000).some(l=>l.msg==='00:00:01'));
-    assert.ok(draw({...s,source:{...s.source,preview:true}}).some(l=>l.msg==='北京时间 · 试玩'));
-    for(const item of [{...s,paused:true},{...s,source:{connected:false}},{...s,demo:true}]){
-      assert.deepEqual(draw(item).map(l=>l.msg),['北京时间','00:00:00',scene,item.paused?'暂时休息':'互动连接中']);
+    assert.ok(draw({...s,source:{...s.source,preview:true}}).some(l=>l.msg==='离线试玩'));
+    for(const [item,status] of [[{...s,paused:true},'互动暂停中'],[{...s,source:{connected:false}},'互动连接中断']]){
+      assert.deepEqual(draw(item).map(l=>l.msg),['北京时间','00:00:00',scene,status,'AI 辅助解说','系统陪跑']);
     }
   }
   const html=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');

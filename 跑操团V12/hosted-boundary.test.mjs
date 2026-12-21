@@ -4,8 +4,8 @@ import {createInteractions} from './events.mjs';
 import {tracker} from './panel-events.mjs';
 import {ROUND,PHOTO,LIMIT,gifts} from './gameplay/game.mjs';
 
-function fixture(hosted=true){
-  const api=createInteractions(()=>0,null,()=>{},true,hosted);
+function fixture(){
+  const api=createInteractions(()=>0,null,()=>{},true);
   api.heartbeatUpdate({connected:true});
   const g=api.game;
   let serial=0;
@@ -13,7 +13,7 @@ function fixture(hosted=true){
   const chat=(text,name='星星',uid)=>emit({type:'chat',name,text,...(uid?{uid}:{})});
   const give=(gift,name='星星',count=1,uid)=>emit({type:'gift',name,gift,count,...(uid?{uid}:{})});
   give('小心心');
-  g.depart(hosted?'host':'time');
+  g.depart('host');
   return {api,g,chat,give,last:()=>g.host.recent[0].text};
 }
 
@@ -46,6 +46,29 @@ for(const [gift,seconds,kind] of [
     }
   });
 }
+
+test('礼物排期只决策一次，统计与回执采用同一次决策，重复事件不再计算',t=>{
+  const {g,api}=fixture();
+  const spy=t.mock.method(g,'queueForNext');
+  const gift={type:'gift',name:'松果',gift:'小心心',id:'new-heart'};
+  const result=api.event(gift).body;
+  assert.equal(result.action.queued,false);
+  assert.equal(spy.mock.callCount(),1);
+  assert.equal(api.event(gift).body.ignored,'duplicate');
+  assert.equal(spy.mock.callCount(),1);
+  g.tick(ROUND-1);
+  for(const id of ['reserve','repeat']){
+    assert.ok(api.event({...gift,id}).body.action.queued);
+  }
+  assert.equal(spy.mock.callCount(),3);
+  assert.equal(api.summary().hearts.queued,2);
+  assert.equal(api.summary().waiting,1);
+  assert.equal(g.nextInfo().nextSeats,1);
+  g.tick(1+PHOTO);
+  assert.equal(g.players.length,1);
+  assert.equal(g.players[0].name,'松果');
+  assert.equal(api.summary().waiting,0);
+});
 
 test('最后两秒所有礼物均排到下场，包含已有队员，合影仍只有老队员',()=>{
   for(const {gift} of gifts){
@@ -159,12 +182,4 @@ test('带稳定行标识的同名同礼物保留两条真实增量，复读不�
   assert.deepEqual(read.tick([a,b]).map(e=>e.count),[1,1]);
   assert.deepEqual(read.tick([b]),[]);
   assert.deepEqual(read.tick([{...giftRow(3),ref:b.ref}]).map(e=>e.count),[2]);
-});
-
-test('老版保留原规则，正式版的新字段不进入旧版快照和统计',()=>{
-  const {g,give,api}=fixture(false);
-  g.tick(ROUND-.1);
-  assert.equal(give('闪耀星辰','老版').action.queued,false);
-  assert.equal(g.snapshot().nextFull,undefined);
-  assert.equal(api.summary().giftWindow,undefined);
 });

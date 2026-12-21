@@ -1,6 +1,7 @@
+import {giftRule,giftForQuestion} from './gameplay/gifts.mjs';
 // Hosted replies are local, made from game state and the controlled vocabulary.
 // Neither the display nickname nor the original comment becomes a model prompt.
-import {LIMIT, ROUND, PHOTO, gifts, skies} from './gameplay/game.mjs';
+import {LIMIT, ROUND, PHOTO, skies} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 import {speechText} from './companion.mjs';
 import {localLine} from './intents.mjs';
@@ -18,12 +19,8 @@ export function feedback(game,cmd,text,kind='chat'){
   game.feedback((parts.length?parts.join('')+' · ':'')+text,{kind,uid:cmd.uid});
 }
 
-export function waitingList(game){
-  return new Set(game.pending.filter(c=>c.type==='gift').map(c=>c.uid));
-}
-
 function reservation(g,uid,confirmSeat=false){
-  const index=[...waitingList(g)].indexOf(uid);
+  const index=[...g.waitingList()].indexOf(uid);
   if(index>=0)return '下一场排队第'+(index+1)+'位'+(confirmSeat?'，已保留席位。':'');
   if(g.photo && g.remainingRides().has(g.ids.get(uid)?.id))return '下一场保留席位';
   return '';
@@ -45,10 +42,10 @@ function locate(g,uid){
 }
 
 export function giftResult(g,cmd,queued,returning){
-  const {icon,action}=gifts.find(rule=>rule.gift===cmd.gift);
+  const {icon,action,position}=giftRule(cmd.gift);
   // The queue reserves a seat. It doesn't reserve an exclusive position
   // or guarantee that every received effect survives until the next frame.
-  const notice=['love','swan','flowers'].includes(icon)?'，位置可被接替'
+  const notice=position?'，位置可被接替'
     :['heart','beer','rose'].includes(icon)?'':'，冲突时后者优先';
   if(queued)return reservation(g,cmd.uid)+'，'+cmd.gift+'已登记'+notice+'，无需重复送';
   const label=icon==='heart'&&returning?'爱心打卡':action;
@@ -68,8 +65,6 @@ export function actionReceipt(game,cmd,result) {
   feedback(game,cmd,hint||'等下一轮再试哦','warn');
 }
 
-const giftInfo={flower:'鲜花',water:'抖音',hug:'爱你呦',beer:'大啤酒',giant:'棒棒糖',banana:'玫瑰',
-  emperor:'墨镜',car:'闪耀星辰',holdYi:'天鹅之梦',holdBu:'送你花花',hold:'天鹅之梦',repeatHeart:'小心心',leaderHelp:'加油鸭'};
 const liveNumbers=new Set(['time','count','lapCount','jumpCount']);
 const starting='队伍在起跑线，等教练发令开跑。';
 
@@ -95,7 +90,7 @@ function giftAdvice(g,uid,intent){
   const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
   if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'只有实际收到菜单内礼物才生效。';
-  if(g.queueForNext(uid,'gift',giftInfo[intent]))return '剩余时间不足，这项动作排到下一场。';
+  if(g.queueForNext(uid,giftForQuestion(intent).gift))return '剩余时间不足，这项动作排到下一场。';
 }
 
 function help(g,intent,uid) {
@@ -106,7 +101,7 @@ function help(g,intent,uid) {
   const state={count,round:g.round,seconds,photo,distance:g.distance,weather:g.weather,
     jumps:g.jumpsThisRound,previous:g.previousRace};
   const mutedGift=!g.host.gifts || g.host.manual;
-  if(Object.hasOwn(giftInfo,intent)){
+  if(giftForQuestion(intent)){
     const notice=giftAdvice(g,uid,intent);
     if(notice)return notice;
   }
@@ -124,7 +119,7 @@ function help(g,intent,uid) {
       if(mutedGift)return '礼物互动未开启，先别重复送，找主持核实。';
       if(next)return next+'，请先别重复送。';
       return (g.ids.has(uid)?'已在本场。':'未查到队员。')+'请先别重复送，找主持核实。';
-    case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'下一场已有'+waitingList(g).size+'位排队。');
+    case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'下一场已有'+g.waitingList().size+'位排队。');
     case 'duration':return '跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
     case 'time':return room?starting:photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
     case 'count':return '本场'+count+'位观众，最多'+LIMIT+'人。';
