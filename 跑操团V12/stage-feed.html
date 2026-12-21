@@ -256,7 +256,7 @@ import {hostDesk} from './host-desk.mjs';
 import {venueFor} from './venues.mjs';
 import {previewAudio} from './preview-audio.mjs';
 import {captionParts} from './dialogue-caption.mjs';
-import {renderer} from './paint.mjs';
+import {renderer,syncWarmHearts} from './paint.mjs';
 import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
 import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
@@ -719,6 +719,7 @@ events.onmessage=e=>{
   received=performance.now();
   const last=state;
   state=JSON.parse(e.data);
+  syncWarmHearts(state,last);
   if(!state.source?.connected || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
       (nativeWindow && (last?.singleChat!==state.singleChat || last?.liveReplies!==state.liveReplies)))discardReply();
   else if(last?.commentary && last.commentary.seq!==state.commentary?.seq)epoch++;

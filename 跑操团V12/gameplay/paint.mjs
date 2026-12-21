@@ -284,6 +284,25 @@ export function startingLine(s){
     jump:hop&&ready(s)?{id:hop.white?-1:-2,at:hop.at,until:hop.at+JUMP_SECONDS}:null};
 }
 
+// A running V15 host may predate warmHeartAt. Annotate only the renderer's
+// snapshot, and only for a new seat with an unambiguous, fresh heart receipt.
+export function syncWarmHearts(s,last){
+  if(!last || s.round!==last.round || !s.players.length || (!s.lobby && s.elapsed>=2.6))return;
+  const previous=new Map(last.players.map(p=>[p.id,p]));
+  const hearts=s.lobby && last.lobby && ready(s) && ready(last)
+    ? s.feed?.filter(e=>e.sound==='heart' && e.seq>(last.feed?.[0]?.seq??0)) : null;
+  for(const p of s.players){
+    if(p.warmHeartAt!=null || p.id<=0)continue;
+    const old=previous.get(p.id);
+    if(old){
+      if(old.warmHeartAt!=null)p.warmHeartAt=old.warmHeartAt;
+    }else if(hearts?.some(e=>e.message.replace(/ ×\d+$/u,'')===p.name+' · 加入跑操') &&
+             !s.players.some(q=>q.id!==p.id && q.name===p.name)){
+      p.warmHeartAt=s.now-s.lobby.remaining;
+    }
+  }
+}
+
 // Approach along the runner's own lane, following any change in formation.
 // Both the feet and the shadow meet the moving slot at the end of the jump.
 function heartArrival(a,age,front,slot,shape,busy){

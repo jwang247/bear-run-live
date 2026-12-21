@@ -11,7 +11,7 @@ import {runningOrder} from './gameplay/field.mjs';
 globalThis.Image=class {};
 globalThis.Path2D=class {};
 after(()=>{delete globalThis.Path2D});
-const {liveNotice,menu,forecast,cast,header,startingLine,portrait,drawTeam}=await import('./gameplay/paint.mjs');
+const {liveNotice,menu,forecast,cast,header,startingLine,portrait,drawTeam,syncWarmHearts}=await import('./gameplay/paint.mjs');
 delete globalThis.Image;
 
 function state(){
@@ -315,6 +315,36 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
     arrangeEffects(team,live,live.now,live.front);
     assert.ok(team.some(p=>p.feature==='emperor'));
   }
+});
+
+test('老后台切换新版画面只为新增小心心队员补动画，保留开跑衔接，不重放已有记录',()=>{
+  const g=new LobbyGame({preview:true});
+  const snapshot=()=>{
+    const s=structuredClone({...g.snapshot(),source:{connected:true}});
+    for(const p of s.players)delete p.warmHeartAt;
+    return s;
+  };
+  g.tick(WARMUP-.6);
+  const old=snapshot(),gift={type:'gift',name:'测试 ×2',gift:'小心心',count:3};
+  g.dispatch(gift);
+  g.dispatch({...gift,gift:'墨镜',name:'另一位'});
+  const first=snapshot();
+  for(const prev of [null,{...old,round:0},{...old,paused:true},{...old,feed:first.feed}]){
+    const s=snapshot();syncWarmHearts(s,prev);
+    assert.ok(s.players.every(p=>p.warmHeartAt==null));
+  }
+  syncWarmHearts(first,old);
+  const at=first.players[0].warmHeartAt;
+  assert.ok(Math.abs(at+.6)<1e-6);
+  assert.equal(first.players[1].warmHeartAt,undefined);
+  g.tick(.3);g.dispatch(gift);
+  const next=snapshot();syncWarmHearts(next,first);
+  assert.equal(next.players[0].warmHeartAt,at);
+  g.tick(g.lobby.remaining);
+  const race=snapshot();syncWarmHearts(race,next);
+  const runner=cast(race,race.front,race.now,new Map(),runningOrder(race)).find(a=>a.p.name===gift.name);
+  assert.ok(Math.abs(runner.arrival-.6)<1e-6 && runner.high);
+  assert.equal(g.players.length,2);
 });
 
 function entryFrame(g){
