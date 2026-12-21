@@ -74,7 +74,7 @@ export function signUp(s,photo=false){
 }
 
 const quickHints=['队员发「我在」查位置','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
-const speeds={slow:'慢走',normal:'常速',fast:'加速'};
+export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
 // The roster is always on the infield. Only its status changes. A live
 // vote uses the bottom strip so gift details remain at fixed coordinates.
 export function giftHeading(s){
@@ -113,17 +113,6 @@ export function hostBanners(c,s,t){
     box(c,x-38,400,76,27,12,'#fffbedf7',green,1.4,1.5);
     text(c,label,x,413.5,16,69,green,900);
   }
-}
-
-export function paceBallot(c,poll){
-  box(c,70,804,294,58,16,'#fffbea','#fffff3',1.5,2);
-  text(c,'弹幕投步速 · 可改票',210,818,14,193,green,800);
-  ['slow','normal','fast'].forEach((key,i)=>{
-    const x=78+i*90;
-    box(c,x,829,86,26,10,['#ddf2df','#fff0c9','#ffdfdc'][i]);
-    text(c,speeds[key],x+20,842,14,32,ink,900);
-    text(c,poll[key]+' 票',x+60,842,13.5,45,green,900);
-  });
 }
 
 export function photoResult(c,s,t){

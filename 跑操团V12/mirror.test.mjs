@@ -48,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261221-14.5');
+  assert.equal(releaseId,'interaction-20261221-14.6');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])

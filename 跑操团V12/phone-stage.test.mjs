@@ -40,18 +40,48 @@ test('phone framing is display-only and the saved live URL works on later starts
   assert.deepEqual(launchMode(['--phone','--mirror']),{port:8810,mirror:true,localPanel:false,preview:false});
 });
 
-test('天气条只在开跑后显示，位于两种跑道下方',async()=>{
+// fillText's maxWidth and the font's em height bound the label even for
+// wide CJK fonts. Check the whole text slot instead of just its anchor.
+function captureBallot(draw,state){
+  const boxes=[],labels=[];
+  const c=new Proxy({
+    roundRect(x,y,w,h){boxes.push({left:x,right:x+w,top:y,bottom:y+h});},
+    fillText(label,x,y,width){
+      const height=Number(/([\d.]+)px/.exec(c.font)[1]);
+      assert.equal(c.textBaseline,'middle');
+      const left=c.textAlign==='center'?x-width/2:c.textAlign==='right'?x-width:x;
+      labels.push({label,left,right:left+width,top:y-height/2,bottom:y+height/2});
+    }
+  },{get:(obj,k)=>obj[k]??(()=>{})});
+  draw(c,state);
+  return {boxes,labels};
+}
+const inside=(a,b)=>a.left>=b.left && a.right<=b.right && a.top>=b.top && a.bottom<=b.bottom;
+const disjoint=(a,b)=>a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top;
+
+test('天气与步速仅在开跑后显示，标题和高票数不遮挡或溢出各自的卡片',async t=>{
   globalThis.Image=class {};
+  t.after(()=>delete globalThis.Image);
   const {forecast}=await import('./gameplay/paint.mjs');
-  delete globalThis.Image;
   const s={source:{connected:true},host:{ready:true},votes:{sun:1,snow:2,rain:0}};
-  const text=[];
-  const c=new Proxy({fillText:(label,x,y)=>text.push({label,x,y})},{get:(obj,k)=>obj[k]??(()=>{})});
-  forecast(c,{...s,source:{connected:false}});
-  forecast(c,{...s,lobby:{time:0,hop:null}});
-  assert.equal(text.length,0);
-  forecast(c,s);
-  assert.ok(text.some(t=>t.label.includes('弹幕换天气')));
-  assert.ok(text.every(t=>t.y>phone.y+phone.scale*877.5 && t.y<843 && t.x<350));
-  assert.equal(text.length,4);
+  for(const [poll,title,choices] of [
+    [null,'弹幕换天气',['晴天1票','下雪2票','下雨0票']],
+    [{slow:1234,normal:2000,fast:1766},'弹幕投步速',['慢走1234票','常速2000票','加速1766票']]
+  ]){
+    const state={...s,host:{...s.host,poll}};
+    for(const patch of [{source:{connected:false}},{lobby:{time:0,hop:null}},{paused:true}]){
+      assert.deepEqual(captureBallot(forecast,{...state,...patch}),{boxes:[],labels:[]});
+    }
+    const {boxes:[frame,...cells],labels}=captureBallot(forecast,state);
+    assert.ok(labels.some(t=>t.label.includes(title)));
+    for(const [i,line] of labels.entries()){
+      assert.ok(inside(line,frame),line.label);
+      for(const other of labels.slice(i+1))assert.ok(disjoint(line,other),line.label+' / '+other.label);
+    }
+    const captions=cells.map(cell=>{
+      assert.ok(inside(cell,frame));
+      return labels.filter(line=>inside(line,cell)).map(line=>line.label).join('').replace(/\s/g,'');
+    });
+    for(const choice of choices)assert.ok(captions.includes(choice),choice);
+  }
 });

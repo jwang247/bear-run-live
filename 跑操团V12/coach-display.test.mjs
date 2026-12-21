@@ -25,22 +25,57 @@ function capture(draw,state,time=state.now){
   return calls;
 }
 
-test('虚拟教练始终署名，长屏不切边，两个跑道和合影留出画面',t=>{
-  globalThis.Path2D=class {};
-  t.after(()=>delete globalThis.Path2D);
-  const draw=coachDesk();
-  for(const trackShape of ['oval','square']){
-    const calls=capture(draw,{...base,trackShape});
-    assert.ok(calls.some(([k,text])=>k==='fillText'&&text==='虚拟教练'));
-    const [,x,y]=calls.find(([k])=>k==='translate');
-    const [,,,w,h]=calls.find(([k])=>k==='roundRect');
-    for(const [a,b] of [[9,16],[1206,2622],[9,20]]){
-      const crop=phoneCrop(a,b);
-      assert.ok(x>=crop.left && x+w<=crop.right && y+h<900);
+// Use the first painted frame, including the tabletop's screen translation.
+// Comparing layout constants would miss a renderer that still draws at an old offset.
+function frame(calls){
+  let dx=0,dy=0;
+  for(const [op,x,y,w,h] of calls){
+    if(op==='translate'){dx+=x;dy+=y;}
+    if(op==='roundRect'){
+      assert.ok(w>0 && h>0);
+      return {left:dx+x,right:dx+x+w,top:dy+y,bottom:dy+y+h};
     }
+  }
+  assert.fail('缺少卡片外框');
+}
+
+test('两种跑道的无字熊爪窗与天气、步速卡对齐，顶部保留 AI 标识，长屏不裁切',async t=>{
+  globalThis.Path2D=class {};
+  globalThis.Image=class {};
+  t.after(()=>{delete globalThis.Path2D;delete globalThis.Image;});
+  const {forecast,liveNotice}=await import('./gameplay/paint.mjs');
+  const draw=coachDesk();
+  let previous;
+  for(const trackShape of ['oval','square']){
+    const state={...base,trackShape};
+    const calls=capture(draw,state),desk=frame(calls);
+    assert.ok(calls.some(([op])=>op==='clip'));
+    assert.ok(calls.every(([op])=>op!=='fillText' && op!=='strokeText'));
+    const mast=capture(liveNotice,state);
+    const ai=mast.find(([op,label])=>op==='fillText' && label==='AI 辅助解说');
+    assert.ok(ai);
+    const [,,x,y,width]=ai;
+    let top=Infinity,bottom=0;
     for(let i=0;i<1000;i++){
       const edge=track(i/1000,0,-.5,trackShape);
-      if(phone.x+phone.scale*edge.x>=x)assert.ok(phone.y+phone.scale*edge.y<y);
+      const screenY=phone.y+phone.scale*edge.y;
+      top=Math.min(top,screenY);
+      bottom=Math.max(bottom,screenY);
+    }
+    assert.ok(y>0 && y<top);
+    for(const poll of [null,{slow:1234,normal:2000,fast:1766}]){
+      const ballot=frame(capture(forecast,{...state,host:{...state.host,poll}}));
+      assert.equal(ballot.top,desk.top);
+      assert.equal(ballot.bottom,desk.bottom);
+      assert.ok(desk.left-ballot.right>=10);
+      assert.ok(desk.top>bottom && desk.bottom<900);
+      if(previous)assert.deepEqual({desk,ballot},previous);
+      previous={desk,ballot};
+      for(const [a,b] of [[9,16],[1206,2622],[9,20]]){
+        const crop=phoneCrop(a,b);
+        assert.ok(ballot.left>=crop.left && desk.right<=crop.right);
+        assert.ok(x-width/2>=crop.left && x+width/2<=crop.right);
+      }
     }
   }
   assert.deepEqual(capture(draw,{...base,photoUntil:20}),[]);
@@ -56,6 +91,7 @@ test('候跑和开跑的熊爪动作按独立时钟插帧，暂停掉线时回�
       const age=i/45;
       const state={...base,now:12+age,coach:{kind,age,seq:1,pointer:{x:1,y:.25}}};
       const calls=capture(draw,state);
+      assert.ok(calls.every(([op])=>op!=='fillText' && op!=='strokeText'),kind);
       if(!changed && JSON.stringify(calls)!==JSON.stringify(rest))changed=true;
     }
     assert.ok(changed,kind);

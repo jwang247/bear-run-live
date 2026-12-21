@@ -1,12 +1,12 @@
 import {giftImages} from './gifts.mjs';
 import {coachDesk} from './coach.mjs';
-import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,paceBallot,photoResult,waterCup} from './host-display.mjs';
+import {ready,atStart,hostMast,signUp,giftsActive,giftHeading,hostBanners,speeds,photoResult,waterCup} from './host-display.mjs';
 import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
 import {flowerFlight,windColumn} from './spiral.mjs';
-import {phone,playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
+import {phone,playSpace,paintShade,paintAlbum,photoCam,lowerRow} from './phone-stage.mjs';
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
 import {drawBadges,drawName,fitName} from './nametags.mjs';
@@ -113,7 +113,10 @@ export function menu(c,s,t) {
 }
 
 const forecasts=[
-  ['sun','#81460c'],['snow','#1a5775'],['rain','#484288']
+  ['sun','#834707','#ffe8ad'],['snow','#155577','#dbefff'],['rain','#514087','#ebe3ff']
+];
+const paces=[
+  ['slow','#205539','#def2da'],['normal','#78511d','#ffedc2'],['fast','#8c3431','#ffddd4']
 ];
 function skyIcon(c,key,x,y) {
   c.save();
@@ -138,19 +141,30 @@ function skyIcon(c,key,x,y) {
   c.restore();
 }
 
-// A small, quiet weather strip below the outer lane, in screen space.
-// It stays outside the track and never replaces a player's event or a gift.
+// Switching the question changes only the ballot contents.
 export function forecast(c,s) {
   if(atStart(s)||!ready(s))return;
+  const {ballotX:x,ballotWidth:w,y,height:h,radius:r}=lowerRow;
+  const poll=s.host.poll,mid=x+w/2,ink='#1b563d';
+  const pad=8,gap=5,col=(w-2*pad-2*gap)/3;
   c.save();
-  if(s.host.poll){paceBallot(c,s.host.poll);c.restore();return;}
-  box(c,70,804,294,58,16,'#fffbea','#fffff3',1.5,2);
-  text(c,'弹幕换天气 · 3 人同选',210,818,14,193,'#245843',800);
-  forecasts.forEach(([key,ink],i)=>{
-    const x=78+i*90,n=s.votes?.[key]??0;
-    box(c,x,829,86,26,10,['#ffe6ae','#dceeff','#e8e0f9'][i]);
-    c.save();c.translate(x+12,842);c.scale(.76,.76);skyIcon(c,key,0,0);c.restore();
-    text(c,skies[key]+' '+n+'票',x+52,842,14.3,61,ink,800);
+  box(c,x,y,w,h,r,'#fffdf3','#fffef8',1.5,2);
+  const title=poll?'弹幕投步速 · 可改票':'弹幕换天气 · 3 人同选';
+  text(c,title,mid,y+17,15.5,169,ink,900);
+  for(const side of [-1,1]){
+    box(c,mid+side*120-12,y+16,24,1.5,.75,'#d1dcbf');
+    paw(c,mid+side*96,y+17,13,'#79a36a');
+  }
+  (poll?paces:forecasts).forEach(([key,color,fill],i)=>{
+    const left=x+pad+i*(col+gap),cy=y+48;
+    box(c,left,cy-16,col,32,10,fill);
+    if(poll){
+      text(c,speeds[key],left+20,cy,14.5,31,color,900);
+      text(c,poll[key]+' 票',left+(col+33)/2,cy,14,col-40,color,800);
+    }else{
+      c.save();c.translate(left+13,cy);c.scale(.84,.84);skyIcon(c,key,0,0);c.restore();
+      text(c,skies[key]+' '+(s.votes?.[key]??0)+'票',left+(col+19)/2,cy,14.5,col-26,color,800);
+    }
   });
   c.restore();
 }

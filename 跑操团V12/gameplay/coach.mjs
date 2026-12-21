@@ -1,6 +1,7 @@
 // The virtual coach sits in screen space, clear of the lanes and the gift card.
 // Each moving part is drawn independently in a 240 × 144 tabletop.
-import {box,oval,text,grad,clamp,ease,mix,TAU} from './field.mjs';
+import {box,oval,grad,clamp,ease,mix,TAU} from './field.mjs';
+import {lowerRow} from './phone-stage.mjs';
 import {coachTiming as beats} from './coach-cues.mjs';
 import {ready} from './host-display.mjs';
 
@@ -184,16 +185,12 @@ export function coachDesk(){
       dx*=Math.exp(-dt*20);dy*=Math.exp(-dt*20);
     }else dx=dy=0;
 
-    c.save();
-    c.translate(350,s.trackShape==='square'?795:786);
-    box(c,0,0,127,102,18,'#fffdea','#fffff2',1,3);
-    box(c,2.5,2.5,122,97,16,'#155740');
-    oval(c,28,17,4.7,3.3,'#ffdb89');
-    for(const i of [-1.5,-.5,.5,1.5])oval(c,28+3.4*i,10+Math.abs(i)*1.7,1.45,2.05,'#ffdb89',i*.28);
-    text(c,'虚拟教练',74,15,15.5,77,'#fffef0',900);
-    c.translate(2.5,27);
-    c.beginPath();c.roundRect(0,0,122,72.5,[8,8,16,16]);c.clip();
-    c.scale(122/240,72.5/144);c.lineCap=c.lineJoin='round';
+    const {deskX,deskWidth:w,y,height:h,radius:r}=lowerRow;
+    c.save();c.translate(deskX,y);
+    box(c,0,0,w,h,r,'#fffdf3','#fffef8',1.5,2);
+    c.translate(3,3);
+    c.beginPath();c.roundRect(0,0,w-6,h-6,r-3);c.clip();
+    c.scale((w-6)/240,(h-6)/144);c.lineCap=c.lineJoin='round';
     action(c,a?.kind,t,dx,dy);
     c.restore();
   };
