@@ -1,9 +1,11 @@
 import {venueFor} from './venues.mjs';
+import {LIMIT} from './game.mjs';
 const el=id=>document.getElementById(id);
 const failures={
-  capacity:'即将合影或下场已满，暂时不能开启礼物反馈。请先核对名额和排队情况。',
+  review:'请先在伴侣核对未读清的礼物，再确认处理。请勿让观众重复赠送。',
+  capacity:'本场或下场已满，或即将合影，暂时不能开启礼物反馈。请先核对名额和排队情况。',
   inactive:'长时间没有主持操作，先核对现场状况，再决定是否恢复礼物反馈。',
-  empty:'先邀请一位观众发「报名」，有队员后才能开跑。',stale:'场次刚刚发生变化，请按当前场次操作。',
+  stale:'场次刚刚发生变化，请按当前场次操作。',
   paused:'请先恢复主持。',offline:'消息还没有接通，请检查直播伴侣的评论和礼物面板。',output:'请先启动本机视频源，确认输出正常。',
   roster:'本轮已有队员，不能中途切换身份来源。',pause_first:'切换消息来源前，请先暂停互动。',
   no_reader:'读取器不可用，请使用手动代录。',input:'请核对真实昵称和口令。',unsupported_command:'未识别这条口令，请由主持人直接回应。',
@@ -67,13 +69,18 @@ export function hostDesk(refresh){
     el('hostState').textContent=reasons[h.reason]||'准备中';
     const safe=el('safetyHint');
     safe.hidden=simulated||closed;
-    safe.dataset.alert=String(h.caution||h.reason==='unattended');
-    safe.textContent=h.reason==='unattended'?'已暂停游戏和礼物反馈。请核对未处理的互动。直播伴侣仍可能在播，若离席请立即下播。':
+    const noClient=!info.windowMode&&info.ready&&info.activeClients===0;
+    const stopped=!live&&h.reason!=='waiting';
+    safe.dataset.alert=String(stopped||h.caution||noClient);
+    safe.textContent=stopped?'已暂停游戏和礼物反馈。请核对未处理的互动。直播伴侣仍可能在播，若离席请立即下播。':
       h.caution?'约 '+Math.max(1,Math.ceil((d.untilPauseMs??0)/1000))+' 秒后自动暂停。请回应观众或在伴侣结束直播。':
+      noClient?'本机视频流暂无接收端。请核对伴侣预览和手机画面，勿把本机预览当作已推流。':
       '连续 3 分钟无主持操作会暂停互动。话筒声音、面板在线和观众消息不会延长时间。';
     const attention=d.notices;
-    el('attention').hidden=closed||!(attention?.check||attention?.host);
+    el('attention').hidden=closed||!(attention?.check||attention?.host||attention?.chat||attention?.unclear);
     el('attentionText').textContent=[
+      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，已隐藏菜单。请核对伴侣记录，无需重复赠送。':'',
+      attention?.chat?'有 '+attention.chat+' 条闲聊未接入单句回复，请查看伴侣原评论并现场回应。':'',
       attention?.host?'有 '+attention.host+' 条询问主持或解说方式，请在现场回答。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
@@ -81,8 +88,10 @@ export function hostDesk(refresh){
       live&&!d.output?'本机画面有延迟，请先核对输出，暂勿送礼。':
       !live?(h.reason==='offline'?'请核对漏收的互动。连接恢复后请主动确认，再按需开启礼物。':
         !d.output?'先启动本机画面，再核对麦克风、真人出镜与 AI 标识。':'请保持现场主持，确认画面、声音和输入，再继续。'):
+      h.reviewGifts?'先在直播伴侣核对未读清的礼物。可读事件仍会处理，原评论可继续互动。':
       h.mic?'小熊已让声，请用直播伴侣麦克风现场讲解。':lobby?
-        (count?'队员已就位，可以发令开跑。':'发「报名」加入跑操，首位队员到达后就能发令。'):
+        (count?'队员已就位，可以发令开跑。':simulated?'可直接发令，或点「模拟小心心」测试入队。':
+          h.gifts?'可直接发令，只有已绑定的礼物事件能让观众入队。':'可直接发令让系统队员开跑，当前未开放观众入队。'):
         frame.phase==='race'?'听听观众想慢走还是加速，带队改变节奏。':'回顾这场比赛，下一轮仍需教练发令。';
     el('inputSelect').hidden=simulated||d.input==='external';
     el('inputMode').value=d.input;
@@ -102,14 +111,14 @@ export function hostDesk(refresh){
     el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
     el('endHost').hidden=simulated;
     el('hostGifts').hidden=h.manual||simulated||!live;
-    el('hostGifts').disabled=busy||(!h.gifts&&(h.caution||frame.nextFull||frame.giftWindow==='next'));
+    el('hostGifts').disabled=busy||(!h.gifts&&(h.caution||h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
     el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'起跑线':frame.phase==='race'?'跑操中':'合影中');
     el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
     el('hostDepart').hidden=!lobby;
-    el('hostDepart').disabled=!live||busy||!count;
-    el('hostDepart').textContent=count?'教练发令开跑':'等第一位队员报名';
+    el('hostDepart').disabled=!live||busy;
+    el('hostDepart').textContent=count?'教练发令开跑':'教练发令 · 系统队员先跑';
     el('paceActions').hidden=frame.phase!=='race';
     el('hostPoll').hidden=frame.phase!=='race'||!!h.poll;
     el('hostPoll').disabled=busy||!live;
@@ -135,7 +144,7 @@ export function hostDesk(refresh){
     const preset=h.poll?'poll':frame.phase;
     if(topic!==preset){
       topic=preset;
-      const words=h.poll?['慢走','常速','加速','报名','我在']:lobby?['报名','怎么加入','我在','你好','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['报名'];
+      const words=h.poll?['慢走','常速','加速','我在']:lobby?['怎么加入','我在','你好','小熊跳一下']:frame.phase==='race'?['我在','累了','还有几圈','一二一','小熊跳一下']:['我在','我排第几','本轮口令'];
       el('hostPresets').replaceChildren(...words.map(word=>{
         const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
         b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
@@ -143,12 +152,16 @@ export function hostDesk(refresh){
     }
     const alert=d.disconnects?' · 断联 '+d.disconnects+' 次':'';
     const elapsed=a?.lastHandledMs;
-    el('hostMetrics').textContent='已处理评论 '+(a?.comments||0)+' · 礼物 '+(a?.gifts||0)+alert+
+    const c=info.commentary;
+    el('hostMetrics').textContent='已受理评论 '+(a?.comments||0)+' · 礼物事件 '+(a?.gifts||0)+alert+
+      (c&&(chat||c.chatAccepted||c.chatSkipped)?'\n单句受理 '+c.chatAccepted+' · 本机发布 '+c.chats+' · 待发 '+c.chatWaiting+' · 撤下 '+c.chatWithdrawn+
+        ' · 未受理（含重复） '+c.chatSkipped+
+        (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
       (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请向观众说明。':'')+
       (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
       (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+
-      '\n'+(Number.isFinite(elapsed)?'上次有效处理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚无有效互动')+
+      '\n'+(Number.isFinite(elapsed)?'上次受理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚未受理互动')+' · 本机显示回执 '+(d.receipts||0)+
       (d.grouped?' · '+d.grouped+' 条合并提示':'')+
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
       (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+

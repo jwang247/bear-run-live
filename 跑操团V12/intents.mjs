@@ -4,8 +4,7 @@ import { ROUND, PHOTO, LAP, LIMIT, gifts, stripUnsafeText } from './gameplay/gam
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
 
-// Only explicit, whole comments may change a roster or a vote.
-// Questions such as “怎么加入” are never a registration request.
+// Signup words are local help requests only. No chat creates a runner.
 export function hostedCommand(text) {
   if (typeof text!=='string' || text.length>32) return;
   const key=localQuestion(text);
@@ -16,8 +15,7 @@ export function hostedCommand(text) {
   if (/^(?:常速|保持原速|正常跑)$/.test(text))return {action:'paceNormal'};
   if (/^(?:加速|快一点|快点)$/.test(text))return {action:'paceFast'};
   if (/^(?:现在|这是|当前)?(?:是)?第几(?:轮|场|局)(?:了|呀|呢)?[？?]?$/.test(text))return {action:'roundNumber'};
-  // Declining and asking are not registration, even if the comment contains
-  // a keyword that would normally produce onboarding help.
+  if (/^(?:我)?不(?:报名|加入|入队)(?:也|还)?(?:能|可以)(?:玩|参加|互动|投票)吗[？?]?$/.test(text))return {action:'freePlay'};
   if (/(?:不想|不愿|不要|别|不|取消)(?:再|给我|让我)?(?:报名|加入|入队|加我)/.test(text))return {action:'decline'};
   if (/^(?:小熊|布布|一二|主播|你们?)?(?:听得[见到]|能听[见到])(?:我|我的声音)?吗[？?]?$/.test(text))return {action:'hostQuestion'};
   if (/(?:录播|挂机|真人|机器人|是人还是|是[ Aa][iI]|人工智能|有人(?:在|吗)|谁在(?:说话|直播)|(?:看得见|看得到|看到).*(?:评论|弹幕))/.test(text))return {action:'hostQuestion'};
@@ -39,7 +37,7 @@ export function hostedCommand(text) {
   if (/^(?:开跑|怎么还没开跑|为什么还没开始|开始了吗|什么时候开跑|还有多久开跑)[？?]?$/.test(text)) return {action:'startHelp'};
   if (/^(?:下一场去哪里|接下来去哪里|去哪儿跑|去哪跑|怎么选场地|在哪里跑|选场地|换地图|场地|地图|(?:本场|这场|现在|这里)(?:是)?(?:什么|哪个)?(?:场地|地图|操场)|这是什么地方)[？?]?$/.test(text)) return {action:'venueHelp'};
   if (/^(?:本轮口令|口令|本轮怎么玩|玩什么|换|可以干什么)[？?]?$/.test(text)) return {action:'commands'};
-  if (/^(?:玩法|怎么玩|规则|一起跑吧|免费玩法)[？?]?$/.test(text)) return {action:'howTo'};
+  if (/^(?:玩法|怎么玩|规则|一起跑吧)[？?]?$/.test(text)) return {action:'howTo'};
   if (/^(?:这个礼物是做什么的|查看礼物|怎么查礼物|礼物玩法)[？?]?$/.test(text)) return {action:'giftHelp'};
   if (/^抖音(?:有什么用|是做什么的|有什么效果)?[？?]?$/.test(text)) return {action:'waterHelp'};
   if (/^加油鸭(?:有什么用|是做什么的|有什么效果)?[？?]?$/.test(text)) return {action:'leaderHelp'};
@@ -206,9 +204,9 @@ export function localLine(intent, state = {}) {
       return '上场队伍跑完'+p.laps+'圈，'+p.count+'位观众入队。'+highlight;
     }
     case 'join':
-      if (photo || (left !== null && left <= 2)) return '这时新来的小心心队员，会在下一场出发。';
-      if (n === LIMIT) return '本场满员啦，下一场再一起跑吧！';
-      return '菜单里的礼物都能入队。发「小熊跳一下」也能免费互动。';
+      if (photo || (left !== null && left <= 2)) return '弹幕不能排队，下一场席位以实际登记为准。';
+      if (n === LIMIT) return '本场已满，跑操时仍可投天气票。';
+      return '礼物互动开启后，只有实际收到菜单内礼物才能入队。';
     case 'freePlay': return '不用入队也能玩！跑操时发「小熊跳一下」，还能发「下雪」投票选天气。';
     case 'repeatHeart': return '如果已经入队，再来小心心算打卡，同一位队员只有一只熊哦。';
     case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';

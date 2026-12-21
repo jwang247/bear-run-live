@@ -7,7 +7,7 @@ import {venueChoice} from './gameplay/venues.mjs';
 import {playCommand} from './gameplay/activities.mjs';
 import { JUMP_TEXT, canonicalGift, cleanChatText, cleanNickname, gifts, skies } from './gameplay/game.mjs';
 import { classify, hostedCommand, isConversationTopic, singleMessage } from './intents.mjs';
-import {feedback,waitingList,signupResult,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
+import {feedback,waitingList,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const knownGifts = new Set(gifts.map(({ gift }) => gift));
 const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
@@ -39,7 +39,7 @@ function remember(map, key, value, limit) {
 }
 
 export function createInteractions(clock = () => performance.now(), priorStats, onCue, preview=false, hosted=false, offerChat) {
-  const game = new LobbyGame({ preview, hosted, demo: false, allowChatJoin: hosted, carryPlayers: false, runningOrder });
+  const game = new LobbyGame({ preview, hosted, demo: false, allowChatJoin: false, carryPlayers: false, runningOrder });
   const seen = new Map();
   const greetings = new Map();
   let helloCount=0;
@@ -262,8 +262,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       }
       const pair=/^(取消贴贴$|贴贴(?=\s|@|＠|$)|同意(?=\s|@|＠|$))/.exec(text)?.[0];
       if(hosted){
-        if(special?.action==='signup')action=command.text='加入';
-        else if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
+        // A typed sign-up is a rules question. Only gifts can add a runner.
+        if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
         else if(pair){
           if(game.lobby||game.photo){
             if(id!==null)remember(seen,id,true,recentIds);
@@ -314,7 +314,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     }
 
     const queued = command.text!==JUMP_TEXT && game.queueForNext(uid,command.type,command.gift,command.text,command.count);
-    // A photo can already contain a free sign-up or a preserved ride.
+    // A photo can already have a gift reservation or a preserved ride.
     const returning = queued
       ? waitingList(game).has(uid) || game.remainingRides().has(game.ids.get(uid)?.id)
       : game.ids.has(uid);
@@ -371,10 +371,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     lastAction = { type: value.type, action, ...(command.count && { count: command.count }), queued };
     if(hosted){
       if(command.gift)feedback(game,command,giftResult(game,command,queued,returning),'gift');
-      else if(command.text==='加入'){
-        feedback(game,command,signupResult(game,command,queued,returning),'join');
-        if(!queued&&!returning)notify({fact:'join',roomAnswer:game.lobby?'报名成功，等教练发令！':'新队员加入啦，跟上小熊！'});
-      }else if(command.text===JUMP_TEXT){
+      else if(command.text===JUMP_TEXT){
         feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
       }else feedback(game,command,action==='取消贴贴'?'回到队伍啦！':game.ids.get(uid)?.mate?'牵手成功，一起跑！':'已邀请，等对方同意');
     }

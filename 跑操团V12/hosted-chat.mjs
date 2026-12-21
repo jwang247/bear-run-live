@@ -6,18 +6,25 @@ import {speechText} from './companion.mjs';
 import {localLine} from './intents.mjs';
 
 const nameParts=new Intl.Segmenter('zh',{granularity:'grapheme'});
-const short=name=>Array.from(nameParts.segment(name),p=>p.segment).slice(0,7).join('');
 export function feedback(game,cmd,text,kind='chat'){
-  if(game.hosted)game.feedback(short(cmd.name)+' · '+text,{kind,uid:cmd.uid});
+  if(!game.hosted)return;
+  const parts=Array.from(nameParts.segment(cmd.name),p=>p.segment).slice(0,7);
+  // The desk clips at 36 code points. Keep the receipt intact, including
+  // the last warning, without splitting an emoji in the sender's name.
+  if(kind==='gift'){
+    const budget=36-3-Array.from(text).length;
+    while(parts.length && Array.from(parts.join('')).length>budget)parts.pop();
+  }
+  game.feedback((parts.length?parts.join('')+' · ':'')+text,{kind,uid:cmd.uid});
 }
 
 export function waitingList(game){
-  return new Set(game.pending.filter(c=>c.type==='gift'||(game.hosted&&c.text==='加入')).map(c=>c.uid));
+  return new Set(game.pending.filter(c=>c.type==='gift').map(c=>c.uid));
 }
 
-function reservation(g,uid){
+function reservation(g,uid,confirmSeat=false){
   const index=[...waitingList(g)].indexOf(uid);
-  if(index>=0)return '下一场排队第'+(index+1)+'位';
+  if(index>=0)return '下一场排队第'+(index+1)+'位'+(confirmSeat?'，已保留席位。':'');
   if(g.photo && g.remainingRides().has(g.ids.get(uid)?.id))return '下一场保留席位';
   return '';
 }
@@ -26,35 +33,30 @@ function locate(g,uid){
   const player=g.ids.get(uid);
   const next=reservation(g,uid);
   if(next && (g.photo||!player))return next;
-  if(g.photo || (!player && !g.lobby && g.elapsed>=ROUND-2)){
-    if(g.nextInfo().nextFull)return '下一场已满，暂时无法排队';
-    return g.photo?'合影中，发「报名」跑下一场':'发「报名」排到下一场';
-  }
-  if(!player)return g.players.length>=LIMIT?'本场已满，下场再报名':'看到你啦，发「报名」免费入队';
+  if(g.photo)return g.nextInfo().nextFull?'下一场已满，未查到你的席位':'合影中，未查到你的下一场席位';
+  if(!player)return '未查到你的队员或排队记录';
   player.highlight=g.now+5;
   if(g.lobby){
     g.lobby.locateId=player.id;
     g.lobby.locateUntil=g.lobby.time+4;
-    return '已报名，等教练发令';
+    return '已入队，等教练发令';
   }
   return next?'已点亮小熊，'+next:'已点亮你的小熊！';
 }
 
-export function signupResult(g,cmd,queued,returning){
-  if(queued)return reservation(g,cmd.uid);
-  if(returning && !g.lobby && g.elapsed>=ROUND-2)
-    return reservation(g,cmd.uid)||(g.nextInfo().nextFull?'已在本场，下一场已满':'已在本场，合影时再报下一场');
-  if(returning)return locate(g,cmd.uid);
-  return g.lobby?'报名成功，等教练发令':'加入成功，小熊亮起来啦！';
-}
-
 export function giftResult(g,cmd,queued,returning){
-  if(queued)return cmd.gift+'已登记，'+reservation(g,cmd.uid)+'，无需重复送';
-  const label=cmd.gift==='小心心'&&returning?'爱心打卡':gifts.find(rule=>rule.gift===cmd.gift).action;
-  if(cmd.gift==='大啤酒'&&cmd.count%2===0)return '切换偶数次，原样返回啦！';
-  if(g.lobby && cmd.gift!=='小心心')return '已登记，起跑时'+label;
-  // The number is a received gift quantity, not a promise to play N times.
-  return cmd.count>1?cmd.gift+' ×'+cmd.count+'，'+label:label;
+  const {icon,action}=gifts.find(rule=>rule.gift===cmd.gift);
+  // The queue reserves a seat. It doesn't reserve an exclusive position
+  // or guarantee that every received effect survives until the next frame.
+  const notice=['love','swan','flowers'].includes(icon)?'，位置可被接替'
+    :['heart','beer','rose'].includes(icon)?'':'，冲突时后者优先';
+  if(queued)return reservation(g,cmd.uid)+'，'+cmd.gift+'已登记'+notice+'，无需重复送';
+  const label=icon==='heart'&&returning?'爱心打卡':action;
+  if(icon==='beer'&&cmd.count%2===0)return '切换偶数次，原样返回啦！';
+  if(g.lobby && icon!=='heart')return '已入队，'+label+'已登记'+notice;
+  // Counts describe receipts, not repetitions, duration or control of a slot.
+  const quantity=cmd.count>1?'收到'+cmd.gift+' ×'+cmd.count+'，':'';
+  return quantity+label+notice;
 }
 
 const waitHint={
@@ -62,37 +64,43 @@ const waitHint={
   jump_unavailable:'这会儿不能跳，稍后再试',
 };
 export function actionReceipt(game,cmd,result) {
-  const hint=result.ignored==='already_queued'?'下一场已保留席位，无需重复报名':waitHint[result.ignored];
+  const hint=result.ignored==='already_queued'?'下一场已保留席位，无需重复操作':waitHint[result.ignored];
   feedback(game,cmd,hint||'等下一轮再试哦','warn');
 }
 
 const giftInfo={flower:'鲜花',water:'抖音',hug:'爱你呦',beer:'大啤酒',giant:'棒棒糖',banana:'玫瑰',
   emperor:'墨镜',car:'闪耀星辰',holdYi:'天鹅之梦',holdBu:'送你花花',hold:'天鹅之梦',repeatHeart:'小心心',leaderHelp:'加油鸭'};
 const liveNumbers=new Set(['time','count','lapCount','jumpCount']);
-const signup='发「报名」就能免费入队。';
-const after='合影中，发「报名」跑下一场。';
 const starting='队伍在起跑线，等教练发令开跑。';
 
 function commands(g){
-  if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':after;
+  if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'正在合影，发「我在」查下一场席位。';
   if(g.host.poll)return '发「慢走」「常速」或「加速」，可改票。';
-  return '发「我在」定位，发「累了」补水。';
+  return '发「我在」查队，发「累了」补水。';
 }
 
-function giftAdvice(g,uid,intent){
+function giftUnavailable(g){
+  if(g.host.notices.unclear)return '礼物核对中，暂勿送礼。';
+  if(g.host.manual)return '手动模式不接收礼物，弹幕不能入队。';
+  if(!g.host.ready || !g.host.gifts)return '礼物互动未开启，弹幕不能入队。';
   if(g.host.caution)return '即将暂停，暂勿送礼。';
   const {nextFull,giftWindow}=g.nextInfo();
   if(nextFull)return '下一场已满，暂勿送礼。';
-  if(!g.photo && g.players.length>=LIMIT)return '本场已满，暂勿送礼。';
-  if(!g.host.gifts || g.host.manual)return '礼物互动未开启，发「报名」免费入队。';
+  if(g.players.length>=LIMIT && giftWindow!=='next')return '本场已满，暂勿送礼。';
+}
+
+function giftAdvice(g,uid,intent){
+  const notice=giftUnavailable(g);
+  if(notice)return notice;
+  const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
-  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'可以问礼物名称，报名免费。';
+  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'只有实际收到菜单内礼物才生效。';
   if(g.queueForNext(uid,'gift',giftInfo[intent]))return '剩余时间不足，这项动作排到下一场。';
 }
 
 function help(g,intent,uid) {
   const room=g.lobby,photo=g.photo;
-  const next=reservation(g,uid);
+  const next=reservation(g,uid,intent==='join');
   const seconds=Math.max(0,Math.ceil(photo?g.photoUntil-g.now:ROUND-g.elapsed));
   const count=g.players.length,laps=Math.floor(g.distance+1e-8);
   const state={count,round:g.round,seconds,photo,distance:g.distance,weather:g.weather,
@@ -103,16 +111,15 @@ function help(g,intent,uid) {
     if(notice)return notice;
   }
   switch(intent){
-    case 'join':case 'freePlay':
+    case 'join':
       if(next)return next;
       if(g.host.caution)return '即将暂停，暂勿送礼。';
-      if(photo || (!room&&seconds<=2)){
-        if(g.nextInfo().nextFull)return '下一场已满，暂时无法排队。';
-        return !photo&&g.ids.has(uid)?'已在本场，合影时再报下一场。':'发「报名」免费排到下一场。';
-      }
-      if(count>=LIMIT)return '本场已满，还能发「小熊跳一下」。';
-      return signup;
-    case 'findHelp':return '发「我在」查队，已报名可定位小熊。';
+      if(!photo && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
+      return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
+        ?'弹幕不能排队，实收的菜单内礼物排到下一场。'
+        :'弹幕不能入队，只认实际收到的菜单内礼物。');
+    case 'freePlay':return '弹幕不能入队，跑操时可以免费投天气票。';
+    case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
       if(mutedGift)return '礼物互动未开启，先别重复送，找主持核实。';
       if(next)return next+'，请先别重复送。';
@@ -128,7 +135,7 @@ function help(g,intent,uid) {
     case 'weather':case 'sun':case 'snow':case 'rain':
       return room?'现在是'+skies[g.weather]+'，开跑后三人同选可换天气。':photo?'下一场开跑后可选天气。':'发「晴天」「下雨」或「下雪」，三人同选切换。';
     case 'jumpHelp':return photo?commands(g):'发「小熊跳一下」试试吧！';
-    case 'like':return room?'教练发令后开跑。':'跑操可以免费参与。';
+    case 'like':return '点赞不会入队，跑操时可以投天气票。';
     case 'leader':return g.leader?'戴领队标记的小熊在排头。':'默认由一二和布布带队。';
     case 'napHelp':case 'haltHelp':return '教练控制跑步节奏，留意教练口令。';
     case 'pacers':return '带星标的是系统陪跑，不占入队名额。';
@@ -136,7 +143,7 @@ function help(g,intent,uid) {
     case 'holdYi':return '「天鹅之梦」牵一二，下一位可接棒。';
     case 'holdBu':return '「送你花花」牵布布，下一位可接棒。';
     case 'previousRace':return g.previousRace?'上场有'+g.previousRace.count+'名队员，跑完'+g.previousRace.laps+'圈。':'首场合影后才能回顾哦。';
-    case 'reset':return '合影后重新组队，可再发「报名」。';
+    case 'reset':return '合影后重新组队，发「我在」查队。';
     default:return localLine(intent,state);
   }
 }
@@ -164,7 +171,7 @@ export function answer(g,cmd,action,intent,notify){
       if(room)room.drinkUntil=room.time+4;
       else{
         const p=g.ids.get(uid)??g.players[Math.floor(Math.random()*g.players.length)];
-        if(!p)return reply('还没有队员，先发「报名」吧！');
+        if(!p)return reply('还没有观众入队，暂时无法递水。');
         p.drinkUntil=g.now+4;
         p.highlight=g.now+4;
       }
@@ -186,9 +193,8 @@ export function answer(g,cmd,action,intent,notify){
     case 'kindWords':return reply('隔空抱抱，今天也辛苦啦！','chat');
     case 'talk':return reply('你喜欢晴天跑步，还是听小雨声？','chat');
     case 'photoHelp':return reply(g.photo?commands(g):'本场已入队的小熊，跑完一起合影。','help','photoHelp');
-    case 'howTo':
-      if(g.host.caution||g.photo||g.players.length>=LIMIT||g.elapsed>=ROUND-2)return reply(help(g,'join',uid));
-      return reply('发「报名」免费入队，发「我在」查队。','help','join');
+    case 'signup':case 'howTo':intent='join';break;
+    case 'freePlay':intent='freePlay';break;
     case 'giftHelp':return reply(giftAdvice(g,uid,action),'help','freePlay');
     case 'waterHelp':intent='water';break;
     case 'leaderHelp':return reply(giftAdvice(g,uid,action)||'「加油鸭」对应前排领队，可以接棒。','help','leader');
@@ -200,7 +206,7 @@ export function answer(g,cmd,action,intent,notify){
   if(liveNumbers.has(intent) && !room && !g.photo)notify({fact:intent});
   // Counts, timestamps and personal status may be stale when speech starts.
   const stable=room && ['time','lapCount','jumpCount'].includes(intent);
-  const personal=['queue','missing','leader'].includes(intent) || (['join','freePlay'].includes(intent) && (reservation(g,uid)||g.elapsed>=ROUND-2));
+  const personal=['queue','missing','leader'].includes(intent) || (intent==='join' && (reservation(g,uid)||g.ids.has(uid)||g.elapsed>=ROUND-2));
   const speak=stable || (!personal&&!liveNumbers.has(intent));
   const fact=['sun','rain','snow'].includes(intent)?'weather':intent;
   return reply(text,'help',speak?fact:null);

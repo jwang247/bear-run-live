@@ -139,7 +139,11 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   const relay = new FlvRelay();
   let encoder;
   let lastPacket = null;
-  const emitting=()=>Boolean((windowMode || encoder) && outputFresh(lastPacket,outputClock()));
+  let lastEncoded = null;
+  const emitting=()=>{
+    const now=outputClock();
+    return outputFresh(lastPacket,now) && (windowMode || !!encoder && outputFresh(lastEncoded,now));
+  };
   const activeStage=()=>viewers.size>0&&(!localPanel||emitting());
   let session = '';
   let encoderWarning = '';
@@ -178,6 +182,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if(job.pid>0)job.kill();
     }
     relay.reset();
+    lastEncoded=null;
     if(!preview)director?.guard();
     session = '';
     initialPacket = false;
@@ -193,7 +198,18 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     encoderWarning = '';
     job.stdin.on('error', error => { if (encoder === job) encoderWarning = error.message; });
     job.stderr.on('data', bytes => { if (encoder === job) encoderWarning = bytes.toString().trim().slice(-420); });
-    job.stdout.on('data', bytes => { if (encoder === job) relay.push(bytes); });
+    job.stdout.on('data', bytes => {
+      if(encoder!==job)return;
+      const before=relay.videoTimestamp;
+      relay.push(bytes);
+      if(relay.videoTimestamp===null){lastEncoded=null;return;}
+      if(before===relay.videoTimestamp)return;
+      const now=outputClock();
+      // Inspect the previous gap first. A recovered encoder cannot silently
+      // re-enable interactions after a freeze.
+      if(!outputFresh(lastEncoded,now))director?.guard();
+      lastEncoded=now;
+    });
     job.on('error', error => { if (encoder === job) encoderWarning = error.message; });
     job.on('close', code => {
       if (encoder !== job) return;
@@ -320,10 +336,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         else if(preview && team.phase==='race' && ['sun','snowfall','rain'].includes(cmd.kind)){
           const id=++testId,text={sun:'晴天',snowfall:'下雪',rain:'下雨'}[cmd.kind];
           result=interactions.event({type:'chat',name:'天气投票'+id,text,id}).body;
-        }else if(preview && ['jump','heart','hello','glasses','signup'].includes(cmd.kind)){
+        }else if(preview && ['jump','heart','hello','glasses'].includes(cmd.kind)){
           const id=++testId;
           const item=cmd.kind==='heart'||cmd.kind==='glasses'?{type:'gift',gift:cmd.kind==='heart'?'小心心':'墨镜'}:
-            {type:'chat',text:{jump:'小熊跳一下',hello:'你好',signup:'报名'}[cmd.kind]};
+            {type:'chat',text:{jump:'小熊跳一下',hello:'你好'}[cmd.kind]};
           result=director.event({...item,id,name:'试玩队员'+id}).body;
         }
         return send(res,result.ok?200:409,{...result,room:team.roomInfo()});
@@ -361,6 +377,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
+          ...(!windowMode&&!preview?{encodedAgeMs:lastEncoded===null?null:outputClock()-lastEncoded}:{}),
           ageMs: lastPacket===null ? null : outputClock() - lastPacket, encoder: encoder?.pid ?? null, encoderWarning,
         });
       }

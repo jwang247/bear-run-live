@@ -24,12 +24,12 @@ async function run(list,race,interval,mode='ai'){
    return {ok:false,status:503};
  }});
  const old=api.reply.bind(api);api.reply=async v=>{attempts.push(v.topic);return old(v)};
- const io=createInteractions(now,null,(q,g)=>voice.cue(q,g),false,true),game=io.game;
+ const io=createInteractions(now,null,(q,g)=>voice.cue(q,g),false,true,(...args)=>voice.single(...args)),game=io.game;
  const wav=Buffer.alloc(44+48000*2).toString('base64');
  voice=new Commentary({game,now,connected:()=>io.summary().source.connected,api,
  voice:{render:async()=>wav,close(){}}});voice.setMode(mode);
  io.heartbeatUpdate({connected:true});game.host.open();game.host.control('gifts',true);
- game.dispatch({type:'chat',name:'试跑员',uid:'seed',text:'加入'});
+ game.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
  if(race)assert.equal(game.host.control('depart').ok,true);
  async function wait(dt){
    for(let i=0;i<dt*4;i++){
@@ -40,7 +40,7 @@ async function run(list,race,interval,mode='ai'){
  for(const [i,prompt] of list.entries()){
    const gift=prompt.startsWith('+'),name='测试'+(i+1);
    const row={area:gift?'gift':'chat',structured:true,parts:gift?[name,'送出',prompt.slice(1),'x1']:[name,'：',prompt]};
-   const item=parseRow(row,{conversation:true}),before=game.host.seq;
+   const item=parseRow(row,{conversation:true,singleChat:true}),before=game.host.seq;
    const b=item?io.event({...item,id:'evt'+i,uid:'u'+i}).body:null;
    const reply=game.host.seq>before?game.host.recent[0].text.split(' · ').slice(1).join(' · '):'';
    if(game.host.seq>before)generated++;
@@ -52,10 +52,17 @@ async function run(list,race,interval,mode='ai'){
  assert.equal(game.phase,race?'race':'lobby');
  const summary={n:list.length,parsed:rows.filter(r=>r.parsed).length,receipts:generated,uniqueReceipts:new Set(rows.map(r=>r.reply).filter(Boolean)).size,
   topics:attempts.length,wouldSend:api.used,lines:played.length,hasAudio:played.filter(l=>l.audio).length,skip:voice.info().discarded};
+ const c=voice.info();
+ Object.assign(summary,{accepted:io.summary().interaction.comments+io.summary().interaction.gifts,
+   chatAccepted:c.chatAccepted,published:c.chats,localFallbacks:c.fallbacks,
+   chatSkipped:c.chatSkipped,chatWithdrawn:c.chatWithdrawn,chatWaiting:c.chatWaiting,
+   displayed:game.host.receipts,grouped:game.host.grouped});
+ assert.equal(c.chatAccepted,c.chats+c.chatWaiting+c.chatWithdrawn);
  voice.close();
  return {summary,rows,played,attempts};
 }
 const result={};
+for(const mode of ['local','chat'])for(const interval of [5,1])result[mode+interval]=await run(mixed,true,interval,mode);
 for(const race of [false,true])for(const interval of [5,1])result[(race?'running':'ready')+interval]=await run(mixed,race,interval);
 for(const [name,group] of Object.entries(mixes))result[name]=await run(group,true,5);
 result.talkLocal=await run(talk,true,5,'local');

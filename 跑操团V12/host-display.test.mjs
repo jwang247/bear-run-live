@@ -62,43 +62,47 @@ test('三阶段保留 AI、系统陪跑和手动模式提示，长屏不裁掉�
   inFrame(capture(c=>forecast(c,race(s))));
 });
 
-test('起跑线沿用本场操场和报名牌，没有旧场景、场地投票或开跑倒计时',()=>{
+test('起跑线沿用本场操场和入队状态，没有旧场景、场地投票或开跑倒计时',()=>{
   const s=state();
   assert.equal(s.trackOnly,true);
   assert.equal(s.lobby.activity,null);
   const lines=meter(s).text;
-  assert.match(lines,/发「报名」免费入队/);
+  assert.match(lines,/仅观赛 · 未开放入队/);
   assert.match(lines,/观众入队 2 人/);
   assert.match(lines,/等待发令/);
   assert.match(lines,/教练发令后开跑/);
   assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|自动|马上出发|05:00|第 1 圈/);
   assert.equal(capture(c=>forecast(c,s)).text,'');
-  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/礼物特效开跑后生效/);
+  assert.match(meter({...s,host:{...s.host,gifts:true}}).text,/冲突动作以后一个为准/);
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));
   assert.doesNotMatch(title(s),/客厅/);
-  assert.match(result(s).text,/发「报名」排下一场 · 已排队 2 人/);
+  assert.match(result(s).text,/仅观赛 · 未开放入队 · 已排队 2 人/);
   assert.match(result(s).text,/秒后回起跑线/);
-  assert.match(board({...race(s),elapsed:ROUND-1}).text,/排下一场/);
+  assert.match(board({...race(s),elapsed:ROUND-1}).text,/未开放入队/);
 });
 
-test('免费口令和原十二种礼物按开关分开，手动模式与满员撤掉礼物表',()=>{
+test('观赛口令和原十二种礼物按开关分开，手动模式与满员撤掉礼物表',()=>{
   const s=state();
   s.host.gifts=false;
   s.host.pace='fast';
   s.feed=[{message:'不应显示的旧引导',until:99}];
   const guide=board(s);
-  for(const label of ['免费入队','我在','累了','还有几圈','小熊跳一下','加速'])assert.ok(guide.text.includes(label));
+  for(const label of ['仅观赛 · 未开放入队','我在','累了','还有几圈','小熊跳一下','加速'])assert.ok(guide.text.includes(label));
   assert.doesNotMatch(guide.text,/小心心|旧引导/);
   s.host.gifts=true;
   assert.equal(showGifts(s),true);
   const enabled=board(s);
   for(const {gift} of gifts)assert.ok(enabled.text.includes(gift),gift);
-  assert.match(enabled.text,/免费入队/);
+  assert.match(enabled.text,/仅指定礼物可入队/);
+  assert.match(meter(s).text,/仅指定礼物可入队/);
+  assert.match(result(s).text,/本场入队已结束.*礼物排下场，暂勿送礼/);
+  assert.match(board({...s,source:{connected:true,preview:true}}).text,/模拟礼物入队/);
   inFrame(enabled,phone);
   s.host.manual=true;
   assert.equal(showGifts(s),false);
   assert.doesNotMatch(board(s).text,/小心心/);
+  for(const panel of [meter(s),board(s),result(s)])assert.match(panel.text,/仅观赛 · 未开放入队/);
   s.host.manual=false;
   s.players=Array(LIMIT).fill(s.players[0]);
   assert.doesNotMatch(board(s).text,/小心心|免费入队/);
@@ -106,10 +110,42 @@ test('免费口令和原十二种礼物按开关分开，手动模式与满员�
   assert.match(meter(s).text,/本场已满/);
 });
 
+test('零观众时系统陪跑可展示，手动代录和关闭礼物不宣称弹幕能入队',()=>{
+  for(const manual of [true,false]){
+    const g=new LobbyGame({hosted:true,demo:false});
+    g.host.open();
+    g.host.manual=manual;
+    const frame=()=>({...g.snapshot(),source:{connected:true}});
+    const s=frame();
+    s.host.gifts=manual; // Even a stale gift flag cannot enable manual entry.
+    for(const frame of [meter(s),board(s),result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
+      assert.match(frame.text,/仅观赛 · 未开放入队/);
+      assert.doesNotMatch(frame.text,/报名|免费|送出|小心心|等第一位|先有观众|需有队员/);
+    }
+    assert.equal(g.host.control('depart').ok,true);
+    g.tick(39);
+    const active=frame();
+    assert.match(capture(c=>header(c,active,1,39)).text,/观众入队 0 人/);
+    assert.match(capture(c=>forecast(c,active)).text,/弹幕换天气/);
+    const order=runningOrder(active);
+    assert.equal(order.team.filter(p=>p.companion).length,5);
+    assert.ok(order.team.every(p=>p.companion||p.pacer));
+    const vote=board({...active,host:{...s.host,poll:{slow:1,normal:2,fast:3},feedback:{text:'收到投票'}}});
+    assert.match(vote.text,/发口令投票/);
+    assert.match(vote.text,/未开放入队/);
+    g.tick(ROUND+2-active.elapsed);
+    const album=frame();
+    assert.equal(album.album.players.length,0);
+    const ending=capture(c=>photoResult(c,album,album.now));
+    assert.match(ending.text,/一二布布完成跑操/);
+    assert.doesNotMatch(ending.text,/报名|免费|送出|小心心/);
+  }
+});
+
 test('每种暂停和面板失联时三阶段都停掉互动引导，不显示旧回执、礼物表或天气投票',()=>{
   const s=state();
   s.host.gifts=true;
-  s.host.feedback={kind:'join',seq:1,text:'小树刚刚报名'};
+  s.host.feedback={kind:'gift',seq:1,text:'小树刚刚入队'};
   for(const reason of ['waiting','offline','output','paused','closed','stale','pausedFrame']){
     const halted={...s,paused:reason==='pausedFrame',source:{connected:reason!=='stale'},
       host:{...s.host,ready:reason==='stale'||reason==='pausedFrame',reason}};
@@ -126,9 +162,9 @@ test('每种暂停和面板失联时三阶段都停掉互动引导，不显示�
 
 test('36 字回执完整可见，合影发声时回执移至字幕下方',()=>{
   const s=state();
-  const message='柠檬树下的小布丁 · 你的报名已经收到啦，等教练发令就能一起去海边跑步哦！'.slice(0,36);
+  const message='柠檬树下的小布丁 · 你的小熊已经到位啦，等教练发令就能一起去海边跑步哦！'.slice(0,36);
   assert.equal(message.length,36);
-  s.host.feedback={kind:'join',seq:5,text:message};
+  s.host.feedback={kind:'gift',seq:5,text:message};
   for(const panel of [meter(s),board(s),result(s)])assert.ok(panel.text.includes(message),panel.text);
   const spoken=result({...s,photoCaption:true});
   assert.ok(spoken.text.includes(message));
@@ -197,6 +233,15 @@ test('查队高亮只放大当前队员，不改变跑道位置或裁掉长屏�
       assert.ok(x-half>=crop.left && x+half<=crop.right);
     }
   }
+});
+
+test('投票明细和教练选择分行显示，票数不会被换行拆开',()=>{
+  const s=race(state());
+  s.host.feedback={kind:'coach',decision:{slow:1234,normal:2000,fast:1766,total:5000,choice:'慢走'}};
+  const card=board(s);
+  assert.ok(card.labels.some(l=>l.label==='慢 1234 · 常 2000 · 快 1766'));
+  assert.ok(card.labels.some(l=>l.label==='共 5000 票 · 教练选慢走'));
+  inFrame(card,phone);
 });
 
 test('投票卡显示发令前的三档真实票数，关闭或暂停后不再出现',()=>{

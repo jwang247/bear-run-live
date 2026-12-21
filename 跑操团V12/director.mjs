@@ -1,4 +1,4 @@
-import {cleanNickname} from './gameplay/game.mjs';
+import {cleanNickname,LIMIT} from './gameplay/game.mjs';
 import {randomUUID} from 'node:crypto';
 
 const fail=reason=>({ok:false,reason});
@@ -60,7 +60,10 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
     return interactions.event(item);
   }
-  const receiver={event,heartbeatUpdate,setReaderHealth:interactions.setReaderHealth};
+  const receiver={event,heartbeatUpdate,setReaderHealth:interactions.setReaderHealth,
+    reviewGifts(count){
+      if(input==='panel' && h.ready && h.gifts)h.attention('unclear',count);
+    }};
   function close(){
     if(endReader){const end=endReader;endReader=undefined;end();}
   }
@@ -111,8 +114,11 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     if(!preview&&!output())return fail('output');
     if(action==='gifts'&&value===true){
       if(h.caution)return fail('inactive');
+      if(h.notices.unclear)return fail('review');
       const {nextFull,giftWindow}=g.nextInfo();
-      if(nextFull||giftWindow==='next')return fail('capacity');
+      // Gate the switch only. An already-enabled source still needs to
+      // acknowledge members, rejected arrivals and next-round reservations.
+      if(g.players.length>=LIMIT||nextFull||giftWindow==='next')return fail('capacity');
     }
     if(action==='mic')clear();
     if(action==='record'){
@@ -127,10 +133,9 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(!result.body.ignored)acted();
       return result.body;
     }
-    const previousMic=h.mic,previousPace=h.pace,closingPoll=!!h.poll;
+    const previousPace=h.pace,closingPoll=!!h.poll;
     const result=h.control(action,value);
     if(result.ok && !result.ignored && (['depart','poll'].includes(action) ||
-        (action==='mic'&&h.mic!==previousMic) ||
         (action==='pace'&&(previousPace!==h.pace||closingPoll))))acted();
     return result;
   }

@@ -124,7 +124,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 </style>
 <canvas width="1080" height="1920" id="field"></canvas>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.1</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V14.2</span></div>
   <div class="statusLine">
     <h1>现场主持</h1>
     <span id="hostState" role="status">准备中</span>
@@ -201,9 +201,8 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <small id="trialTip"></small>
   </div>
   <div class="actions">
-    <button class="primary" data-room="signup" hidden>模拟报名</button>
     <button data-room="photo" hidden>跳到合影</button>
-    <button data-room="heart" hidden>模拟小心心</button>
+    <button class="primary" data-room="heart" hidden>模拟小心心</button>
     <button data-room="glasses" hidden>模拟墨镜</button>
     <button data-room="jump" hidden>小熊跳一下</button>
     <button data-room="hello" hidden>打招呼</button>
@@ -231,7 +230,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <option value="ai">DeepSeek 解说（仅预设话题）</option>
     <option value="off">关闭语音解说，保留互动回执</option>
   </select>
-  <small id="replyHelp">默认使用本机问答。单句聊天每次只回答当前一句，报名、礼物和口令由本机处理。</small>
+  <small id="replyHelp">默认使用本机问答。单句聊天每次只回答当前一句，礼物和跑操口令由本机处理。</small>
   <small id="replyPrivacy">选择单句聊天后，本机会将筛选通过的单条聊天内容发送给 DeepSeek，不附昵称或对话历史。DeepSeek 按用量计费。</small>
   <small id="replyStatus" role="status">正在读取解说状态…</small>
 </div>
@@ -416,9 +415,9 @@ function roomDesk(){
   el('roomValue').textContent='第 '+state.round+' 场';
   const course=state.trackShape==='square'?'方形跑道':'椭圆跑道';
   el('roomTip').textContent=photo?'合影后回到起跑线，等教练发令。':course+' · '+
-    (r?(preview?'点击模拟报名，再点教练发令开跑。':'报名后由教练发令，发令前不消耗礼物时间。'):
+    (r?(preview?'可用模拟小心心测试入队，教练发令后开跑。':'教练可直接发令，发令前不消耗礼物特效时间。'):
       preview?'可模拟互动，也可以提前合影。':'可发「我在」找小熊，发「累了」喝口水。');
-  const keys=preview?(photo?['signup','heart']:['signup','jump','hello','heart','glasses',...(r?[]:['photo','sun','rain','snowfall'])]):[];
+  const keys=preview?(photo?['heart']:['jump','hello','heart','glasses',...(r?[]:['photo','sun','rain','snowfall'])]):[];
   for(const b of document.querySelectorAll('[data-room]')){
     b.hidden=!keys?.includes(b.dataset.room);
     b.disabled=sending||inUse||!state.source?.connected;
@@ -564,8 +563,8 @@ async function updateRelay(){
       heartStats.textContent='小心心 '+h.received+' 颗 · 直接入队 '+h.joined+' 次 · 打卡 '+h.checkins+' 次 · 预约 '+h.queued+' 次 · 当前排队 '+data.waiting+' 人'+(h.rejected?' · 未入队 '+h.rejected+' 次':'');
     }
     inUse=Boolean(data.encoder) && !sourceId;
-    connection.textContent=data.ready?
-      '本机视频流已就绪 · '+data.activeClients+' 个接收端 · 数据延迟 '+data.ageMs+' 毫秒':
+    connection.textContent=data.encoder&&(!Number.isFinite(data.encodedAgeMs)||!outputFresh(0,data.encodedAgeMs))?'等待本机编码器输出新的视频帧':data.ready?
+      (data.activeClients?'本机视频流 · '+data.activeClients+' 个接收端':'本机视频流暂无接收端，请核对伴侣')+' · 数据延迟 '+data.ageMs+' 毫秒':
       data.encoderWarning || '等待本机视频流';
     if(windowMode)connection.textContent='Mac 独立窗口 · 无需添加在线视频';
     if(inUse) connection.textContent='本机视频源已由另一个页面启动，请保留原页面。';
@@ -699,7 +698,7 @@ events.onmessage=e=>{
       (last?.commentary && !state.commentary))discardReply();
   roomDesk();
   coach.frame(state);
-  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.manual?'由主持人代录观众弹幕，不接收礼物。':state.host?.gifts?'已接通 · '+gifts.length+' 种礼物 · 弹幕可免费报名':'已接通评论 · 暂未启用礼物反馈';
+  source.textContent=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.manual?'由主持人代录观众弹幕，不接收礼物。':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · '+gifts.length+' 种礼物可入队 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
   received=performance.now();
   if (!timer) {
     timer=setInterval(draw,1000/(state.source?.preview?30:15));

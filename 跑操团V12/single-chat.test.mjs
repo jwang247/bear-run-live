@@ -49,7 +49,7 @@ test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文�
   const {g,io,chat,requests,spoken,lines,step,n}=fixture(t,{send:text=>response(pairs.find(p=>p[0]===text)[1])});
   for(const [i,[text,,answer]] of pairs.entries()){
     if(i===2){
-      g.dispatch({type:'chat',name:'试跑员',uid:'seed',text:'加入'});
+      g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
       assert.ok(g.host.control('depart').ok);
     }
     const event=parseRow(row(text),options);
@@ -112,7 +112,8 @@ test('礼物、报名、口令、状态与主持核对走本机，聊天关闭�
   }
   assert.equal(io.event({type:'gift',name:'松果',gift:'小心心',id:'gift'}).body.ok,true);
   await step();
-  assert.equal(g.players.length,2);
+  assert.equal(g.players.length,1);
+  assert.equal(g.players[0].name,'松果');
   assert.equal(g.host.notices.host,1);
   for(const mode of ['local','off','ai']){
     n.setMode(mode);assert.notEqual(chat('我的风筝飞到树上了').intent,'singleChat');await step();
@@ -164,7 +165,7 @@ test('暂停、换模式、断线、接管、切场和过期均丢弃迟到的�
     if(reason==='mic')g.host.control('mic',true);
     if(reason==='expire')await step(15);
     if(reason==='depart'){
-      g.dispatch({type:'chat',name:'试跑员',uid:'seed',text:'加入'});
+      g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
       g.host.control('depart');
     }
     n.tick();assert.ok(signal.aborted,reason);
@@ -172,6 +173,30 @@ test('暂停、换模式、断线、接管、切场和过期均丢弃迟到的�
     assert.equal(spoken.length,0,reason);
     assert.equal(g.host.seq,0,reason);
   }
+});
+
+test('单句受理不等于发布，断线清队、迟到和重复清理都不虚增回应',async t=>{
+  const gate=Promise.withResolvers();
+  const {io,g,n,chat,step}=fixture(t,{send:()=>gate.promise});
+  for(const msg of ['今晚月亮很圆','我在学钢琴','我跑去买面包','我在追风筝'])chat(msg);
+  await step(.25);
+  const active=n.info();
+  assert.equal(active.chatAccepted,3);
+  assert.equal(active.chatWaiting,3);
+  assert.equal(active.chats,0);
+  assert.equal(active.chatSkipped,1);
+  assert.equal(g.host.notices.chat,1);
+  io.heartbeatUpdate({connected:false});n.tick();n.clear();
+  gate.resolve(response('月亮圆圆像个小面包！'));await step();
+  const done=n.info();
+  assert.equal(done.lastChatMs,null);
+  assert.equal(done.chats,0);
+  assert.equal(done.chatWithdrawn,3);
+  assert.equal(done.chatWaiting,0);
+  assert.equal(g.host.seq,0);
+  assert.ok(g.host.control('dismiss',g.host.notices.version).ok);
+  assert.equal(g.host.notices.chat,0);
+  assert.doesNotMatch(JSON.stringify(done),/月亮|风筝|钢琴|阿榛/);
 });
 
 test('并发闲聊有上限，重复内容不刷屏，礼物不占聊天名额',async t=>{
@@ -185,5 +210,10 @@ test('并发闲聊有上限，重复内容不刷屏，礼物不占聊天名额',
   assert.equal(g.players.length,1);
   assert.equal(requests.length,3);
   assert.equal(n.info().chats,3);
+  assert.equal(n.info().chatAccepted,3);
+  assert.equal(n.info().chatWithdrawn,0);
+  assert.equal(n.info().chatSkipped,2);
+  assert.ok(Number.isFinite(n.info().lastChatMs));
+  assert.equal(g.host.notices.chat,1);
   assert.equal(n.info().pending,0);
 });

@@ -13,7 +13,7 @@ const ignored=reason=>({ok:true,ignored:reason});
 // queued photo arrivals and timed gifts wait together until the start.
 export class LobbyGame extends Game {
   constructor(options={}){
-    super(options);
+    super(options.hosted?{...options,allowChatJoin:false,demo:false,carryPlayers:false}:options);
     this.preview=options.preview===true;
     this.hosted=options.hosted===true;
     // "lobby" remains the transport's pre-start state. The live and
@@ -102,7 +102,7 @@ export class LobbyGame extends Game {
   }
   depart(reason){
     if(!this.lobby||this.paused)return {ok:false,reason:'stale'};
-    if(this.hosted && (reason!=='host'||!this.host.ready||!this.players.length))return {ok:false,reason:'host_required'};
+    if(this.hosted && (reason!=='host'||!this.host.ready))return {ok:false,reason:'host_required'};
     if(!this.trackOnly)this.venueResult=resolveVenue(this.lobby.venueVotes,this.venue,this.random);
     this.venue=this.venueResult.venue;
     // One independent draw per race on the server. Reconnecting clients
@@ -122,8 +122,7 @@ export class LobbyGame extends Game {
   dispatch(cmd){
     if(cmd?.type==='auto')return {ok:false,reason:'disabled'};
     if(this.lobby && cmd?.type==='event')return {ok:false,reason:'lobby'};
-    const signup=this.hosted && this.lobby && cmd?.type==='chat' && cmd.text==='加入';
-    if(!signup && this.lobby && cmd?.type==='chat' && cmd.text!=='小熊跳一下'){
+    if(this.lobby && cmd?.type==='chat' && cmd.text!=='小熊跳一下'){
       if(this.trackOnly)return ignored('race_only');
       const move=playCommand(cmd.text);
       if(!move)return ignored('race_only');
@@ -133,9 +132,8 @@ export class LobbyGame extends Game {
     const giftInRoom=this.lobby && cmd?.type==='gift';
     const returning=giftInRoom && this.ids.has(cmd.uid||'local:'+cmd.name);
     const result=super.dispatch(cmd);
-    if(!this.trackOnly && (signup||giftInRoom) && result.ok && !result.ignored){
+    if(!this.trackOnly && giftInRoom && result.ok && !result.ignored){
       for(const p of this.players)this.lobby.riderTimes[p.id]??=this.lobby.time;
-      if(signup)return result;
       const line=lobbyLine({...cmd,returning},this.sequence);
       if(line)this.lobby.receipt={at:this.lobby.time,text:line.text};
     }

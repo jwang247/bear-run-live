@@ -6,7 +6,8 @@ import {createInteractions} from './events.mjs';
 import {createDirector} from './director.mjs';
 import {createStage} from './stage-feed.mjs';
 import {connectReader} from './start.mjs';
-import {ROUND,PHOTO} from './gameplay/game.mjs';
+import {showGifts,signUp} from './gameplay/host-display.mjs';
+import {LIMIT,ROUND,PHOTO} from './gameplay/game.mjs';
 
 function setup(t,pipe=false){
   let now=0, output=true, starts=0, cleared=0, link;
@@ -32,7 +33,7 @@ test('正式场未就绪不收消息，代录不能给礼物，结束不可逆�
   assert.equal(command('open').reason,'output');
   output(true);
   assert.ok(command('open').ok);
-  assert.equal(command('depart').reason,'empty');
+  assert.equal(g.players.length,0);
   assert.equal(command('input','panel').reason,'pause_first');
   assert.equal(command('testSignal',true).ok,false);
   assert.equal(command('gifts',true).ok,false);
@@ -40,15 +41,16 @@ test('正式场未就绪不收消息，代录不能给礼物，结束不可逆�
   assert.equal(command('record','报名',{}).ok,false);
   assert.ok(command('record','报名').ok);
   assert.equal(command('record','报名').ok,true);
-  assert.equal(g.players.length,1);
+  assert.equal(g.players.length,0);
   assert.equal(started(),0);
+  assert.match(command('log').items[0].text,/手动模式|未开启/);
   assert.doesNotMatch(JSON.stringify(command('log')),/送出小心心|observer:/);
   assert.equal(command('close').ok,true);
   assert.equal(command('open').reason,'closed');
   assert.deepEqual(command('log').items,[]);
 });
 
-test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。有人报名后只跑一轮',t=>{
+test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。系统队员可由教练发令开跑一轮',t=>{
   const {g,stage,command}=setup(t);
   assert.ok(command('open').ok);
   assert.equal(command('activity','pillow').ok,false);
@@ -75,12 +77,52 @@ test('模拟 8 小时无观众，起跑线无小游戏或点赞发令。有人�
   g.tick(1);assert.equal(g.phase,'photo');assert.equal(g.host.current,null);
   assert.ok(command('record','报名','下场队员').ok);
   g.tick(PHOTO);
-  assert.equal(g.players.length,1);
+  assert.equal(g.players.length,0);
   assert.equal(g.snapshot().host.paceFactor,1);
   g.tick(28800);
   assert.equal(g.phase,'lobby');assert.equal(g.round,2);
   assert.equal(g.host.current,null);
   assert.ok(command('log').items.length>=4);
+});
+
+test('明确菜单礼物数量异常时不加人，撤下菜单并核对，仍接收可读事件',t=>{
+  const {g,command,stage,send,rx}=setup(t,true);
+  const row=(n,gift='小心心')=>({area:'gift',structured:true,parts:['小花','送出',gift,'x'+n]});
+  const snap=()=>({...g.snapshot(),source:rx.summary().source});
+  command('input','panel');send([row('?')]);
+  command('open');command('gifts',true);
+  send([row('?'),row('?','陌生礼物'),{area:'chat',parts:['小花','我送出小心心']}]);
+  assert.equal(stage.status().notices.unclear,0);
+  assert.ok(showGifts(snap()));
+  const bad=row('未知');
+  send([bad]);send([bad]);
+  const n=stage.status().notices;
+  assert.equal(n.unclear,1);
+  assert.equal(g.players.length,0);
+  assert.equal(rx.summary().hearts.received,0);
+  assert.equal(showGifts(snap()),false);
+  assert.match(signUp(snap()),/核对中/);
+  send([bad,row(1),{area:'chat',parts:['小雨','小熊跳一下']}]);
+  assert.equal(rx.summary().hearts.received,1);
+  assert.equal(g.players.length,1);
+  assert.ok(g.lobby.hop);
+  assert.equal(command('gifts',false).ok,true);
+  assert.equal(command('gifts',true).reason,'review');
+  assert.ok(command('dismiss',n.version).ok);
+  assert.ok(command('gifts',true).ok);
+  send([bad,row(1)]);
+  assert.ok(showGifts(snap()));
+  assert.equal(rx.summary().hearts.received,1);
+  assert.doesNotMatch(JSON.stringify(rx.summary().reader),/小花|未知/);
+});
+
+test('切换让声不会延长主持时间，话筒开关无法说明是否在现场回应',t=>{
+  const {command,advance,stage}=setup(t);
+  command('open');advance(139000);stage.refresh();
+  command('mic',true);command('mic',false);
+  assert.equal(stage.status().untilPauseMs,41000);
+  advance(41000);stage.refresh();
+  assert.equal(stage.status().reason,'unattended');
 });
 
 test('面板完整链路，历史基线、连送增量、暂停与掉线、重新授权，均不补打旧礼物',t=>{
@@ -140,7 +182,7 @@ test('开关与主持台一致，临近合影只可关闭礼物，回到起跑�
   reader().heartbeatUpdate({connected:true});
   assert.ok(command('open').ok);
   assert.ok(command('gifts',true).ok);
-  reader().event({type:'chat',name:'小雨',text:'报名',id:'a1'});
+  reader().event({type:'gift',name:'小雨',gift:'小心心',id:'a1'});
   assert.ok(command('depart').ok);
   g.tick(ROUND-1);
   assert.ok(command('gifts',false).ok);
@@ -148,6 +190,51 @@ test('开关与主持台一致，临近合影只可关闭礼物，回到起跑�
   g.tick(1);
   assert.equal(command('gifts',true).reason,'capacity');
   g.tick(PHOTO);
+  assert.ok(command('gifts',true).ok);
+});
+
+test('本场满员后关闭礼物，候跑和跑动期间都不能再开启，有空位的新一场可重新确认',t=>{
+  const {command,reader,g}=setup(t);
+  command('input','panel');
+  reader().heartbeatUpdate({connected:true});
+  assert.ok(command('open').ok);
+  assert.ok(command('gifts',true).ok);
+  const heart=i=>reader().event({type:'gift',name:'队员'+i,gift:'小心心',id:'seat'+i});
+  for(let i=1;i<LIMIT;i++)assert.equal(heart(i).status,200);
+  assert.ok(command('gifts',false).ok);
+  assert.ok(command('gifts',true).ok);
+  assert.equal(heart(LIMIT).status,200);
+  assert.equal(g.nextInfo().nextFull,false);
+  assert.ok(command('gifts',false).ok);
+  assert.equal(command('gifts',true).reason,'capacity');
+  assert.ok(command('depart').ok);
+  assert.equal(command('gifts',true).reason,'capacity');
+  assert.equal(g.host.gifts,false);
+  g.tick(ROUND+PHOTO);
+  assert.equal(g.phase,'lobby');
+  assert.ok(command('gifts',true).ok);
+});
+
+test('本场满员不丢已开启的礼物回执，老队员打卡、收尾和合影排队仍按原规则处理',t=>{
+  const {command,reader,g,rx}=setup(t);
+  command('input','panel');
+  reader().heartbeatUpdate({connected:true});
+  command('open');command('gifts',true);command('depart');
+  let id=0;
+  const heart=name=>reader().event({type:'gift',name,gift:'小心心',id:++id}).body;
+  for(let i=1;i<=LIMIT;i++)assert.ok(heart('队员'+i).ok);
+  assert.ok(heart('队员1').ok);
+  assert.equal(rx.summary().hearts.checkins,1);
+  assert.equal(heart('后来者').error,'action_rejected');
+  assert.match(g.host.recent[0].text,/本场已满.*核实/);
+  g.tick(ROUND-2);
+  assert.equal(heart('收尾队员').action.queued,true);
+  g.tick(2);
+  assert.equal(heart('合影队员').action.queued,true);
+  assert.ok(command('gifts',false).ok);
+  assert.equal(command('gifts',true).reason,'capacity');
+  g.tick(PHOTO);
+  assert.deepEqual(g.players.map(p=>p.name),['收尾队员','合影队员']);
   assert.ok(command('gifts',true).ok);
 });
 
@@ -198,6 +285,19 @@ test('本机正式 HTTP 默认只允许同源主持控制，不接受试玩或�
   assert.equal(s.interactions.game.players.length,0);
 });
 
+test('零票不编造观众选择，教练收票不清除礼物回执',t=>{
+  const {g,command}=setup(t);
+  command('open');command('depart');command('poll');
+  g.host.say('小心心 · 入队',{kind:'gift'});
+  g.host.say('棒棒糖 · 变大',{kind:'gift'});
+  command('pace','slow');
+  assert.match(g.host.recent[0].text,/本轮无人投票 · 教练选慢走/);
+  assert.equal(g.host.current.kind,'gift');
+  assert.ok(g.host.queue.some(x=>x.kind==='gift'));
+  assert.equal(g.host.skipped,0);
+  assert.equal(g.players.length,0);
+});
+
 test('步速投票明示开启，同一人可改票，只有主持人能改变实际跑速',t=>{
   const {g,command}=setup(t);
   command('open');
@@ -215,7 +315,8 @@ test('步速投票明示开启，同一人可改票，只有主持人能改变�
   assert.equal(g.host.recent[0].kind,'vote');
   assert.equal(g.snapshot().host.paceFactor,1);
   assert.ok(command('pace','fast').ok);
-  assert.match(g.host.current.text,/收到 3 票/);
+  assert.match(g.host.current.text,/收到 3 票 · 慢0 常1 快2 · 教练选加速/);
+  assert.equal(g.players.length,0);
   assert.equal(g.snapshot().host.poll,null);
   assert.equal(g.snapshot().host.paceFactor,1.24);
   command('poll');command('pause');command('open');

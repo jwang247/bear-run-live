@@ -9,11 +9,11 @@ import {Dialogue} from './dialogue.mjs';
 import {ROUND,PHOTO} from './gameplay/game.mjs';
 
 const wav=Buffer.alloc(44+48000).toString('base64');
-const help={fact:'join',roomAnswer:'发「报名」就能免费入队。'};
+const help={fact:'join',roomAnswer:'弹幕不入队，仅支持已绑定礼物。'};
 function desk(t,render=async()=>wav){
   let now=0,online=true;
   const calls=[],spoken=[];
-  const game=new LobbyGame({hosted:true,preview:true,demo:false,allowChatJoin:true});
+  const game=new LobbyGame({hosted:true,preview:true,demo:false,allowChatJoin:false});
   const host=game.host;
   const narrator=new Commentary({game,connected:()=>online,now:()=>now,
     voice:{render(s,text){spoken.push(text);return render(s,text)},close(){}},
@@ -22,11 +22,22 @@ function desk(t,render=async()=>wav){
   t.after(()=>narrator.close());
   const step=dt=>{now+=dt*1000;game.tick(dt);narrator.tick()};
   function depart(){
-    assert.equal(game.dispatch({type:'chat',name:'小雨',uid:'runner',text:'加入'}).ok,true);
+    assert.equal(game.dispatch({type:'gift',name:'小雨',uid:'runner',gift:'小心心'}).ok,true);
     assert.equal(host.control('depart').ok,true);
   }
   return {game,host,narrator,step,depart,spoken,calls,network(ok){online=ok;narrator.tick()}};
 }
+
+test('候跑语音和画面一致，独占位置可接替，互斥动作不承诺全播',async t=>{
+  for(const [gift,pattern] of [['闪耀星辰',/冲突/],['加油鸭',/接替/]]){
+    const {narrator,spoken}=desk(t);
+    assert.ok(narrator.cue({fact:'join'},{gift,name:'小雨',uid:'runner',count:1}));
+    await settle();narrator.tick();await settle();
+    assert.match(narrator.frame().text,pattern);
+    assert.match(spoken[0],pattern);
+    assert.doesNotMatch(spoken[0],/出发时生效/);
+  }
+});
 
 test('长特效提前排队时说明下场执行，合影后不再重复播报',async t=>{
   const {depart,step,narrator,spoken,calls}=desk(t);
@@ -196,7 +207,7 @@ test('十位观众的同类反馈按实际数量合并，另一种礼物单独�
   assert.deepEqual(calls,[]);
 });
 
-test('起跑线问路和报名分别答复，同一人连送只合并新增数，重复事件不再答谢',async t=>{
+test('问路和报名只答入队规则，同一人连送只合并新增数，重复事件不再答谢',async t=>{
   let now=1000;
   const spoken=[];
   const room=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true,true);
@@ -209,9 +220,10 @@ test('起跑线问路和报名分别答复，同一人连送只合并新增数�
   const next=async()=>{now+=1800;n.tick();await settle();return n.frame()?.text};
   assert.ok(send({type:'chat',text:'怎么加入',id:'q'}).ok);
   await settle();
-  assert.match(n.frame().text,/免费入队/);
+  assert.match(n.frame().text,/弹幕不能入队/);
   assert.ok(send({type:'chat',text:'报名',id:'a'}).ok);
-  assert.match(await next(),/报名成功/);
+  assert.equal(await next(),undefined);
+  assert.equal(room.game.players.length,0);
   const heart=(id,count)=>send({type:'gift',gift:'小心心',comboId:'连送',id,count});
   assert.equal(heart(1,1).action.count,1);
   assert.equal(heart(2,3).action.count,2);
@@ -223,5 +235,5 @@ test('起跑线问路和报名分别答复，同一人连送只合并新增数�
   assert.match(await next(),/5颗小心心/);
   assert.equal(await next(),undefined);
   assert.equal(n.info().merged,1);
-  assert.equal(spoken.length,4);
+  assert.equal(spoken.length,3);
 });

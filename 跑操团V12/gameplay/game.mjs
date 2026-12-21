@@ -162,12 +162,11 @@ export class Game {
   }
   queueForNext(uid,type,gift,text,count=1) {
     if(this.hosted && !this.carryPlayers){
+      if(type!=='gift')return false;
       if(this.photo)return true;
       if(this.lobby)return false;
       const remaining=ROUND-this.elapsed;
-      if(type==='gift')return remaining<=2 ||
-        this.actionSeconds(uid,gift,count)>remaining+1e-8;
-      return remaining<=2 && type==='chat' && text==='加入' && !this.ids.has(uid);
+      return remaining<=2 || this.actionSeconds(uid,gift,count)>remaining+1e-8;
     }
     // Preserve the old non-hosted rule for final-second heart arrivals.
     return this.photo || (!this.carryPlayers && this.elapsed>=ROUND-2 &&
@@ -257,6 +256,7 @@ export class Game {
       this.updateSky();
       return ok('天气 · '+skies[value]);
     }
+    if (this.hosted && (type==='demo'||type==='preview'))return fail('仅允许已绑定的礼物事件入队');
     if (type==='demo' && typeof value==='boolean') {
       this.demo=value;
       if (value) this.fill();
@@ -281,7 +281,8 @@ export class Game {
     // A room-wide command, never an admission or a future round reservation.
     if (type==='chat' && text===JUMP_TEXT) return this.jumpOnce();
     // Check before photo queuing and again on replay, including invitations.
-    if (type==='chat' && !this.allowChatJoin) {
+    if (type==='chat' && (this.hosted || !this.allowChatJoin)) {
+      if(this.hosted && this.photo)return fail('请在跑道上互动');
       const member = this.photo && !this.carryPlayers
         ? this.pending.some(cmd=>cmd.type==='gift' && cmd.uid===uid)
         : this.ids.has(uid);
@@ -294,13 +295,8 @@ export class Game {
       target=cleanNickname(rawTarget);
       if (rawTarget && !target) return fail('请输入有效的目标昵称（最多 '+MAX_NICKNAME_LENGTH+' 个字符）');
     }
-    if (this.hosted && type==='chat' && text!=='加入' && (this.photo || !this.ids.has(uid)))
-      return fail(this.photo?'请在跑道上互动':'请先发「报名」入队');
     const count=Math.max(1,Math.min(9999,Math.trunc(Number(input.count)) || 1));
     if (this.queueForNext(uid,type,gift,text,count)) {
-      if (this.hosted && type==='chat' &&
-          (this.pending.some(cmd=>cmd.uid===uid) || this.remainingRides().has(this.ids.get(uid)?.id)))
-        return {ok:true,ignored:'already_queued'};
       if (this.pending.length>=MAX_PENDING) return fail(this.hosted?'下场队列已满，暂时无法排队':'合照期间等待人数过多');
       if (!this.hasNextSeat(uid)) return fail('下一场已满，暂时无法排队');
       this.pending.push({...input,uid,name});
@@ -324,7 +320,7 @@ export class Game {
       }
       if (this.players.length>=LIMIT) {
         const extra=this.players.find(q=>q.demo && !q.mate && q!==reserved) || this.players.find(q=>q.demo && q!==reserved);
-        if (!extra) return fail('本场已满，下一轮再来报到');
+        if (!extra) return fail('本场已满');
         this.remove(extra);
       }
       p=this.add(uid,name);

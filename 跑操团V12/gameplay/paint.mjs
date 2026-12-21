@@ -82,7 +82,7 @@ export function header(c,s,progress,time) {
   text(c,Math.floor(n*100)+'%',431,213,11.5,46,forest);
 }
 
-export const welcome='新来的小伙伴，送出小心心可以加入跑步哦～';
+export const welcome='欢迎来操场，弹幕可问「还有多久」';
 const jumpLines=['弹幕发送「小熊跳一下」','随机一只小熊跳一下'];
 const jumpHint=jumpLines.join('');
 const timeLines=['弹幕发「还有多久」','查看本轮剩余时间'];
@@ -466,7 +466,7 @@ export function portrait(album,hosted=false) {
     '第 '+round+' 场  ·  '+players.length+' 位队员  ·  跑完 '+album.laps+' 圈'+
       (album.jumps?'  ·  跳跃 '+album.jumps+' 次':album.weatherPicks?'  ·  选天气 '+album.weatherPicks+' 次':'') :
     '第 '+round+' 场    /    '+players.length+' 位小伙伴';
-  text(c,recap,270,162,19,420,'#718056');
+  text(c,hosted&&!players.length?'第 '+round+' 场  ·  观众入队 0 人  ·  系统陪跑':recap,270,162,19,420,'#718056');
   // Give a first-time or small team a proper close-up without inserting
   // extra runners into the real participants' graduation picture.
   const small=hosted&&players.length<=4;
@@ -536,7 +536,7 @@ export function renderer(canvas) {
       card.setTransform(2,0,0,2,-280,-636);
     }
     const msg=s.feed?.[0],h=s.host;
-    const hostKey=s.hosted?[atStart(s),h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,s.giftWindow,s.nextFull,
+    const hostKey=s.hosted?[atStart(s),s.source?.preview,s.waiting,h?.ready,s.paused,h?.reason,h?.manual,showGifts(s),h?.pace,h?.caution,h?.gifts,h?.reviewGifts,s.giftWindow,s.nextFull,
       h?.poll?.slow,h?.poll?.normal,h?.poll?.fast,h?.feedback?.seq,h?.feedback?.text,Math.floor(t/5),s.elapsed>=ROUND-2,s.players.length].join('|'):'';
     const key=hostKey+(!s.hosted && msg && t<msg.until?'msg:'+msg.message:s.invites?.length
       ? 'invite:'+Math.floor(t/4)+':'+s.invites.map(v=>[v.from,v.to,Math.ceil(v.until-t)].join('/')).join(',')

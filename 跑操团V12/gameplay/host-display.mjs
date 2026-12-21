@@ -13,14 +13,18 @@ export const atStart=s=>s.trackOnly===true&&!!s.lobby;
 export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
 const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
-export const showGifts=s=>ready(s) && !s.host.manual && !s.host.poll && !s.host.caution &&
-  s.host.gifts===true && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s) && s.giftWindow!=='mixed';
+const spectating='仅观赛 · 未开放入队';
+const acceptsGifts=s=>ready(s)&&!s.host.manual&&s.host.gifts===true&&!s.host.reviewGifts;
+export const showGifts=s=>acceptsGifts(s) && !s.host.poll && !s.host.caution &&
+  s.players.length<LIMIT && !nextOnly(s) && !noSeats(s) && s.giftWindow!=='mixed';
 function reminder(s){
+  if(s.host.reviewGifts)return '礼物核对中，暂勿送礼';
   if(s.host.caution)return '即将暂停，暂勿送礼';
   if(noSeats(s))return '下场已满，暂勿送礼';
-  if(nextOnly(s))return s.host.gifts?'礼物排下场，暂勿送礼':'报名排到下一场';
+  if(!acceptsGifts(s))return s.host.poll&&(s.host.feedback?.text||s.invites?.length)?spectating:'';
+  if(nextOnly(s))return '礼物排下场，暂勿送礼';
   if(s.players.length>=LIMIT)return '本场已满，暂勿送礼';
-  if(s.host.gifts&&s.giftWindow==='mixed')return '时长不足的特效排下场';
+  if(s.giftWindow==='mixed')return '时长不足的特效排下场';
   return '';
 }
 export function hostStatus(s){
@@ -59,9 +63,14 @@ function receipt(c,item,x,y,width,height,size){
 }
 
 export function signUp(s,photo=false){
+  if(!ready(s))return '暂勿送礼';
+  if(s.host.reviewGifts)return '礼物核对中，暂勿送礼';
   if(s.host.caution)return '即将暂停，暂勿送礼';
-  if(photo||nextOnly(s))return noSeats(s)?'下场名额已满':'发「报名」排下一场';
-  return s.players.length>=LIMIT?'本场已满，等下一场':'发「报名」免费入队';
+  if(!acceptsGifts(s))return spectating;
+  if(noSeats(s))return '下场名额已满';
+  if(photo||nextOnly(s))return '本场入队已结束';
+  if(s.players.length>=LIMIT)return '本场已满，等下一场';
+  return s.source.preview?'模拟礼物入队':'仅指定礼物可入队';
 }
 
 export function hostAssembly(c,s){
@@ -87,9 +96,9 @@ export function hostAssembly(c,s){
   }
 }
 
-const quickHints=['「我在」找小熊','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
+const quickHints=['队员发「我在」查位置','「累了」喝口水','问「还有几圈」','发「小熊跳一下」'];
 const speeds={slow:'慢走',normal:'常速',fast:'加速'};
-const actions=[['我在','定位小熊'],['累了','给熊喝水'],['还有几圈','查看进度'],['小熊跳一下','一起跳跃']];
+const actions=[['我在','队员定位'],['累了','给熊喝水'],['还有几圈','查看进度'],['小熊跳一下','一起跳跃']];
 
 export function hostBanners(c,s,t,invite){
   const live=ready(s);
@@ -103,16 +112,20 @@ export function hostBanners(c,s,t,invite){
     text(c,'暂勿送礼',270,631,24,207,red);
     return;
   }
-  if(item?.text){
+  if(item?.kind==='coach' && item.decision){
+    const {slow,normal,fast,total,choice}=item.decision;
+    text(c,total?'慢 '+slow+' · 常 '+normal+' · 快 '+fast:'本轮无人投票',270,342,17,214,ink);
+    text(c,(total?'共 '+total+' 票 · ':'')+'教练选'+choice,270,364,18,214,green,900);
+  }else if(item?.text){
     receipt(c,item,270,352,218,43,18);
   }else if(invite){
     text(c,invite.title,270,342,16.5,214,green);
     text(c,invite.action,270,364,16.5,214,red);
   }else{
     text(c,signUp(s),270,342,19.2,217,red,900);
-    const hint=atStart(s)?(showGifts(s)?'礼物特效开跑后生效':'教练发令后开跑'):
+    const hint=atStart(s)?(showGifts(s)?'冲突动作以后一个为准':'教练发令后开跑'):
       showGifts(s)?quickHints[Math.floor(t/5)%quickHints.length]:
-      s.host.manual?'等主持人确认':'跑完一起拍合照';
+      '弹幕可换天气';
     text(c,hint,270,364,16.8,215,green);
   }
   const chips=atStart(s)?[[193,'起跑线'],[347,'准备中']]:
@@ -137,7 +150,7 @@ export function commandBoard(c,s){
     text(c,reminder(s)||'教练现场决定步速',270,671,16,210,red);
     return;
   }
-  const title=s.host.feedback?.text?signUp(s):'跑操口令';
+  const title=s.host.feedback?.text||s.invites?.length?signUp(s):'跑操口令';
   text(c,title,270,473,20,215,green,900);
   actions.forEach(([word,label],i)=>{
     const y=514+i*40;
@@ -145,7 +158,7 @@ export function commandBoard(c,s){
     text(c,word,215.5,y,18,99,i%2?'#7c431d':green,900);
     text(c,label,329,y,17.5,93,ink);
   });
-  text(c,reminder(s)||(s.host.manual?'主持人代录':'互动无需送礼'),270,674,16,210,red);
+  text(c,reminder(s)||(s.host.manual?'主持人代录':'弹幕可查进度'),270,674,16,210,red);
 }
 
 export function photoResult(c,s,t){
@@ -160,10 +173,11 @@ export function photoResult(c,s,t){
   }
   if(item?.text)receipt(c,item,270,y,414,46,19);
   else text(c,signUp(s,true)+(s.nextSeats?' · 已占 '+s.nextSeats+' 席':s.waiting?' · 已排队 '+s.waiting+' 人':''),270,y,20,416,green);
-  if(!s.photoCaption)text(c,'今天也一起跑过啦！',270,822,22,360,green);
-  const hold=s.host.caution||noSeats(s);
+  if(!s.photoCaption)text(c,s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！',270,822,22,360,green);
+  const hold=s.host.caution||noSeats(s)||acceptsGifts(s);
   const next=s.trackOnly?' 秒后回起跑线 · ':' 秒后回客厅 · ';
-  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+next+(hold?reminder(s):'等教练发令'),270,864,17,403,hold?red:green);
+  const note=hold?reminder(s):item?.text?spectating:'等教练发令';
+  text(c,Math.max(1,Math.ceil(s.photoUntil-t))+next+note,270,864,17,403,hold?red:green);
 }
 
 // A cup, straw and two glints sit beside the participating bear.

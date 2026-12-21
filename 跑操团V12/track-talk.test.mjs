@@ -34,7 +34,7 @@ function stage(t,mode='ai'){
       ms+=250;io.heartbeatUpdate({connected:true});g.tick(.25);narrator.tick();await settle();
     }
   }
-  const go=()=>{g.dispatch({type:'chat',name:'试跑员',uid:'seed',text:'加入'});
+  const go=()=>{g.dispatch({type:'gift',name:'试跑员',uid:'seed',gift:'小心心'});
     assert.ok(g.host.control('depart').ok);};
   return {g,send,wait,go,narrator,requests,spoken};
 }

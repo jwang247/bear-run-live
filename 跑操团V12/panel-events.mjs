@@ -144,7 +144,8 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
   let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null,hadGiftRows=false;
   const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
   const glasses=health.glasses={passed:0,baseline:0,unreadable:0,recovered:0,lastPassedAt:null,lastUnreadableAt:null};
-  const badRows=new Set();
+  const badRows=new Set(),unclearRows=new Set();
+  health.unclearGifts=0;
   return {
     health,
     reset(){ if(!initial)health.reattachments++; initial=true; reattaching=lastGifts.length>0; },
@@ -156,6 +157,18 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         if(row?.area==='gift')health.visible++;
         const action=parseRow(row,{conversation,singleChat});
         if(!action){
+          // Only a dedicated, structured gift row with an exact menu item
+          // can create a review notice. Never infer the sender or quantity.
+          if(row?.area==='gift' && row.structured===true && Array.isArray(row.parts) &&
+             row.parts.length<=45 && row.parts.slice(1).some(p=>giftNames.has(canonicalGift(clean(p)))) &&
+             giftLine.test(giftText(row.parts.map(clean).join('')))){
+            const token=hash(JSON.stringify([refOf(row)??row.key,row.parts]));
+            if(!unclearRows.has(token)){
+              unclearRows.add(token);
+              if(!initial)health.unclearGifts++;
+              if(unclearRows.size>1200)unclearRows.delete(unclearRows.values().next().value);
+            }
+          }
           if(row?.area==='gift' && Array.isArray(row.parts) && row.parts.length<=45 &&
              /(?:送出|赠送|送给主播|投喂|送了).*(?:墨镜|thuglife)/iu.test(giftText(row.parts.map(clean).join('')))){
             const token=hash(JSON.stringify([refOf(row),row.key,row.parts]));

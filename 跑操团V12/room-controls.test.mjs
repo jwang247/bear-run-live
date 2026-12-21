@@ -26,7 +26,9 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
     assert.equal(status.room.trackOnly,true);
     assert.equal(g.snapshot().lobby.activity,null);
     assert.equal(g.players.length,0);
-    assert.equal((await send('signup')).status,preview?200:409);
+    assert.equal((await send('signup')).status,409);
+    assert.equal(g.players.length,0);
+    assert.equal((await send('heart')).status,preview?200:409);
     assert.equal(g.players.length,preview?1:0);
     assert.doesNotMatch(JSON.stringify(status.room),/balloon|pillow|riderTimes|likes|venueVotes/);
   }finally{await stage.stop();}

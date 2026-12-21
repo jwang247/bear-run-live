@@ -11,9 +11,8 @@ function fixture(hosted=true){
   let serial=0;
   const emit=cmd=>api.event({...cmd,id:++serial}).body;
   const chat=(text,name='星星',uid)=>emit({type:'chat',name,text,...(uid?{uid}:{})});
-  const give=(gift,name='星星',count=1)=>emit({type:'gift',name,gift,count});
-  if(hosted)chat('报名');
-  else give('小心心');
+  const give=(gift,name='星星',count=1,uid)=>emit({type:'gift',name,gift,count,...(uid?{uid}:{})});
+  give('小心心');
   g.depart(hosted?'host':'time');
   return {api,g,chat,give,last:()=>g.host.recent[0].text};
 }
@@ -60,7 +59,7 @@ test('最后两秒所有礼物均排到下场，包含已有队员，合影仍�
     assert.equal(give(gift).action.queued,true);
     assert.equal(give(gift,'新来的').action.queued,true);
     assert.equal(api.summary().nextSeats,2);
-    chat('报名','新来的');assert.match(last(),/保留席位/);
+    chat('报名','新来的');assert.match(last(),/下一场排队第2位/);
     g.tick(2);
     assert.equal(g.snapshot().giftWindow,'next');
     assert.deepEqual(g.album.players.map(p=>p.name),['星星']);
@@ -88,7 +87,7 @@ test('提前合影留下的轿子和排队占用同一名额表，席位已满�
   const {g,give,chat,last,api}=fixture();
   give('墨镜');g.tick(4);g.event('photo');
   assert.equal(g.remainingRides().size,1);
-  for(let i=0;i<LIMIT-1;i++)assert.equal(chat('报名','队员'+i).action.queued,true);
+  for(let i=0;i<LIMIT-1;i++)assert.equal(give('小心心','队员'+i).action.queued,true);
   assert.equal(api.summary().waiting,LIMIT-1);
   for(const state of [g.snapshot(),api.summary()]){
     assert.equal(state.nextSeats,LIMIT);
@@ -108,11 +107,11 @@ test('提前合影留下的轿子和排队占用同一名额表，席位已满�
 
 test('已满时问礼物只提示暂勿送礼，礼物失败提醒主持人，口头查询不生成效果',()=>{
   const {g,give,chat,last,api}=fixture();
-  for(let i=1;i<LIMIT;i++)chat('报名','队员'+i);
+  for(let i=1;i<LIMIT;i++)give('小心心','队员'+i);
   for(const text of ['墨镜','加油鸭','抖音','爱你呦','礼物玩法','闪耀星辰']){
     chat(text,'后来者');assert.match(last(),/本场已满，暂勿送礼/);
   }
-  assert.equal(api.summary().interaction.gifts,0);
+  assert.equal(api.summary().interaction.gifts,LIMIT);
   assert.equal(give('墨镜','后来者').ok,false);
   assert.match(last(),/未生效.*别重复送/);
   assert.equal(g.host.notices.check,1);
@@ -120,12 +119,12 @@ test('已满时问礼物只提示暂勿送礼，礼物失败提醒主持人，�
 });
 
 test('同名，有来源标识时入队和排位分开；无来源标识只能按昵称去重',()=>{
-  const {g,chat,api}=fixture();
-  chat('报名','小树','test-1');chat('报名','小树','test-2');
-  chat('报名','无标识');chat('报名','无标识');
+  const {g,give,api}=fixture();
+  give('小心心','小树',1,'test-1');give('小心心','小树',1,'test-2');
+  give('小心心','无标识');give('小心心','无标识');
   assert.equal(g.players.length,4);
   g.tick(ROUND);
-  chat('报名','小树','test-1');chat('报名','小树','test-2');
+  give('小心心','小树',1,'test-1');give('小心心','小树',1,'test-2');
   assert.equal(api.summary().nextSeats,2);
   g.tick(PHOTO);
   assert.equal(g.players.length,2);

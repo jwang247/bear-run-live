@@ -58,7 +58,10 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         connected=true;
         health.goodReads++;
         interactions.heartbeatUpdate({connected:true});
-        for (const item of track.tick(frame.rows)) interactions.event(item);
+        const previous=health.unclearGifts??0;
+        const items=track.tick(frame.rows);
+        if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
+        for (const item of items) interactions.event(item);
       } catch { offline(); }
     });
     function lost(){

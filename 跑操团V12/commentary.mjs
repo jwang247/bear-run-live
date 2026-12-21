@@ -24,7 +24,7 @@ export class Commentary {
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null};
-    if(game.hosted)Object.assign(this.stats,{merged:0,chats:0,fallbacks:0});
+    if(game.hosted)Object.assign(this.stats,{merged:0,chats:0,fallbacks:0,chatAccepted:0,chatSkipped:0});
     this.recent=new Map();
     this.pending=[];
     this.voiceGap=Infinity;
@@ -107,6 +107,7 @@ export class Commentary {
         const line={...p.line,seq:++this.seq};
         if(p.single){
           this.stats.chats++;
+          this.lastChatAt=now;
           if(line.kind==='local')this.stats.fallbacks++;
           p.publish(line.text);
         }else if(!p.gift && !line.fact && !p.captionOnly)this.variety.note(line.text);
@@ -139,9 +140,14 @@ export class Commentary {
   }
   info(){
     this.tick();
+    // A prepared line may still own its worker until the next microtask.
+    const waiting=this.pending.filter(j=>j.single).length+Number(!!(this.prepared||this.job)?.single);
+    const chat=this.game.hosted?{chatWaiting:waiting,
+      chatWithdrawn:Math.max(0,this.stats.chatAccepted-this.stats.chats-waiting),
+      lastChatMs:this.lastChatAt==null?null:Math.max(0,this.now()-this.lastChatAt)}:{};
     return {mode:this.mode,used:this.api.used,limit:null,
       busy:!!(this.job||this.prepared||this.current||this.pending.length),
-      pending:this.pending.length+Number(!!this.prepared)+Number(!!this.job && !this.prepared),...this.stats};
+      pending:this.pending.length+Number(!!this.prepared)+Number(!!this.job && !this.prepared),...this.stats,...chat};
   }
   frame(){
     this.tick();
@@ -155,15 +161,21 @@ export class Commentary {
   single(message,key,publish){
     if(this.mode!=='chat'||!this.game.trackOnly)return;
     const g=this.game,now=this.now();
-    const discard=()=>{this.stats.discarded++;return false;};
+    const discard=(handoff=false)=>{
+      this.stats.discarded++;
+      this.stats.chatSkipped++;
+      if(handoff)g.host?.attention('chat');
+      return false;
+    };
     if(!message||singleMessage(message)!==message||typeof publish!=='function'||
-       this.blocked()||g.photo||secondsLeft(g)<2)return discard();
+       this.blocked()||g.photo||secondsLeft(g)<2)return discard(true);
     const tag=g.round+':chat:'+createHash('sha256').update(message).digest('hex');
     for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
     if(this.recent.has(tag)||this.job?.tag===tag||this.prepared?.tag===tag||
        this.current?.tag===tag||this.pending.some(j=>j.tag===tag))return discard();
     const occupied=this.prepared||this.job;
-    if(this.pending.filter(j=>!j.gift).length+Number(!!occupied&&!occupied.gift)>=3)return discard();
+    if(this.pending.filter(j=>!j.gift).length+Number(!!occupied&&!occupied.gift)>=3)return discard(true);
+    this.stats.chatAccepted++;
     this.pending.push({single:true,message,key,publish,tag,round:g.round,room:!!g.lobby,
       waitable:true,since:now,until:now+14500});
     this.tick();
@@ -286,6 +298,11 @@ export class Commentary {
       const n=job.units<=9999 ? job.units+(gift.gift==='小心心'?'颗':'份') : '';
       const text='收到'+n+gift.gift+'，谢谢支持！';
       answer={text,spoken:text,source:'local'};
+    }else if(g.trackOnly && job.room && gift && !gift.greet && gift.gift!=='小心心'){
+      const {display,voice}=publicName(gift.name);
+      const hint=['加油鸭','天鹅之梦','送你花花'].includes(gift.gift)?'位置可以被接替。':'动作冲突时以后一个为准。';
+      const line=who=>who+'，'+gift.gift+'已登记，'+hint;
+      answer={text:line(display),spoken:line(voice),source:'local'};
     }else if(gift && job.room && !(g.trackOnly && gift.greet)){
       answer=lobbyLine(gift,gift.variant??this.variety.index('lobby/'+(gift.gift||'hello'),GIFT_VARIANTS));
     }else if(gift?.greet){

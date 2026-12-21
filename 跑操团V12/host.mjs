@@ -21,7 +21,7 @@ export class HostSession {
     this.skipped=0;
     this.grouped=0;
     this.batch=null;
-    this.notices={version:0,host:0,check:0};
+    this.notices={version:0,host:0,check:0,chat:0,unclear:0};
     this.poll=null;
     this.receipts=0;
     game.paused=!this.ready;
@@ -41,13 +41,13 @@ export class HostSession {
     this.reason=reason;
     if(reason==='closed'){
       this.recent.length=0;
-      this.notices={version:0,host:0,check:0};
+      this.notices={version:0,host:0,check:0,chat:0,unclear:0};
     }
     return {ok:true};
   }
-  attention(key){
-    if(!this.ready||!['host','check'].includes(key))return;
-    this.notices[key]++;
+  attention(key,count=1){
+    if(!this.ready||!['host','check','chat','unclear'].includes(key))return;
+    this.notices[key]+=count;
     this.notices.version++;
   }
   vote(uid,key){
@@ -67,24 +67,34 @@ export class HostSession {
     if(!this.ready)return no('paused');
     if(action==='dismiss'){
       if(value!==this.notices.version)return no('stale');
-      this.notices.host=this.notices.check=0;
+      this.notices.host=this.notices.check=this.notices.chat=this.notices.unclear=0;
     }else if(action==='mic' && typeof value==='boolean'){
       this.mic=value;
     }else if(action==='gifts' && !this.manual && typeof value==='boolean'){
       this.gifts=value;
     }else if(action==='depart'){
       if(!g.lobby)return no('stale');
-      if(g.players.length===0)return no('empty');
       return g.depart('host');
     }else if(action==='poll' && g.phase==='race' && !this.poll){
       this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
     }else if(action==='pace' && g.phase==='race' && Object.hasOwn(pace,value)){
-      const ballots=this.poll?.byViewer.size;
-      if(this.poll)this.resetDisplay();
+      const poll=this.poll;
+      if(poll){
+        this.poll=null;
+        // A vote ending must not discard queued gift or chat receipts.
+        this.queue=this.queue.filter(item=>item.kind!=='vote');
+        if(this.current?.kind==='vote'||this.current?.kind==='help')this.current=null;
+      }
       this.pace=value;
       const [label,speed]=pace[value];
       g.paceFactor=speed;
-      this.say((ballots?'收到 '+ballots+' 票 · ':'教练口令 · ')+label,{kind:'coach'});
+      if(poll){
+        const {slow,normal,fast}=poll.result;
+        const total=poll.byViewer.size;
+        const tally=total?'收到 '+total+' 票 · 慢'+slow+' 常'+normal+' 快'+fast:'本轮无人投票';
+        this.say(tally+' · 教练选'+wishes[value],{kind:'coach',
+          decision:{slow,normal,fast,total,choice:wishes[value]}});
+      }else this.say('教练口令 · '+label,{kind:'coach'});
     }else return no('unknown');
     return {ok:true};
   }
@@ -102,11 +112,19 @@ export class HostSession {
   }
   // User IDs and message contents never enter the activity record. Only
   // short output prepared by game rules is retained, in this session.
-  say(text,{kind='chat'}={}){
+  say(text,{kind='chat',decision}={}){
     if(!this.ready || typeof text!=='string' || !text.trim())return;
     const item={text:Array.from(text.trim()).slice(0,36).join(''),kind,seq:++this.seq};
+    if(kind==='coach'&&decision)item.decision=decision;
     this.recent.unshift(item);
     if(this.recent.length>60)this.recent.pop();
+    if(kind==='coach'){
+      // Pace changes supersede one another. Keep a bounded queue even
+      // when the coach changes direction several times in a row.
+      if(!this.current || this.current.kind==='coach')this.show(item);
+      else this.queue=[item,...this.queue.filter(q=>q.kind!=='coach')];
+      return;
+    }
     if(kind==='vote'&&this.current?.kind==='vote'&&!this.queue.length){
       this.show(item);
       return;
@@ -117,13 +135,14 @@ export class HostSession {
     // Count receipts, never infer a number of people or accepted transactions.
     if(!this.batch && this.queue.length<=3)return;
     const group=this.batch??={count:0,gift:0,join:0};
+    const coach=this.queue.find(q=>q.kind==='coach');
     const lead=this.queue.findLast(q=>q.kind==='gift'||q.kind==='join')??item;
     for(const q of this.queue){
-      if(q===lead)continue;
+      if(q===lead||q===coach)continue;
       group.count++;
       if(q.kind==='gift'||q.kind==='join')group[q.kind]++;
     }
-    this.queue=[lead];
+    this.queue=coach?[coach,lead]:[lead];
   }
   show(item){
     this.current=item;
@@ -133,7 +152,7 @@ export class HostSession {
     if(!this.ready||!this.current)return;
     this.seconds-=dt;
     if(this.seconds>0)return;
-    if(this.batch && (this.current.kind!=='batch'||!this.queue.length)){
+    if(this.batch && this.queue[0]?.kind!=='coach' && (this.current.kind!=='batch'||!this.queue.length)){
       const {count,gift,join}=this.batch;
       this.batch=null;
       this.grouped+=count;
@@ -145,6 +164,7 @@ export class HostSession {
   snapshot(){
     const {ready,manual,mic,gifts,pace,reason,current}=this;
     const poll=this.poll?{...this.poll.result}:null;
-    return {ready,manual,mic,caution:this.caution,gifts:ready && !manual && gifts,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
+    return {ready,manual,mic,caution:this.caution,gifts:ready && !manual && gifts,reviewGifts:this.notices.unclear>0,
+      pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
   }
 }
