@@ -10,8 +10,8 @@ import {phone,playSpace,paintShade,paintAlbum,photoCam,lowerRow} from './phone-s
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
 import {drawBadges,drawName,fitName,virtualStar} from './nametags.mjs';
-import {ROUND,LAP,JUMP_SECONDS,PACER_ROW,gifts,skies} from './game.mjs';
-import {field,clipScenery,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {WARMUP,ROUND,LAP,JUMP_SECONDS,PACER_ROW,gifts,skies} from './game.mjs';
+import {field,clipScenery,track,runningOrder,COMPANION_COUNT,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const icons={};
 for(const [icon,path] of Object.entries(giftImages)){
@@ -60,7 +60,7 @@ export function header(c,s,progress,time) {
   drawBear(c,79,184,23,{pose:'stand',white:true,time});
   drawBear(c,96,184,23,{pose:'stand',time,dir:-1});
   text(c,'一二布布跑操团',171,184,16.5,123,forest,900);
-  text(c,'观众入队 '+s.players.length+' 人',299,184,13.7,110,forest,800);
+  text(c,(s.players.length+2+COMPANION_COUNT)+'只小熊一起跑',299,184,13.7,110,forest,800);
   if(atStart(s)){
     const live=ready(s),seconds=Math.ceil(s.lobby.remaining);
     const last=live&&seconds<=10;
@@ -284,6 +284,41 @@ export function startingLine(s){
     jump:hop&&ready(s)?{id:hop.white?-1:-2,at:hop.at,until:hop.at+JUMP_SECONDS}:null};
 }
 
+// Approach along the runner's own lane, following any change in formation.
+// Both the feet and the shadow meet the moving slot at the end of the jump.
+function heartArrival(a,age,front,slot,shape,busy){
+  a.high=true;
+  const u=ease((age-.16)/.82),arc=4*u*(1-u);
+  const pop=ease(age/.18),settle=ease((age-.98)/.27);
+  const accent=1-ease((age-2.05)/.55);
+  const {size}=a;
+  a.size=size+(busy?2:6)*accent+(1-u)*mix(-19,busy?8:27,pop);
+  if(age<1.25){
+    const {x,y}=track(front-(busy?.026:.046)*(1-u),slot.row,slot.lane,shape);
+    const nearMenu=y>696 && x>130 && x<410;
+    const lift=clamp(y-(nearMenu?721:211),0,busy?34:54);
+    a.x=clamp(x,a.size*.56,W-a.size*.56);
+    a.y=y-lift*arc-8*Math.sin(Math.PI*settle);
+    a.shadow=[a.x,y];
+    a.arrival=age;
+    a.busyArrival=busy;
+    if(u<1)a.pose='run';
+  }
+  return a;
+}
+
+function drawWelcome(c,a){
+  const u=clamp(a.arrival/1.25);
+  c.save();
+  c.globalAlpha*=ease(u/.1)*(1-ease((u-.67)/.33));
+  for(const side of a.busyArrival?[1]:[-1,1]){
+    const x=a.x+side*(a.size*.47+10*u);
+    const y=a.y+a.size*(.21-.63*u)+(side<0?3:-4);
+    icon(c,'heart',x,y,(a.busyArrival?9:13)+6*Math.sin(Math.PI*u));
+  }
+  c.restore();
+}
+
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -292,6 +327,9 @@ export function cast(s,front,t,slots,order) {
   if(entering) for(const e of props)slots.delete(e.id);
   const leader=s.leader;
   const result=[];
+  const waiting=atStart(s);
+  const arrivalClock=waiting?s.now-(WARMUP-Math.min(t,WARMUP)):t;
+  const busy=(waiting||s.elapsed<1.25) && s.players.filter(p=>arrivalClock-p.warmHeartAt<1.25).length>1;
   for (const p of order.team) {
     const isLeader=leader===p.id;
     const slot=formation(slots,p,t);
@@ -299,10 +337,14 @@ export function cast(s,front,t,slots,order) {
     slots.get(p.id).prop=prop?.kind;
     const position=track(front,slot.row,slot.lane,s.trackShape);
     let {x,y,dir}=position;
-    if(atStart(s)){
+    const age=arrivalClock-p.warmHeartAt;
+    const arriving=age>=-1e-6 && age<2.6;
+    if(waiting){
       const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
       const size=(s.weather==='sun'?35:32)+(p.pacer?10:high?9:0);
-      result.push({p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false});
+      const runner={p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false};
+      if(arriving)heartArrival(runner,age,front,slot,s.trackShape,busy);
+      result.push(runner);
       continue;
     }
     if (p.flightUntil>t) {
@@ -333,7 +375,11 @@ export function cast(s,front,t,slots,order) {
       x=mix(midX,x,a);y=mix(432,y,a)-Math.sin(a*Math.PI)*72;
       size=mix(64,size,a);
     }
-    result.push({p,x,y,size,dir,pose,progress,high,isLeader});
+    const runner={p,x,y,size,dir,pose,progress,high,isLeader};
+    if(arriving && !isLeader && !p.mate && pose==='run' && !(p.giant>t) &&
+       !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon','hug'].includes(e.kind)))
+      heartArrival(runner,age,front,slot,s.trackShape,busy);
+    result.push(runner);
   }
   return result;
 }
@@ -385,6 +431,7 @@ export function drawTeam(c,s,t,front,slots,paintRunner) {
     if(high&&!a.vortex) flash(c,x,y,t);
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
       paired:!!p.mate,weather:s.weather,warmup});
+    if(a.arrival!=null)drawWelcome(c,a);
     if(a.tilt)c.restore();
     if(!atStart(s) && p.drinkUntil>t)waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);

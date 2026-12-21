@@ -294,6 +294,9 @@ export class Game {
     const t=this.now;
     const extend=(end,duration)=>t+extendedTime(end-t,duration,n);
     const kind=rule.icon;
+    // Race time is frozen during warm-up. A negative offset from the
+    // whistle lets a late arrival finish its leap without restarting it.
+    if(isNew && this.lobby && kind==='heart')p.warmHeartAt=t-this.lobby.remaining;
     const position=rule.position;
     const old=this.effects.find(e=>e.id===p.id && e.kind===kind);
     const partner=kind==='hug' ? (old?.partner ?? this.hugPartner(p)) : undefined;

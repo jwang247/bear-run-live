@@ -78,7 +78,7 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
   assert.deepEqual(s.lobby,{time:0,hop:null,remaining:30});
   const lines=meter(s).text;
   assert.match(lines,/仅观赛 · 未开放入队/);
-  assert.match(lines,/观众入队 2 人/);
+  assert.match(lines,/9只小熊一起跑/);
   assert.match(lines,/距离开跑00:30/);
   assertBubble(meter(s),0);
   for(const [remaining,value] of [[28.8,'00:29'],[10,'00:10'],[.03,'00:01']]){
@@ -164,6 +164,24 @@ test('不绘制旧观众邀请和配对，仍显示一二和布布的礼物牵�
   fixedList(board(s));
 });
 
+test('顶部只显示本场一起跑的小熊总数，含两位领跑和五只陪跑，打卡不增加数量',()=>{
+  const g=new LobbyGame({preview:true});
+  const count=expected=>{
+    const s={...g.snapshot(),source:{connected:true},waiting:3};
+    const panel=capture(c=>header(c,s,0,s.lobby?.time??s.now));
+    assert.deepEqual(panel.labels.filter(l=>l.x===299&&l.y<195).map(l=>l.label),[expected+'只小熊一起跑']);
+    assert.doesNotMatch(panel.text,/观众入队|系统陪跑|领跑|虚拟队员/);
+    inFrame(panel);
+  };
+  count(7);
+  const heart={type:'gift',gift:'小心心',name:'小树'};
+  g.dispatch(heart);count(8);
+  g.dispatch(heart);count(8);
+  g.tick(WARMUP);count(8);
+  for(let i=1;i<LIMIT;i++)g.dispatch({...heart,name:'小树'+i});
+  count(LIMIT+7);
+});
+
 test('零观众时系统陪跑可展示，关闭礼物不宣称弹幕能入队',()=>{
   for(const preview of [true,false]){
     const g=new LobbyGame({preview});
@@ -178,7 +196,7 @@ test('零观众时系统陪跑可展示，关闭礼物不宣称弹幕能入队',
     g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     g.tick(39);
     const active=frame();
-    assert.match(capture(c=>header(c,active,1,39)).text,/观众入队 0 人/);
+    assert.match(capture(c=>header(c,active,1,39)).text,/7只小熊一起跑/);
     assert.match(capture(c=>forecast(c,active)).text,/弹幕换天气/);
     const order=runningOrder(active);
     assert.equal(order.team.filter(p=>p.companion).length,5);
@@ -272,7 +290,7 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
     };
     const first=snapshot(),effects=structuredClone(first.effects);
     assert.ok(effects.length>0);
-    const before=sample(first,0);
+    const before=sample(first,3);
     assert.ok(before.every(p=>p.pose==='stand'&&!p.feature));
     assert.equal(before.filter(p=>p.p.pacer).length,2);
     assert.equal(before.filter(p=>p.p.id>0).length,3);
@@ -296,6 +314,73 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
     assert.ok(team.filter(p=>p.p.id>0).every(p=>p.x!==270||p.y!==432));
     arrangeEffects(team,live,live.now,live.front);
     assert.ok(team.some(p=>p.feature==='emperor'));
+  }
+});
+
+function entryFrame(g){
+  const s={...g.snapshot(),source:{connected:true,preview:g.preview}};
+  const line=s.lobby?startingLine(s):s;
+  const t=s.lobby?.time??s.now;
+  return cast(line,line.front,t,new Map(),runningOrder(line)).filter(a=>a.p.id>0);
+}
+
+test('起跑线首颗小心心放大跃进入队，暂停冻结，重复打卡和连击不重播',()=>{
+  for(const preview of [true,false]){
+    const g=new LobbyGame({preview});
+    g.host.open();
+    const heart={type:'gift',name:'小树',uid:'tree',gift:'小心心',count:15};
+    assert.equal(g.dispatch(heart).returning,false);
+    const [start]=entryFrame(g);
+    assert.equal(start.arrival,0);
+    g.tick(.2);
+    const [pop]=entryFrame(g);
+    assert.ok(pop.size>55 && pop.high);
+    assert.equal(g.dispatch(heart).returning,true);
+    assert.equal(g.players.length,1);
+    assert.equal(entryFrame(g)[0].arrival,pop.arrival);
+    g.tick(.36);
+    const [leap]=entryFrame(g);
+    assert.ok(leap.shadow[1]-leap.y>48 && leap.high);
+    g.host.pause();g.tick(4);
+    assert.equal(entryFrame(g)[0].arrival,leap.arrival);
+    g.host.open();g.tick(.82);
+    const [landed]=entryFrame(g);
+    assert.ok(landed.high && landed.pose==='stand');
+    assert.ok(Math.hypot(landed.x-start.x,landed.y-start.y)>50);
+    g.tick(2);g.dispatch(heart);
+    const [settled]=entryFrame(g);
+    assert.ok(!settled.high && settled.arrival==null);
+    assert.deepEqual([settled.x,settled.y],[landed.x,landed.y]);
+    assert.equal(g.elapsed,0);
+  }
+});
+
+test('多人同时热身入队各走自己的跑道，临开跑连续落位，原有礼物不抢动画',()=>{
+  for(const trackShape of ['square','oval']){
+    const g=new LobbyGame({preview:true});g.trackShape=trackShape;
+    g.tick(WARMUP-.45);
+    for(const name of ['小树','栗子','阿橘'])g.dispatch({type:'gift',gift:'小心心',name});
+    g.tick(.44999);
+    const before=entryFrame(g);
+    assert.equal(before.length,3);
+    assert.equal(new Set(before.map(a=>Math.round(a.x))).size,3);
+    assert.ok(before.every(a=>a.high && a.size<=46 && a.y<a.shadow[1]));
+    g.tick(g.lobby.remaining);
+    const after=entryFrame(g);
+    for(const a of before){
+      const b=after.find(b=>b.p.id===a.p.id);
+      assert.ok(Math.abs(b.arrival-.45)<1e-6);
+      assert.ok(Math.hypot(b.x-a.x,b.y-a.y)<.02);
+    }
+    g.tick(1);
+    assert.ok(entryFrame(g).every(a=>a.arrival==null && a.pose==='run'));
+    g.tick(ROUND-1);
+    assert.ok(g.dispatch({type:'gift',gift:'小心心',name:'等下场'}).queued);
+    g.tick(PHOTO);
+    g.dispatch({type:'gift',gift:'墨镜',name:'领队'});
+    g.dispatch({type:'gift',gift:'小心心',name:'领队'});
+    assert.equal(g.players.length,2);
+    assert.ok(entryFrame(g).every(a=>a.arrival==null && a.pose==='stand'));
   }
 });
 
