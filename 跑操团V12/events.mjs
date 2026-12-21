@@ -5,7 +5,7 @@ import {publicName} from './gift-lines.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {nextTalk,talkKey} from './track-talk.mjs';
 import { JUMP_TEXT, cleanChatText, cleanNickname, skies } from './gameplay/game.mjs';
-import { classify, hostedCommand, isConversationTopic, silentComment, singleMessage } from './intents.mjs';
+import { chatCandidate, classify, hostedCommand, isConversationTopic, silentComment } from './intents.mjs';
 import {feedback,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
 
 const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
@@ -168,29 +168,17 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       return response;
     }
     let conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
-    // All game commands, factual questions and greetings stay on their
-    // original local paths. Only a published answer creates a chat receipt.
-    if(typeof offerChat==='function' && !game.photo && !['remember','schedule'].includes(conversationKey) &&
-        (conversationKey || (!special && !intent))){
-      const message=singleMessage(text);
+    // Exact commands and the anchored local Q&A take priority. A broad
+    // topic match can still carry details that a canned answer would miss.
+    if(typeof offerChat==='function' && !game.photo && !special){
+      const message=chatCandidate(text,intent);
       if(message){
         const accepted=offerChat(message,conversationKey,line=>feedback(game,{name},line),uid);
         if(accepted===true)return success({intent:'singleChat'});
-        if(accepted===false){
-          // An occupied voice queue must not silence an on-topic local
-          // response. A repeated cloud request still remains suppressed.
-          if(conversationKey){
-            const line=nextTalk(game,conversationKey);
-            if(line){
-              feedback(game,command,line);
-              return success({intent:conversationKey});
-            }
-          }
-          return success({ignored:'chat_busy'});
-        }
+        if(accepted===false)return success({ignored:'chat_busy'});
         // A screened question outside the local dictionary receives an
         // honest answer. Never use its text as a caption or a speech prompt.
-        if(!special && !intent)conversationKey='unmatched';
+        if(!intent)conversationKey='unmatched';
       }
     }
     if(!special && !intent && !conversationKey)return fail(422,'unsupported_command');

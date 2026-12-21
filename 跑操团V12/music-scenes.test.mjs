@@ -243,3 +243,22 @@ for(const reason of ['手动关闭','切换正式模式','退出页面'])test('�
   assert.equal(states.length,1);
   assert.deepEqual(events,[true,false]);
 });
+
+test('试听 · 迟到的音频说完再停，同场新序号忙时直接丢弃',async t=>{
+  const {preview,button,states,requests}=fixture(t);
+  const g=new LobbyGame({preview:true});
+  preview.update(snap(g));await button.click();
+  const ctx=states[0];
+  preview.update(snap(g,{...reply(1),duet:true}));await flush();
+  const first=ctx.started.find(n=>n.buffer.url?.includes('seq=1'));
+  ctx.currentTime+=.2;
+  preview.update(snap(g,null));
+  preview.update(snap(g,reply(2)));await flush();
+  assert.equal(first.stopped,undefined);
+  assert.ok(preview.caption()?.duet);
+  ctx.currentTime+=1;
+  preview.update(snap(g,reply(2)));await flush();
+  assert.ok(!requests.some(u=>u.includes('seq=2')));
+  preview.update(snap(g,reply(3)));await flush();
+  assert.ok(requests.some(u=>u.includes('seq=3')));
+});

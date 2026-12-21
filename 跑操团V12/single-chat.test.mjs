@@ -42,7 +42,7 @@ function fixture(t,{mode='chat',send,getKey}={}){
 test('单句聊天只收本条，不带其他弹幕、昵称、身份、上文或前一条回复',async t=>{
   const pairs=[
     ['布布今天我捡到一片枫叶','布布：枫叶像一只红色小熊掌！我猜是秋天啦！','枫叶像一只红色小熊掌！'],
-    ['我还没吃饭呢','先找点热乎的垫垫肚子吧。','先找点热乎的垫垫肚子吧。'],
+    ['忙了一天到现在还没顾上吃晚饭','先找点热乎的垫垫肚子吧。','先找点热乎的垫垫肚子吧。'],
     ['一二想吃烧烤吗','我想把烤蘑菇串成一串','我想把烤蘑菇串成一串。'],
     ['今天加班到10点','忙到这么晚，先给肩膀放个假吧！','忙到这么晚，先给肩膀放个假吧！']
   ];
@@ -195,12 +195,12 @@ test('无密钥、接口错误、超时、违规答案都回退一句，字幕�
   for(const config of [{getKey:async()=>null},{send:()=>({ok:false,status:429})},
       {send:()=>{throw new DOMException('timeout','TimeoutError');}},{send:()=>response('我帮你报名啦！')}]){
     const {g,chat,step,spoken,lines,n}=fixture(t,config);
-    chat('想吃烧烤');await step();
+    chat('我的风筝被大树挂住了');await step();
     assert.equal(spoken.length,1);
     assert.equal(lines[0].kind,'local');
     assert.equal(g.host.seq,1);
     assert.equal(spoken[0][1],lines[0].text);
-    assert.match(lines[0].text,/烤玉米/);
+    assert.match(lines[0].text,/没听懂|还不会答|没弄明白|拿不准/);
     assert.equal(n.info().fallbacks,1);
     assert.equal(n.info().chats,1);
     assert.equal(n.info().used,config.getKey?0:1);
@@ -227,44 +227,82 @@ test('暂停、换模式、断线、切场和过期均丢弃迟到的模型答�
   }
 });
 
-test('单句受理不等于发布，断线清队、迟到和重复清理都不虚增回应',async t=>{
+test('单句受理不等于发布，断线取消、迟到和重复清理都不虚增回应',async t=>{
   const gate=Promise.withResolvers();
   const {io,g,n,chat,step}=fixture(t,{send:()=>gate.promise});
   for(const msg of ['今晚月亮很圆','我在学钢琴','我跑去买面包','我在追风筝'])chat(msg);
   await step(.25);
   const active=n.info();
-  assert.equal(active.chatAccepted,3);
-  assert.equal(active.chatWaiting,3);
+  assert.equal(active.chatAccepted,1);
+  assert.equal(active.chatWaiting,1);
   assert.equal(active.chats,0);
-  assert.equal(active.chatSkipped,1);
+  assert.equal(active.chatSkipped,3);
   assert.equal('chat' in g.host.notices,false);
   io.heartbeatUpdate({connected:false});n.tick();n.clear();
   gate.resolve(response('月亮圆圆像个小面包！'));await step();
   const done=n.info();
   assert.equal(done.lastChatMs,null);
   assert.equal(done.chats,0);
-  assert.equal(done.chatWithdrawn,3);
+  assert.equal(done.chatWithdrawn,1);
   assert.equal(done.chatWaiting,0);
   assert.equal(g.host.seq,0);
   assert.equal(g.host.notices.version,0);
   assert.doesNotMatch(JSON.stringify(done),/月亮|风筝|钢琴|阿榛/);
 });
 
-test('并发闲聊有上限，重复内容不刷屏，礼物不占聊天名额',async t=>{
+test('并发闲聊只请求一次，礼物正常入队，无滞后补播',async t=>{
   const {io,g,n,chat,step,requests}=fixture(t);
   const inputs=['今晚月亮很圆','我在学钢琴','今晚月亮很圆','我跑去买面包','我在追风筝'];
   const results=inputs.map(x=>chat(x));
-  assert.equal(results.filter(r=>r.intent==='singleChat').length,3);
-  assert.equal(results.filter(r=>r.ignored==='chat_busy').length,2);
+  assert.equal(results.filter(r=>r.intent==='singleChat').length,1);
+  assert.equal(results.filter(r=>r.ignored==='chat_busy').length,4);
   assert.equal(io.event({type:'gift',name:'蒲公英',gift:'小心心',id:'one'}).body.ok,true);
   await step(16);
   assert.equal(g.players.length,1);
-  assert.equal(requests.length,3);
-  assert.equal(n.info().chats,3);
-  assert.equal(n.info().chatAccepted,3);
+  assert.equal(requests.length,1);
+  assert.equal(n.info().chats,1);
+  assert.equal(n.info().chatAccepted,1);
   assert.equal(n.info().chatWithdrawn,0);
-  assert.equal(n.info().chatSkipped,2);
+  assert.equal(n.info().chatSkipped,4);
   assert.ok(Number.isFinite(n.info().lastChatMs));
   assert.equal('chat' in g.host.notices,false);
   assert.equal(n.info().pending,0);
+});
+
+test('请求、合成、播放全程只占一个名额，密集到来的弹幕不排队，空闲后只答新话题',async t=>{
+  const model=Promise.withResolvers(),synthesis=Promise.withResolvers();
+  const {n,chat,step,requests,g,lines}=fixture(t,{send:()=>model.promise});
+  let renders=0;
+  n.voice.render=()=>{renders++;return synthesis.promise;};
+  assert.equal(chat('布布今天我捡到一片枫叶').intent,'singleChat');
+  const burst=()=>{
+    for(let i=0;i<50;i++)assert.equal(chat('今天走了'+(i+1)+'公里').ignored,'chat_busy');
+  };
+  await step(.25);
+  burst();
+  assert.equal(requests.length,1);
+  assert.equal(renders,0);
+  model.resolve(response('像一只红色小熊掌！'));
+  await step(.25);
+  assert.equal(renders,1);
+  burst();
+  synthesis.resolve(Buffer.alloc(44+48000*3).toString('base64'));
+  await step(.5);
+  const first=n.frame();
+  assert.equal(first.seconds,3);
+  burst();
+  await step(2.5);
+  assert.equal(n.frame(),first);
+  assert.equal(requests.length,1);
+  assert.equal(renders,1);
+  assert.equal(g.host.seq,1);
+  await step(3);
+  assert.equal(n.info().busy,false);
+  assert.equal(n.info().pending,0);
+  assert.equal(n.info().chatSkipped,150);
+  assert.equal(lines.length,1);
+  assert.equal(chat('布布我学会弹琴了').intent,'singleChat');
+  await step(.25);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1][1].content,'布布我学会弹琴了');
 });

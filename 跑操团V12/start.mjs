@@ -152,8 +152,8 @@ async function run() {
   else {
   console.log(version+' 自动跑操控制台 http://127.0.0.1:'+port+'/   直播伴侣视频源 http://127.0.0.1:'+port+'/stage.flv');
   console.log('启动本机视频源，连接互动面板后选择「启动自动跑操」。默认关闭礼物反馈，不会公开开播。');
-  if(mac)console.log('默认本机解说。若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
-  console.log('弹幕分类在本机完成。选用 DeepSeek 时按互动触发，不限累计次数，按实际用量计费。');
+  if(mac)console.log('若互动未接通，请核对启动程序的 macOS 辅助功能权限，并展开礼物与评论分区。');
+  console.log('正式模式默认开启 DeepSeek 单句聊天，仅发送筛选通过的当前一句，按量计费。可切换为本机问答。');
   console.log('此程序不会开播。请保持“互动消息”面板展开，勿最小化直播伴侣。按 Ctrl+C 可关闭本机服务。');
   }
   if(process.argv.includes('--open'))openDesk(port);

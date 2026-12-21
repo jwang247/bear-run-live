@@ -63,7 +63,7 @@ export function hostedCommand(text) {
   if (/^(?:跳|小熊跳一下|小熊跳一跳|一起跳)$/.test(text)) return {action:'jump'};
   const choice=/^(?:我想去|想去|我选|选|去|投票|投给|投|改投|我要改投|我要去)([\u3400-\u9fff]{2,6}?)吧?$/.exec(text);
   if(venueChoice(choice?.[1]??text))return {action:'venueHelp'};
-  if (/^(?:还剩|还有|还要跑|还得跑|还需要跑|剩)(?:下)?几圈(?:呀|啊|呢|啦|到终点|结束)?[？?]?$/.test(text)) return {action:'lapsLeft'};
+  if (/^(?:现在|请问)?(?:还剩|还有|还要跑|还得跑|还需要跑|剩)(?:下)?几圈(?:呀|啊|呢|啦|到终点|结束)?[？?]?$/.test(text)) return {action:'lapsLeft'};
   if (/^(?:时间|剩余时间|还剩多久|还要多久|还要跑多久|还剩多少时间|本场时间|下一轮还有多久)[？?]?$/.test(text)) return {action:'timeLeft'};
   if (/^(?:开跑|怎么还没开跑|为什么还没开始|开始了吗|什么时候开跑|还有多久开跑)[？?]?$/.test(text)) return {action:'startHelp'};
   if (/^(?:下一场去哪里|接下来去哪里|去哪儿跑|去哪跑|怎么选场地|在哪里跑|选场地|换地图|场地|地图|(?:本场|这场|现在|这里)(?:是)?(?:什么|哪个)?(?:场地|地图|操场)|这是什么地方)[？?]?$/.test(text)) return {action:'venueHelp'};
@@ -216,6 +216,45 @@ export function singleMessage(raw){
   // Keep short, ordinary quantities but reject other numeric sequences.
   if(/\d/.test(compact.replace(/\d{1,2}(?=点|公里|千米|小时|分钟|只|个|天)/g,'')))return;
   return value;
+}
+
+// Match whole remarks here. A topic word inside a longer story isn't an
+// answer to that story. Keep the original screened sentence for the model.
+const filler=/^(?:[哈啊呀哦喔嗯呃额唔噢诶哎欸哇嘿嘻呵嘤啦嗷咦咯呢哒哟哼耶哩吖喽唉嘟呦咳嗨呜噗]+|路过|冒泡|来了|来啦|打卡|签到|在吗|收到|好的?|好吧|好嘞|好滴|好哒|好呀|是的?|对的?|没错|可以|行吧|不错|厉害|牛[啊哇呀]?|牛逼|真棒|测试|试试|主播|小熊们?|一二和?布布|你们?好|大家好|早上好|晚上好|哈喽)$/u;
+const plainRemarks=[
+  /^(?:可爱|萌萌哒?|萌|乖|漂亮|好看|喜欢你们?|可耐|棒棒哒|棒|厉害|加油|冲+|奥利给|坚持住|跑起来|耶)$/,
+  /^(?:治愈|解压|放松|整齐|默契|团结|有意思|好玩|有趣|好笑|搞笑|齐步走|跟不上|慢吞吞|慢|腿短|快点跑|快跑|慢点|快点)$/,
+  /^(?:小心点?|注意安全|别摔倒?|休息一下|喝水|累|饿|肚子饿|困|晚安|睡觉|睡|下班|加班|放学|跑步|跑完|晨跑|夜跑|跑操|运动|锻炼|心情不好|不开心|难过|压力好大)$/,
+  /^(?:跑在|站在|排在)?(?:最?前面|第一排|前排|最?后面|最后一排|后排|队尾)$/,
+  /^(?:音乐|伴奏|这首歌|曲子|声音|奶音)(?:好|真|太|很|超)?(?:好听|可爱|带感|上头|好玩)$/,
+  /^(?:打工人(?:来)?|[上下加]班(?:了)?(?:好|太|很)?累)$/,
+];
+function locallyAnswered(remark){
+  const core=remark.replace(/^(?:你们?|我|这个?|大家|小熊们?|小?[白棕]熊|一二|布布|真的|也|都|今天|刚刚?|已经|在|有点|特别|太|真|很|好(?!看|玩|笑)|超|最|这么|非常|跑得|跑的|看着|看得|一起|又|要|去|先)+/u,'')
+    .replace(/[啦了吧哇啊呀呢哟哦嘛耶哈]+$/u,'');
+  return !core || plainRemarks.some(pattern=>pattern.test(core));
+}
+
+// Some local rules match words as broad as “什么时候”, “排队” and “下雨”.
+// Override only those collisions with a clear out-of-game subject. Never
+// let the model answer a question about the clock, team or game mechanics.
+const broadFacts=new Set(['time','weather','queue','count','join','jumpHelp','photoHelp','freePlay']);
+const gameContext=/本场|这场|本轮|这轮|下一[轮场局]|开跑|开场|开始|结束|倒计时|热身|跑操|跑道|操场|队伍|队员|进队|几圈|合照|合影|毕业照|玩法|弹幕|观众|直播间|找我|排第|生效|名额|几票|多少票|几个人|几人|换天气|切换|改天气|小熊跳/;
+const personalContext=/我家|我这[边里]|我们这|老家|家乡|上班|下班|加班|上学|放学|学校|考试|比赛|运动会|马拉松|宠物|猫|小狗|狗狗|排队买|排队等车|排队吃|超市|吃饭|吃什么|吃早餐|吃午饭|吃晚饭|吃火锅|睡觉|起床|认识|生日|喜欢|最爱|讨厌|害怕|带伞|雨伞|把伞|淋湿|彩虹|打雷|天气[真好很太]?[冷热]|出门|旅游|拍风景|电影|绘画/;
+export function chatCandidate(text,intent){
+  if(intent && !isConversationTopic(intent) && !broadFacts.has(intent))return;
+  if(['thanks','greet','foundBear'].includes(intent))return;
+  const message=singleMessage(text);
+  if(!message)return;
+  const plain=message.replace(/[，。！？、…～]/gu,'');
+  if(broadFacts.has(intent) && (gameContext.test(plain)||!personalContext.test(plain)))return;
+  // An ignored, decorated command can never turn into a game action here.
+  if(!intent && (plain.includes('找我')||hostedCommand(plain)||votes.has(plain)))return;
+  const remark=plain.replace(/^(?:一二和?布布|一二|布布|小熊们?|主播|哈|啊|哇|嘿嘿|嘻嘻)+/u,'')
+    .replace(/^(.{1,8})\1+$/u,'$1');
+  if(!remark || filler.test(remark) || /^(.{1,8})\1{2,}$/u.test(plain))return;
+  if(intent && locallyAnswered(remark))return;
+  return message;
 }
 
 export function classify(text) {

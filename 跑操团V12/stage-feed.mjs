@@ -157,7 +157,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   let encoderWarning = '';
   let telemetry = {};
   let initialPacket = false;
-  let windowSpeech='local';
+  // Keep the desk's choice across reloads, independently of a paused or
+  // disconnected session. Preview and external input never get cloud chat.
+  let replyPreference=localPanel?'chat':'local';
+  let muted=false;
   let clockTimer, encoderTimer;
   // Only a listening preview tab can start speech. No remote API, panel
   // reader or encoder is attached to the preview.
@@ -172,7 +175,13 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     connected:()=>team.host.ready && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
   const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,
-    output:()=>desks.size>0 && emitting(),clear:()=>narrator.clear()});
+    output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
+
+  function updateSpeech(){
+    if(!localPanel)return;
+    const active=!muted && team.host.ready && desks.size && emitting() && summary().source.connected;
+    narrator.setMode(active?replyPreference:'off');
+  }
 
   function markOutput(){
     // A stalled event loop can deliver the next packet before the watchdog.
@@ -268,7 +277,11 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     const mode=url.searchParams.get('reply');
     if(narrator){
       const cloud=mode==='chat'||mode==='ai';
-      narrator.setMode(cloud && localPanel?mode:mode==='local'||cloud?'local':'off');
+      if(localPanel){
+        replyPreference=cloud||mode==='local'?mode:'off';
+        muted=url.searchParams.get('muted')==='1';
+        updateSpeech();
+      }else narrator.setMode(mode==='local'||cloud?'local':'off');
       narrator.voiceGap=url.searchParams.has('gap') ? Math.max(0,Number(url.searchParams.get('gap'))||0) : Infinity;
     }
     telemetry = {
@@ -294,9 +307,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         requireRenderer(req);
         if(!desks.size || req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'desk_required');
         const {mode}=await readJson(req)??{};
-        if(mode!=='local' && mode!=='chat')throw reject(400,'invalid_mode');
-        windowSpeech=mode;
-        narrator.setMode(mode);
+        if(!['local','chat','off'].includes(mode))throw reject(400,'invalid_mode');
+        replyPreference=mode;
+        updateSpeech();
         return send(res,200,{ok:true,mode});
       }
       if(windowMode && url.pathname==='/window-meter'){
@@ -306,7 +319,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
           throw reject(400,'invalid_meter');
         markOutput();
-        narrator.setMode(windowSpeech);
+        updateSpeech();
         narrator.voiceGap=Math.min(120,info.gap);
         telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted};
         res.writeHead(204).end();
@@ -319,6 +332,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if(url.pathname==='/host'){
         requireRenderer(req);
         const result=director.command(await readJson(req));
+        updateSpeech();
         return send(res,result.ok?200:409,result);
       }
       if(url.pathname==='/room'){
@@ -379,6 +393,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
           commentary:narrator.info(),votes:interactions.votes()};
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
+          ...(localPanel?{replyPreference}:{}),
           ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
           ...(!windowMode&&!preview?{encodedAgeMs:lastEncoded===null?null:outputClock()-lastEncoded}:{}),
           ageMs: lastPacket===null ? null : outputClock() - lastPacket, encoder: encoder?.pid ?? null, encoderWarning,
@@ -399,10 +414,6 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
         if(player&&desks.size===viewers.size)lastPacket=null;
-        if(windowMode && !desks.size && windowSpeech==='chat'){
-          windowSpeech='local';
-          narrator.setMode('local');
-        }
         director?.guard();
         if(preview && !viewers.size)trialVoice.close();
       });
@@ -415,9 +426,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if (!file) throw reject(404, 'unknown_resource');
       const kind = file.pathname.split('.').at(-1);
       let body = await readFile(file);
-      if(home && process.platform==='darwin'){
-        body=body.toString('utf8').replace('<html lang="zh">',player?'<html lang="zh" data-mac data-window>':'<html lang="zh" data-mac>')
-          .replace('<option value="local">','<option value="local" selected>');
+      if(home){
+        body=body.toString('utf8').replace('<option value="'+replyPreference+'">','<option value="'+replyPreference+'" selected>');
+        if(process.platform==='darwin')body=body.replace('<html lang="zh">',player?'<html lang="zh" data-mac data-window>':'<html lang="zh" data-mac>');
       }
       res.writeHead(200, { 'Content-Type': mime[kind], 'Content-Length': Buffer.byteLength(body) });
       res.end(req.method === 'HEAD' ? undefined : body);
@@ -445,7 +456,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if(active)team.tick(dt);
       narrator.tick();
       if(active){
-        const quiet=!narrator.current&&!narrator.prepared&&!narrator.job&&!narrator.pending.length;
+        const quiet=!narrator.busy && narrator.mode!=='off';
         team.activities.advance(team,dt,quiet);
         narrator.guide();
       }

@@ -54,7 +54,7 @@ export class Dialogue {
     bed.setTargetAtTime(.32,at-.04,.025);
     bed.setTargetAtTime(1,end+.08,.20);
   }
-  offerLive({speaker,text,buffer,kind,seconds,fact,thanks,welcome,room=false}={}){
+  offerLive({speaker,text,buffer,kind,seconds,fact,thanks,welcome,duet=false,room=false}={}){
     const now=this.ctx.currentTime, window=this.liveWindow;
     if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') ||
        !window || now-window.at>1.2 || (this.ctx.state && this.ctx.state!=='running') ||
@@ -85,7 +85,7 @@ export class Dialogue {
       gain.connect(this.volume);
       source.start(at);
     }
-    const reply={kind,at,end,gain,source,lines,photo:false,room,welcome:kind==='local' && welcome===true,
+    const reply={kind,at,end,gain,source,lines,photo:false,room,duet:kind==='local' && duet===true,welcome:kind==='local' && welcome===true,
       thanks:kind==='local' && thanks===true, fact:kind==='local' && !buffer ? fact : undefined};
     if(!voiced){
       // Keep an unvoiced answer on screen without silencing the bears.
@@ -119,6 +119,7 @@ export class Dialogue {
           text='本场小熊跳了'+this.liveWindow.jumps+'次';
         const caption={speaker:line.speaker,text,photo};
         if(active.room)caption.room=true;
+        if(active.duet)caption.duet=true;
         // Fade only at the start and end of the full reply.
         return {...caption,kind,...(active.thanks?{thanks:true}:active.welcome?{welcome:true}:{}),progress:(now-at)/(end-at)};
       }
@@ -137,7 +138,7 @@ export class Dialogue {
     if(this.overlay && now>=this.overlay.end)this.overlay=null;
     // Only a live reply can open the mic. The race and the photo may
     // interrupt a reply, but no audio survives a phase change.
-    this.liveWindow={at,roundEnd:at+(lobby?30:ROUND-s.elapsed-.16),
+    this.liveWindow={at,roundEnd:at+(lobby?(s.lobby?.remaining??30):ROUND-s.elapsed)-.16,
       seconds:Math.max(0,Math.ceil(ROUND-s.elapsed)),count:s.players.length,
       lap:Math.floor(s.distance)+1,jumps:s.jumpsThisRound??0};
   }

@@ -1,7 +1,7 @@
 import {giftRule,receivedGift,gifts} from './gameplay/gifts.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, cleanChatText, cleanNickname, stripUnsafeText} from './gameplay/game.mjs';
-import {classify, hostedCommand, silentComment, singleMessage} from './intents.mjs';
+import {chatCandidate, classify, hostedCommand, silentComment} from './intents.mjs';
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
 const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
@@ -162,7 +162,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
       if(hostedCommand(text)?.action!=='receipt'||!/^(?:我|刚才|刚刚)|[吗呢？?]$/u.test(text))return;
     }
     if(text!==JUMP_TEXT && text!=='定位小熊' && !(!conversation && text==='找我') &&
-       !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && singleMessage(text)))))return;
+       !(conversation && (hostedCommand(text) || classify(text) || (singleChat && !ignored.test(text) && !metadata.test(text) && chatCandidate(text,null)))))return;
     return {type:'chat',name,text};
   }
   return parseGiftRow(row,parts,line)??ordinaryGift(raw);

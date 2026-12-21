@@ -41,14 +41,14 @@ function setup(t,{preview=true,seed=412,render}={}){
   return {io,g,host,speaker,lines,send,wait,command,director,calls:()=>model};
 }
 
-test('无人输入连续三轮，带操音频按场景轮换，不虚构观众、回执、投票或模型调用',async t=>{
+test('无人输入连续三轮，双熊闲聊按场景轮换，不虚构观众、回执、投票或模型调用',async t=>{
   const {io,g,host,wait,lines,calls,speaker}=setup(t);
   speaker.setMode('chat');
   await wait(3*(WARMUP+ROUND+PHOTO));
   assert.equal(g.round,4);
-  t.diagnostic('三轮零输入带操 '+lines.length+' 条，不同用语 '+new Set(lines).size+' 条');
-  assert.ok(lines.length>=18); // At least six prompts per round on average, including a 15s voting window.
-  assert.equal(new Set(lines.slice(0,12)).size,12);
+  t.diagnostic('三轮零输入闲聊 '+lines.length+' 条，不同用语 '+new Set(lines).size+' 条');
+  assert.ok(lines.length>=60);
+  assert.equal(new Set(lines).size,lines.length);
   for(let i=0;i<lines.length;i++){
     assert.ok(speechText(lines[i]),lines[i]);
     assert.doesNotMatch(lines[i],/谢谢|收到|送礼|送出|入队|欢迎|刚刚有|已经投/);
@@ -96,8 +96,8 @@ test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，�
   assert.equal(calls(),0);
 });
 
-test('安静时带操可关，投票、暂停、未读清的礼物、合影、掉线优先',async t=>{
-  const {g,host,command,wait,director,lines}=setup(t,{preview:false});
+test('安静时闲聊可关，投票、暂停、未读清的礼物、合影、掉线优先',async t=>{
+  const {g,host,command,wait,director,lines,send}=setup(t,{preview:false});
   assert.ok(command('open').ok);
   assert.ok(command('guide',false).ok);
   await wait(20);assert.equal(lines.length,0);
@@ -106,8 +106,13 @@ test('安静时带操可关，投票、暂停、未读清的礼物、合影、�
   await wait(70);assert.ok(lines.length>=2);
   assert.ok(host.poll);
   assert.equal(g.snapshot().activity,null);
+  const beforeVote=lines.length;
+  await wait(12.5);
+  assert.ok(lines.length>beforeVote);
+  assert.ok(send('加速').ok);
+  assert.equal(host.poll.result.fast,1);
   const paused=lines.length;
-  await wait(15);assert.equal(host.poll,null);
+  await wait(2.5);assert.equal(host.poll,null);
   assert.ok(command('pause').ok);
   await wait(40);assert.equal(lines.length,paused);
   assert.ok(command('open').ok);
@@ -121,7 +126,7 @@ test('安静时带操可关，投票、暂停、未读清的礼物、合影、�
   assert.equal(g.snapshot().activity,null);
 });
 
-test('真实聊天插队，尚未合成完的带操不能迟到补播',async t=>{
+test('观众来信后，尚未合成完的闲聊不能迟到补播',async t=>{
   const held=Promise.withResolvers();
   let first=true;
   const {g,send,wait,speaker}=setup(t,{render:async()=>{
@@ -130,11 +135,12 @@ test('真实聊天插队，尚未合成完的带操不能迟到补播',async t=>
   }});
   g.activities.delay=0;
   await wait(.5);
-  assert.ok(speaker.job?.guide);
+  assert.ok(speaker.job?.duet);
   assert.ok(send('喜欢吃西瓜吗').ok);
   held.resolve(Buffer.alloc(48044).toString('base64'));
   await wait(.25);
-  assert.doesNotMatch(speaker.frame()?.text??'',/跟着谁|旁边|带着/);
+  assert.equal(speaker.frame(),null);
+  assert.equal(speaker.busy,false);
   assert.match(g.host.recent[0].text,/西瓜|勺/);
 });
 
@@ -172,4 +178,68 @@ test('可见时分秒区分同一人重复口令，旧记录与无时间礼物�
     assert.equal(events.filter(x=>x.type==='gift').length,i?0:1);
     assert.equal(s.tick(input,i*1000+2).length,0);s.tick([],i*1000+3);
   }
+});
+
+test('闲聊库按场地和阶段选用，完整对话由两只熊轮流讲，不主动带操',async t=>{
+  const {lifeDuets}=await import('./duet-life.mjs');
+  const {placeDuets}=await import('./duet-places.mjs');
+  const all=[...lifeDuets,...Object.values(placeDuets).flat()];
+  const text=new Set();
+  assert.equal(all.length,96);
+  for(const [who,...lines] of all){
+    assert.ok(['布布','一二'].includes(who));
+    assert.ok(lines.length===3||lines.length===4);
+    for(const line of lines){
+      assert.ok(speechText(line),line);
+      assert.ok(!text.has(line),line);
+      text.add(line);
+      assert.doesNotMatch(line,/送礼|加入跑操|发「|点亮|一起做|跟我做/);
+    }
+  }
+  const {g,wait,speaker}=setup(t);
+  g.activities.random=()=>0;
+  g.activities.delay=0;
+  for(const [i,line] of lifeDuets[0].slice(1).entries()){
+    await wait(i?2:.25);
+    const current=speaker.frame();
+    assert.equal(current.text,line);
+    assert.equal(current.speaker,i%2?'布布':'一二');
+    assert.ok(current.duet && current.room);
+    assert.equal(g.snapshot().activity,null);
+  }
+  await wait(3);
+  assert.equal(speaker.frame(),null);
+  assert.equal(g.activities.duet,null);
+  g.activities.random=()=>.99999;
+  g.activities.beginDuet(g);
+  assert.ok(placeDuets.warm.includes(g.activities.duet.script));
+  g.tick(g.lobby.remaining);
+  g.activities.beginDuet(g);
+  assert.ok(placeDuets.race.includes(g.activities.duet.script));
+});
+
+test('闲聊已开口时遇到弹幕、礼物和动作，播完当句后放弃剩余对话',async t=>{
+  const {director,g,send,wait,speaker,lines,calls}=setup(t);
+  speaker.setMode('chat');
+  g.activities.delay=0;
+  await wait(.25);
+  const first=speaker.frame();
+  assert.ok(first.duet);
+  assert.equal(send('我在公园看到一只小松鼠').ignored,'chat_busy');
+  assert.ok(director.event({type:'gift',name:'栗子',gift:'小心心',id:'heart'}).body.ok);
+  assert.equal(g.players.length,1);
+  assert.ok(send('小熊跳一下').ok);
+  assert.ok(g.lobby.hop);
+  assert.equal(g.activities.duet,null);
+  await wait(.75);
+  assert.equal(speaker.frame(),first);
+  await wait(2.5);
+  assert.equal(speaker.frame(),null);
+  assert.equal(speaker.busy,false);
+  assert.deepEqual(lines,[first.text]);
+  assert.equal(calls(),0);
+  assert.equal(send('我喜欢刚出炉的面包').intent,'singleChat');
+  await wait(.25);
+  assert.equal(calls(),1);
+  assert.equal(lines.length,2);
 });

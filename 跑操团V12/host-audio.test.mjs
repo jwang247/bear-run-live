@@ -213,13 +213,13 @@ test('暂停立即停止本机播放，恢复时不重放',async t=>{
   assert.equal(n.frame(),null);
 });
 
-test('中途暂停或断线，未完成的合成与等待回执不再播出',async t=>{
+test('中途暂停或断线，未完成的合成作废，忙时新回执不入队',async t=>{
   for(const kind of ['paused','connection']){
     let release;
     const {host,narrator:n,network,spoken}=desk(t,()=>new Promise(r=>{release=r}));
     assert.ok(n.cue(help));
-    assert.ok(n.cue({topic:'arrive'},{name:'测试',gift:'小心心',count:1}));
-    assert.equal(n.pending.length,1);
+    assert.equal(n.cue({topic:'arrive'},{name:'测试',gift:'小心心',count:1}),false);
+    assert.equal(n.info().pending,1);
     if(kind==='paused')host.pause();
     if(kind==='connection')network(false);
     assert.equal(n.frame(),null);
@@ -233,25 +233,37 @@ test('中途暂停或断线，未完成的合成与等待回执不再播出',asy
   }
 });
 
-test('十位观众的同类反馈按实际数量合并，另一种礼物单独处理',async t=>{
+test('并发礼物只播首句，正在播放和解码余量内都跳过，空闲后只接新消息',async t=>{
   const {narrator:n,spoken,step,calls}=desk(t);
-  for(let i=0;i<10;i++){
-    assert.ok(n.cue({topic:'arrive'},{uid:'u'+i,name:'小熊'+i,gift:'小心心',count:1}));
-  }
-  assert.ok(n.cue({topic:'arrive'},{uid:'u10',name:'松果',gift:'玫瑰',count:1}));
+  const gift=i=>n.cue({topic:'arrive'},{uid:'u'+i,name:'小熊'+i,gift:'小心心',count:1});
+  for(let i=0;i<100;i++)assert.equal(gift(i),i===0);
   await settle();
-  assert.match(n.frame().text,/小熊0/);
+  const first=n.frame();
+  assert.match(first.text,/小熊0/);
+  step(.6);assert.equal(gift(100),false);
+  step(.6);assert.equal(gift(101),false);
+  assert.equal(n.frame(),first);
   step(2);await settle();
-  assert.match(n.frame().text,/9颗小心心/);
-  step(2);await settle();
-  assert.match(n.frame().text,/玫瑰/);
-  assert.equal(spoken.length,3);
-  assert.equal(n.info().merged,8);
-  assert.equal(n.info().discarded,0);
+  assert.equal(n.frame(),null);
+  assert.equal(spoken.length,1);
+  assert.equal(n.info().discarded,101);
+  assert.equal(n.info().pending,0);
+  assert.equal(gift(102),true);await settle();
+  assert.match(n.frame().text,/小熊102/);
+  assert.equal(spoken.length,2);
   assert.deepEqual(calls,[]);
 });
 
-test('问路和报名只答入队规则，同一人连送只合并新增数，重复事件不再答谢',async t=>{
+test('热身结束前按音频实际时长放行，不够完整播完的句子不跨场排队',async t=>{
+  const {narrator:n,step,game}=desk(t,async()=>Buffer.alloc(44+48000*4).toString('base64'));
+  step(game.lobby.remaining-4.4);
+  assert.ok(n.cue(help));await settle();
+  assert.equal(n.frame(),null);
+  assert.equal(n.busy,false);
+  step(5);assert.equal(n.frame(),null);
+});
+
+test('问路和报名只答入队规则，同一人连送按新增数记账且只播一次，重复事件不再答谢',async t=>{
   let now=1000;
   const spoken=[];
   const room=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true);
@@ -261,7 +273,7 @@ test('问路和报名只答入队规则，同一人连送只合并新增数，�
   n.setMode('local');
   room.heartbeatUpdate({connected:true});
   const send=item=>room.event({name:'松果',uid:'a',...item}).body;
-  const next=async()=>{now+=1800;n.tick();await settle();return n.frame()?.text};
+  const next=async()=>{now+=2000;n.tick();await settle();return n.frame()?.text};
   assert.ok(send({type:'chat',text:'怎么加入',id:'q'}).ok);
   await settle();
   assert.match(n.frame().text,/弹幕不能入队/);
@@ -275,9 +287,8 @@ test('问路和报名只答入队规则，同一人连送只合并新增数，�
   assert.equal(heart(4,6).action.count,3);
   assert.equal(heart(4,6).ignored,'duplicate');
   assert.equal(room.summary().hearts.received,6);
-  assert.match(await next(),/松果/);
-  assert.match(await next(),/5颗小心心/);
+  await settle();assert.match(n.frame().text,/松果/);
   assert.equal(await next(),undefined);
-  assert.equal(n.info().merged,1);
-  assert.equal(spoken.length,3);
+  assert.equal(n.info().pending,0);
+  assert.equal(spoken.length,2);
 });

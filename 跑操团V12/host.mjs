@@ -75,7 +75,7 @@ export class HostSession {
     return {ok:true};
   }
   startVote(){
-    this.game.activities.reset();
+    this.game.activities.active=null;
     this.poll={byViewer:new Map(),result:{slow:0,normal:0,fast:0}};
   }
   finishVote(){

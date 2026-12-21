@@ -40,7 +40,7 @@ export function drawDialogue(ctx, caption) {
   if (!caption || !Object.hasOwn(palettes, caption.speaker) ||
       typeof caption.text !== 'string' || !caption.text.trim()) return;
   const { speaker, text, photo } = caption;
-  const label = caption.kind === 'ai' ? 'AI' : caption.kind === 'local' ? (caption.thanks ? '致谢' : caption.welcome ? '欢迎' : '问答') : '';
+  const label = caption.duet ? '' : caption.kind === 'ai' ? 'AI' : caption.kind === 'local' ? (caption.thanks ? '致谢' : caption.welcome ? '欢迎' : '问答') : '';
   const { ink, tint, rim } = palettes[speaker];
   const p = Number.isFinite(caption.progress) ? clamp(caption.progress) : .5;
   const opacity = Math.min(1, p * 15, (1 - p) * 12);

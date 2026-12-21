@@ -85,13 +85,15 @@ export function previewAudio(button,onListening=()=>{},meter=null) {
     const line=s.commentary;
     if(trial.line&&!current(trial,trial.line)){
       trial.line.request?.abort();
-      if(trial.line.offered)trial.audio.dialogue.cancelLive();
+      // Changing sequence never interrupts audio already playing in this scene.
+      if(trial.line.offered && trial.line.scene!==scene(s))trial.audio.dialogue.cancelLive();
       trial.line=null;
     }
     if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused)return;
     if(!trial.line){
       if(line.seq<=trial.lastSeq)return;
       trial.lastSeq=line.seq;
+      if(trial.audio.dialogue.liveBusy)return;
       trial.line={seq:line.seq,scene:scene(s),tries:0,retryAt:0};
     }
     const entry=trial.line;

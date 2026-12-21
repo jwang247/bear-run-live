@@ -118,12 +118,12 @@ export function hostDesk(refresh){
     const seeking=frame.activity?.kind==='seek';
     const preset=h.poll?'poll':seeking?'seek':frame.phase;
     el('guideToggle').disabled=busy||!live;
-    el('guideToggle').textContent='安静时带操 · '+(h.guide?'开':'关');
+    el('guideToggle').textContent='安静时闲聊 · '+(h.guide?'开':'关');
     el('guideToggle').setAttribute('aria-pressed',String(h.guide));
     el('guideStatus').textContent=!live?'场次未运行':frame.phase==='photo'?'合影后自动开始下一轮':
-      h.poll?'票数最高的步速生效，平票或无人投票时保持原速。':h.reviewGifts?'有礼物未读清，暂缓带操。':
+      h.poll?'票数最高的步速生效，平票或无人投票时保持原速。':h.reviewGifts?'有礼物未读清，暂缓闲聊。':
       frame.activity?[frame.activity.title,frame.activity.hint].join('　'):
-      h.guide?'安静时小熊会带操或出题，观众消息优先。':'自动带操已关，发「找找」仍可出题。';
+      h.guide?'一二和布布会在安静时聊天。忙时跳过新口播，游戏动作照常。':'双熊闲聊已关，发「找找」仍可出题。';
     if(simulated&&topic!==preset){
       topic=preset;
       const words=h.poll?['慢走','常速','加速','我在']:seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳','布布加油']:frame.phase==='race'?['我在','累了','跳','找找','一二加油','还有几圈']:['我在','我排第几','本轮口令'];
@@ -136,7 +136,7 @@ export function hostDesk(refresh){
     const elapsed=a?.lastHandledMs;
     const c=info.commentary;
     el('hostMetrics').textContent='已受理评论 '+(a?.comments||0)+' · 礼物事件 '+(a?.gifts||0)+alert+
-      (c&&(chat||c.chatAccepted||c.chatSkipped)?'\n单句受理 '+c.chatAccepted+' · 本机发布 '+c.chats+' · 待发 '+c.chatWaiting+' · 撤下 '+c.chatWithdrawn+
+      (c&&(chat||c.chatAccepted||c.chatSkipped)?'\n单句受理 '+c.chatAccepted+' · 本机发布 '+c.chats+' · 生成中 '+c.chatWaiting+' · 撤下 '+c.chatWithdrawn+
         ' · 未受理（含重复） '+c.chatSkipped+
         (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
@@ -148,8 +148,7 @@ export function hostDesk(refresh){
       (d.grouped?' · '+d.grouped+' 条合并提示':'')+
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
       (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
-      (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'')+
-      (info.commentary?.merged?'\n已合并 '+info.commentary.merged+' 条同类感谢':'');
+      (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
     el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
     drawLog(closed?-2:Math.max(d.seq,h.feedback?.seq??0));
   }
@@ -157,7 +156,8 @@ export function hostDesk(refresh){
     e.preventDefault();void act('record',el('hostText').value,el('hostName').value.trim());
   };
   el('connectPanel').onclick=()=>{
-    if(confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'))void act('input','panel');
+    const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
+    if(confirm('仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice))void act('input','panel');
   };
   for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
     const key=b.dataset.host;
