@@ -1,7 +1,7 @@
 import {giftRule,receivedGift,positions} from './gifts.mjs';
 
 // One shared clock for the control desk, the capture window and the photo.
-export const WARMUP = 30, ROUND = 180, PHOTO = 8, LAP = 29, LIMIT = 51;
+export const WARMUP = 30, ROUND = 300, PHOTO = 8, LAP = 29, LIMIT = 51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const PACER_ROW = 1.46;
 export const RUN_RATE = .949; // Recording speed relative to the full music track.
@@ -230,8 +230,11 @@ export class Game {
     if(this.jump && this.jump.until>this.now) return {ok:true,ignored:'jump_busy'};
     if(this.photo || this.paused) return {ok:true,ignored:'jump_unavailable'};
     const order=this.runningOrder?.({...this.snapshot(),source:{connected:true}});
-    const runners=order?.team ?? [...this.players,{id:-1},{id:-2}];
-    const pool=runners.filter(p=>this.idle(p) && (p.id<0 || this.now-p.joined>=1));
+    const runners=order?.team ?? [...this.players,{id:-1,mate:this.yiMate},{id:-2,mate:this.buMate}];
+    // arrangeEffects skips both ends of a handhold and any active effect owner,
+    // including the banana thrower. Exclude them before counting the jump.
+    const pool=runners.filter(p=>!p.mate && this.idle(p) && (p.id<0 || this.now-p.joined>=1) &&
+      !this.effects.some(e=>e.id===p.id && e.at<=this.now && this.now<e.until));
     if(!pool.length) return {ok:true,ignored:'jump_unavailable'};
     const picked=pool[Math.floor(Math.random()*pool.length)];
     this.jump={id:picked.id,at:this.now,until:this.now+JUMP_SECONDS};

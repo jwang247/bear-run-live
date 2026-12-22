@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>主持人试听室 · 跑操团</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></symbol>
+    <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q5 6 0 12"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m-5 0 5-5"/></symbol>
+    <symbol id="playmark" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5v14l12-7z"/></symbol>
+    <symbol id="square" viewBox="0 0 24 24"><rect fill="currentColor" width="12" height="12" rx="2" x="6" y="6"/></symbol>
+  </svg>
+  <header>
+    <div class="brand" aria-hidden="true"><svg viewBox="0 0 48 48">
+      <g fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M11 23a13 13 0 0 0 26 0M24 36v5m-6 0h12"/>
+        <rect x="16" y="7" width="16" height="23" rx="8"/>
+        <path d="M16 16h4m-4 5h4m8-5h4m-4 5h4"/>
+      </g></svg></div>
+    <div><div class="eyebrow">一二布布跑操团</div><h1>主持人试听室</h1></div>
+    <div class="badges"><strong>AI 合成语音</strong><span>本机离线</span></div>
+  </header>
+
+  <main>
+    <section class="editor">
+      <h2><span class="num">01</span>准备台词</h2>
+      <div class="row">
+        <label for="profile">参考音色</label>
+        <button class="link" id="edit" aria-expanded="false" aria-controls="review" disabled>校对逐字稿</button>
+      </div>
+      <select id="profile" disabled aria-describedby="hint"><option>读取本机音色…</option></select>
+      <div id="review" hidden>
+        <label for="transcript">参考录音逐字稿</label>
+        <textarea id="transcript" rows="3" maxlength="500" spellcheck="false" autocomplete="off"></textarea>
+        <small>请与录音逐字核对。修改仅用于本页合成。</small>
+      </div>
+      <p class="note" id="hint">语气随参考录音。已有样音和新台词均以 1.25 倍速播放，保持原音高。</p>
+      <div class="line"></div>
+      <h3>示例台词</h3>
+      <div id="examples" aria-label="示例台词"></div>
+      <p class="note" id="exampleHint"></p>
+      <div class="row scriptrow">
+        <label for="script">新台词</label><span class="count" id="count">0 / 100</span>
+      </div>
+      <textarea id="script" rows="3" maxlength="100" placeholder="输入一句想听的台词" spellcheck="false" autocomplete="off" disabled></textarea>
+      <button class="mainbtn" id="generate" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#sound"/></svg>合成新样音
+      </button>
+    </section>
+
+    <section class="player">
+      <h2><span class="num">02</span>试听输出</h2>
+      <div class="meter">
+        <div class="row">
+          <span id="status" role="status">正在连接本机…</span><span id="duration">—</span>
+        </div>
+        <canvas id="wave" width="800" height="122" aria-label="当前样音的音量波形"></canvas>
+        <div class="row footnote"><span id="clip">尚未载入样音</span><span id="rate"></span></div>
+      </div>
+      <label for="device">输出设备</label>
+      <div class="device-row">
+        <select id="device" aria-describedby="outputHint" disabled><option value="">请选择输出设备</option></select>
+        <button class="iconbtn" id="refreshDevices" title="刷新设备" aria-label="刷新设备" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg>
+        </button>
+      </div>
+      <p class="note" id="outputHint">仅向选定的设备发送声音。</p>
+      <div class="volume">
+        <label for="level">音量</label><input id="level" type="range" min="1" max="100" value="65">
+        <output id="percent" for="level">65%</output>
+      </div>
+      <div class="routing" id="routing" hidden>
+        <label><input type="checkbox" id="record">播放时核对回录</label>
+        <button id="tone" disabled>双音回录测试</button>
+      </div>
+      <div id="matePanel" hidden>
+        <button id="mateCheck">检测伴侣输入</button>
+        <span id="mateResult" role="status">只核对输入设备，不读取声音或控制开播。</span>
+      </div>
+      <div class="actions">
+        <button id="play" disabled><svg class="icon" aria-hidden="true"><use href="#playmark"/></svg><span id="playLabel">播放</span></button>
+        <button id="stop" title="停止并清空待播内容" disabled><svg class="icon" aria-hidden="true"><use href="#square"/></svg>停止</button>
+        <button id="mute" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use href="#speaker"/></svg><span>静音</span></button>
+      </div>
+      <div class="line"></div>
+      <h3>本次数据</h3>
+      <dl id="metrics"></dl>
+      <p class="note" id="result" hidden></p>
+    </section>
+  </main>
+  <div role="alert" id="error" hidden></div>
+  <footer>
+    <span id="model"></span>
+    <span>录音和文稿只留在这台 Mac</span>
+  </footer>
+</body>
+</html>

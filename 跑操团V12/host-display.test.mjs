@@ -335,6 +335,41 @@ test('正式和试玩在原跑道站定，热身、点名不消耗礼物，不�
   }
 });
 
+for(const [gift,roll] of [['天鹅之梦',0],['送你花花',.18],['玫瑰',.999]]){
+  test(gift+'动作期间，未入队观众发跳跃口令会选中一只实际能跳的熊',t=>{
+    const api=createInteractions(()=>0,null,undefined,true),g=api.game;
+    api.heartbeatUpdate({connected:true});
+    g.tick(WARMUP);
+    assert.ok(api.event({type:'gift',name:'队员',gift}).body.action);
+    g.tick(1.5);
+    // These rolls used to select the paired mascot or the banana thrower.
+    t.mock.method(Math,'random',()=>roll);
+    assert.ok(api.event({type:'chat',name:'观众',text:'小熊跳一下'}).body.action);
+    g.tick(.45);
+    const s={...g.snapshot(),source:{connected:true}};
+    const airborne=teamScene(s,s.now,s.front,new Map()).group.filter(a=>a.hop);
+    assert.equal(airborne.length,1);
+    assert.equal(airborne[0].p.id,g.jump.id);
+    assert.equal(g.jumpsThisRound,1);
+    assert.equal(g.players.length,1);
+    if(gift==='玫瑰'){
+      g.tick(2.2);
+      g.jumpOnce();
+      assert.equal(g.jump.id,g.players[0].id);
+    }
+  });
+}
+
+test('没有陪跑队列且双熊都在牵手时不虚增跳跃次数',()=>{
+  const g=new LobbyGame({preview:true});
+  g.tick(WARMUP);
+  for(const gift of ['天鹅之梦','送你花花'])assert.ok(g.dispatch({type:'gift',name:gift,gift}).ok);
+  g.tick(2);
+  assert.equal(g.jumpOnce().ignored,'jump_unavailable');
+  assert.equal(g.jumpsThisRound,0);
+  assert.equal(g.jump,null);
+});
+
 test('老后台切换新版画面只为新增小心心队员补动画，保留开跑衔接，不重放已有记录',()=>{
   const g=new LobbyGame({preview:true});
   const snapshot=()=>{
@@ -588,7 +623,12 @@ test('热身计时器在顶部状态栏右侧，末十秒变色、末三秒按�
   assert.equal(read(.001).clock,'00:01');
   const running=capture(c=>header(c,race(s),1,39));
   assert.doesNotMatch(running.text,/距离开跑|倒计时暂停/);
-  assert.ok(running.labels.some(l=>l.label==='02:21'&&l.x>380));
+  assert.ok(running.labels.some(l=>l.label==='04:21'&&l.x>380));
+  for(const [elapsed,label] of [[0,'05:00'],[180,'02:00'],[240,'01:00'],[299,'00:01']]){
+    const panel=capture(c=>header(c,{...race(s),elapsed,now:elapsed},elapsed/29,elapsed));
+    assert.equal(panel.labels.at(-1).label,label);
+    inFrame(panel);
+  }
 });
 
 test('四句提示只在礼物表头轮播，每五秒切换，静默时顶部不画气泡',()=>{

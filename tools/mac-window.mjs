@@ -1,10 +1,11 @@
 import {spawn} from 'node:child_process';
+import {loadPresenter} from './host-voice/presenter.mjs';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {createStage, check} from '../跑操团V12/stage-feed.mjs';
 import {connectReader,openDesk} from '../跑操团V12/start.mjs';
 
-const stage=createStage({localPanel:true,windowMode:true,readerFactory:connectReader});
+const stage=createStage({localPanel:true,windowMode:true,readerFactory:connectReader,commentaryOptions:{presenter:loadPresenter()}});
 let player, closing=false;
 async function quit() {
   if(closing)return;

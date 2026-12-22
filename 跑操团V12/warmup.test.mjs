@@ -28,14 +28,24 @@ test('精确热身三十秒，未启动或暂停不走秒，恢复后只走剩�
   assert.equal(g.feed.filter(e=>e.sound==='whistle').length,1);
 });
 
-test('两轮各自倒计时，没有提前开跑入口，合影满八秒才重新计时',()=>{
+test('每轮跑满五分钟，合影满八秒后开始下一轮热身',()=>{
   const g=new LobbyGame({preview:true});
-  assert.equal(ROUND,180);assert.equal(PHOTO,8);
+  assert.equal(ROUND,300);assert.equal(PHOTO,8);
   g.tick(WARMUP-1);
   assert.equal(g.host.control('depart').ok,false);
   g.tick(1);
   g.tick(7);assert.equal(g.elapsed,7);
-  g.tick(ROUND-7);
+  g.tick(180-7);
+  assert.equal(g.phase,'race');
+  assert.equal(ROUND-g.elapsed,120);
+  assert.equal(g.nextInfo().giftWindow,'now');
+  g.tick(117.875);
+  assert.equal(g.nextInfo().giftWindow,'mixed');
+  g.tick(.125);
+  assert.equal(g.nextInfo().giftWindow,'next');
+  g.tick(1.875);
+  assert.equal(g.phase,'race');
+  g.tick(.125);
   assert.equal(g.phase,'photo');
   assert.equal(g.snapshot().lobby,null);
   g.tick(PHOTO-.125);assert.equal(g.phase,'photo');

@@ -150,7 +150,7 @@ test('Desk script parses and all referenced UI elements exist',()=>{
   const html=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
   const inline=html.split('<script type="module">')[1].split('</script>')[0].replace(/^import .*/gm,'');
   new Script(inline);
-  assert.doesNotMatch(html,/5\s*分钟|[五]分钟|300\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
+  assert.doesNotMatch(html,/3\s*分钟|三分钟|180\s*秒|发「出发」|立即开跑|出发倒计时|20 秒倒计时/);
   assert.doesNotMatch(html,/客厅|捉迷藏|枕头|气球吊布布|data-switch|点赞|弹幕选场/);
   assert.doesNotMatch(html,/主持人|提前开跑|代录|开麦|data-pick|coach-pointer|pointermove|现场主持/);
   const desk=readFileSync(new URL('./host-desk.mjs',import.meta.url),'utf8');

@@ -241,8 +241,8 @@ test('候跑问答显示实时热身倒计时，跑操的时间和圈数按现�
   gift('小心心');depart();
   g.tick(LAP);
   assert.ok(Math.abs(g.distance-1)<1e-9);
-  chat('还剩几圈');assert.match(latest(),/第2圈.*151秒/);
-  chat('时间');assert.match(latest(),/151秒/);
+  chat('还剩几圈');assert.match(latest(),/第2圈.*271秒/);
+  chat('时间');assert.match(latest(),/271秒/);
   g.tick(60-LAP);
   assert.ok(g.host.poll);
   chat('加速');g.tick(15);

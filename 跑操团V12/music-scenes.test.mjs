@@ -87,7 +87,21 @@ test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌�
     assert.equal(track.loop,true);assert.equal(track.playbackRate.value,.949);
     assert.ok(Math.abs(track.offset-37.14)<=STEP_SECONDS*RUN_RATE/2+.001);
     assert.equal(track.next,audio.bed);
-    g.tick(ROUND);ctx.currentTime+=ROUND;audio.update(snap(g));
+    // Keep the sound clock in sync, including the old three-minute boundary.
+    const advance=seconds=>{
+      for(let t=0;t<seconds;t+=.25){
+        g.tick(.25);ctx.currentTime+=.25;audio.update(snap(g));
+      }
+    };
+    advance(180);
+    assert.equal(audio.mode,'run');
+    assert.equal(audio.bg.track.paused,false);
+    assert.equal(original().at(-1),track);
+    assert.equal(audio.dialogue.liveWindow.seconds,120);
+    advance(ROUND-181);
+    assert.equal(audio.dialogue.liveWindow.seconds,1);
+    assert.equal(original().at(-1),track);
+    advance(1);
     assert.equal(audio.mode,'photo');assert.ok(track.disconnected);
     assert.equal(audio.bg.track.paused,true);
     g.tick(PHOTO);ctx.currentTime+=PHOTO;

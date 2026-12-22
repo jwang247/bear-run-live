@@ -56,9 +56,10 @@ export class Dialogue {
   }
   offerLive({speaker,text,buffer,kind,seconds,fact,thanks,welcome,duet=false,room=false}={}){
     const now=this.ctx.currentTime, window=this.liveWindow;
+    const presenter=speaker==='主持人' && kind==='local' && duet===true && !thanks && !welcome && !fact;
     if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') ||
        !window || now-window.at>1.2 || (this.ctx.state && this.ctx.state!=='running') ||
-       !['一二','布布'].includes(speaker) || !['ai','local'].includes(kind) ||
+       (!presenter && !['一二','布布'].includes(speaker)) || !['ai','local'].includes(kind) ||
        typeof text!=='string' || !text.trim() || text.length>48) return false;
     text=text.trim();
     const at=now+.05;
@@ -66,6 +67,7 @@ export class Dialogue {
     // A caption alone leaves the cue and its music automation untouched.
     const voiced=Number.isFinite(buffer?.duration) && buffer.duration>0 &&
       at>=.12 && at+buffer.duration<=window.roundEnd;
+    if(presenter && !voiced)return false;
     const reading=Number.isFinite(seconds) && seconds>0 ? seconds : Math.max(2.4,text.length/4.8);
     const end=at+(voiced ? buffer.duration : Math.min(16,reading));
     if(end>window.roundEnd) return false;

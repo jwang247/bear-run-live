@@ -55,6 +55,15 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
     return lines.compactMap { line -> JSON? in
         var items = line.sorted { $0.box.minX < $1.box.minX }
         if area == "gift" && hasReceipt(items) { items.remove(at:items.count-2) }
+        // Webcast Mate may put an AXImage labelled "badge" before the author.
+        // Only remove that prefix on a visible, delimited chat row. Never
+        // strip an emoji in the body or reinterpret a clipped history row.
+        if area == "chat", items.count >= 4, items[0].image, items[0].text == "badge",
+           !items[1].image, !items[2].image, ["：", ":"].contains(items[2].text),
+           items[0].box.maxX <= items[1].box.minX,
+           items.allSatisfy({ $0.box.height >= 6 }) {
+            items.removeFirst()
+        }
         guard items.count <= 45, items.first?.image == false else { return nil }
         return ["area": area, "structured": true, "parts": items.map { $0.text },
                 "images": items.indices.filter { items[$0].image }]
@@ -71,10 +80,25 @@ final class Scan {
     var nodes = 0, truncated = false
     var pieces: [Piece] = []
     var groups: [CGRect] = []
+    // AX exposes taller, wrapped comments as groups inside the actual list.
+    // Keep the ancestry; two overlapping peer panes are still ambiguous.
+    var nestedGroups: [(outer: CGRect, inner: CGRect)] = []
+    private var ancestors: [CGRect] = []
+    func addGroup(_ box: CGRect, inside parents: [CGRect]) {
+        groups.append(box)
+        for parent in parents where box.minX > parent.minX && box.maxX < parent.maxX &&
+            box.height < parent.height && parent.contains(box) {
+            if !nestedGroups.contains(where:{ $0.outer == parent && $0.inner == box }) {
+                nestedGroups.append((parent,box))
+            }
+        }
+    }
     func walk(_ a: AX, _ depth: Int = 0) {
         guard nodes < 1800, depth <= 40 else { truncated = true; return }
         nodes += 1
         let role = attr(a, "AXRole") as? String ?? ""
+        let depthBefore = ancestors.count
+        defer { if ancestors.count > depthBefore { ancestors.removeLast() } }
         if inputs.contains(role) || role == "AXMenu" { return }
         if role == "AXStaticText" || role == "AXImage" || role == "AXButton" {
             let key = role == "AXStaticText" ? "AXValue" : "AXDescription"
@@ -84,7 +108,8 @@ final class Scan {
                 return
             }
         } else if ["AXGroup","AXList","AXScrollArea","AXTable"].contains(role), let box = bounds(a), box.height >= 38 {
-            groups.append(box)
+            addGroup(box, inside:ancestors)
+            ancestors.append(box)
         }
         guard let children = attr(a,"AXChildren") as? [AX] else { return }
         for c in children where !truncated { walk(c,depth+1) }
@@ -132,7 +157,17 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
                 if !candidates.contains(where: { $0.0 == g && $0.1 == c }) { candidates.append((g,c)) }
             }
         }
-        if candidates.count == 1 { pair = candidates.first }
+        // Eliminate only child rows nested inside a verified, aligned pane.
+        // A distinct gift area, a sibling or a same-width alternative must
+        // still fail closed. Never enlarge the gift crop to resolve a tie.
+        let panes = candidates.filter { gift, chat in
+            !candidates.contains { otherGift, parent in
+                otherGift == gift && abs(parent.minX-gift.minX) <= 2 &&
+                abs(parent.maxX-gift.maxX) <= 2 &&
+                scan.nestedGroups.contains { $0.outer == parent && $0.inner == chat }
+            }
+        }
+        if panes.count == 1 { pair = panes.first }
     }
     guard let (g,c) = pair else { return ["connected":false,"reason":"layout"] }
     learned = (pid,win,label.box,g,c)
@@ -354,7 +389,19 @@ func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
             "axGifts":exact.count, "visualGifts":visual.count, "emptyGiftPane":lines.contains { $0.text.contains("礼物消息") }]
 }
 
-func readPanel() -> JSON {
+// A failed visual read returns before GiftMerger sees a frame. Retry the
+// whole sample once, so a fresh crop is never paired with stale AX rows.
+// Never retry the reverse transition (vision restored) or any layout error.
+func withGiftRetry(_ read: () -> JSON) -> JSON {
+    let start = ProcessInfo.processInfo.systemUptime
+    let frame = read()
+    guard visionAvailable == true, frame["reason"] as? String == "read_error",
+          ProcessInfo.processInfo.systemUptime-start < 1.5 else { return frame }
+    Thread.sleep(forTimeInterval:0.05)
+    return read()
+}
+
+func readPanelOnce() -> JSON {
     guard AXIsProcessTrusted() else { return ["connected":false,"reason":"permission"] }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
           !app.isHidden else { learned=nil; return ["connected":false,"reason":"window"] }
@@ -381,6 +428,7 @@ func readPanel() -> JSON {
     learned = nil
     return ["connected":false,"reason":"window"]
 }
+func readPanel() -> JSON { withGiftRetry(readPanelOnce) }
 func emit(_ result: JSON) {
     if let bytes = try? JSONSerialization.data(withJSONObject:result) {
         FileHandle.standardOutput.write(bytes + Data([10]))
@@ -427,6 +475,18 @@ if args.contains("--self-test") {
     func fragment(_ x:Int,_ text:String,_ image:Bool=false) -> Piece {
         Piece(box:CGRect(x:x,y:378,width:26,height:16),text:text,image:image)
     }
+    let badge=fragment(908,"badge",true), author=fragment(944,"队员")
+    let colon=fragment(980,"："), jump=fragment(1010,"小熊跳一下")
+    let command=[badge,author,colon,jump]
+    let chatRow=rows(command,g,"chat").first
+    precondition(chatRow?["parts"] as? [String] == ["队员","：","小熊跳一下"])
+    precondition(chatRow?["images"] as? [Int] == [])
+    precondition(rows(command,g,"gift").isEmpty)
+    precondition(rows([fragment(908,"avatar",true),author,colon,jump],g,"chat").isEmpty)
+    precondition(rows([badge,author,jump],g,"chat").isEmpty)
+    precondition(rows([badge,author,colon,jump,fragment(1040,"badge",true)],g,"chat").first?["images"] as? [Int] == [3])
+    let history = command.map { Piece(box:CGRect(x:$0.box.minX,y:g.minY,width:20,height:1),text:$0.text,image:$0.image) }
+    precondition(rows(history,g,"chat").isEmpty)
     let sender=fragment(905,"测试队员"), verb=fragment(975,"送出")
     let heart=fragment(1010,"小心心"), icon=fragment(1050,"gift-icon",true), amount=fragment(1080,"x1")
     let receipt=[sender,verb,heart,icon,amount]
@@ -460,6 +520,26 @@ if args.contains("--self-test") {
     func token(_ t:String,_ x:Int,_ y:Int) -> LineToken {
         LineToken(text:t,box:CGRect(x:x,y:y,width:14,height:14))
     }
+    // Real window geometry, synthetic labels. A two-line comment occupies
+    // 44 pt and satisfies the former minimum-height check for a whole pane.
+    let field = CGRect(x:80,y:34,width:1280,height:720)
+    let giftPane = CGRect(x:1078,y:400,width:262,height:129)
+    let comments = CGRect(x:1078,y:546,width:262,height:134)
+    let row = CGRect(x:1086,y:547,width:244,height:44)
+    let second = row.offsetBy(dx:0,dy:52)
+    let sampleScan = Scan()
+    sampleScan.groups = [giftPane,giftPane,comments,comments]
+    sampleScan.addGroup(row,inside:[comments])
+    sampleScan.addGroup(second,inside:[comments])
+    let heading = Piece(box:CGRect(x:1082,y:370,width:56,height:16),text:"互动消息",image:false)
+    let shifted = receipt.map { Piece(box:$0.box.offsetBy(dx:190,dy:50),text:$0.text,image:$0.image) }
+    let message = Piece(box:CGRect(x:1090,y:605,width:144,height:16),text:"测试：加油",image:false)
+    sampleScan.pieces = [heading] + shifted + [message]
+    let lines = feeds(sampleScan,field,9)["rows"] as? [JSON]
+    precondition(lines?.count == 2 && lines?.last?["area"] as? String == "chat")
+    precondition(learned?.3 == giftPane && learned?.4 == comments)
+    sampleScan.nestedGroups.removeAll()
+    precondition(feeds(sampleScan,field,10)["connected"] as? Bool == false)
     let first = token("团团 送出 小心心",14,10)
     let parsed = visionGifts([first,token("Ｘ１",14,32)])
     precondition(parsed.count == 1 && parsed.first?.count == 1 && parsed.first?.sender == "团团")
@@ -481,6 +561,20 @@ if args.contains("--self-test") {
     precondition(delayed.combine([exact],parsed).first?.sender == "团团")
     let combo = visionGifts([token("团团送出小心心×2",12,10)])
     precondition(delayed.combine([],combo).isEmpty && delayed.combine([],combo).first?.count == 2)
+    let lost:JSON = ["connected":false,"reason":"read_error"]
+    let empty:JSON = ["connected":true,"rows":[JSON]()]
+    func attempts(_ active:Bool, _ frames:[JSON], _ expected:Int) {
+        visionAvailable=active
+        var n=0
+        let result=withGiftRetry { defer {n+=1}; return frames[n] }
+        precondition(n==expected && result["connected"] as? Bool == frames[expected-1]["connected"] as? Bool)
+        precondition(result["reason"] as? String == frames[expected-1]["reason"] as? String)
+    }
+    attempts(true,[lost,empty],2)
+    attempts(true,[lost,lost,empty],2)
+    attempts(true,[empty,lost],1)
+    attempts(false,[lost,empty],1)
+    attempts(true,[["connected":false,"reason":"layout"],empty],1)
     print("Mac 消息分区与礼物解析自检通过（离线样例）。")
 } else if args.contains("--vision-fixture") {
     _ = NSScreen.main

@@ -322,7 +322,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         markOutput();
         updateSpeech();
         narrator.voiceGap=Math.min(120,info.gap);
-        telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted};
+        telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted,
+          ...(Number.isSafeInteger(info.presenterSpoken)&&info.presenterSpoken>=0&&info.presenterSpoken<=info.spoken?
+            {presenterSpoken:info.presenterSpoken}:{})};
         res.writeHead(204).end();
         return;
       }

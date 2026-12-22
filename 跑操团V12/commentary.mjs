@@ -63,8 +63,8 @@ function addressGroup(members,body){
 }
 
 export class Commentary {
-  constructor({game,connected,now=Date.now,api=new Companion(),voice=new LocalVoice()}){
-    Object.assign(this,{game,connected,now,api,voice});
+  constructor({game,connected,now=Date.now,api=new Companion(),voice=new LocalVoice(),presenter=null}){
+    Object.assign(this,{game,connected,now,api,voice,presenter});
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null,
@@ -184,7 +184,8 @@ export class Commentary {
       chatWithdrawn:Math.max(0,this.stats.chatAccepted-this.stats.chats-waiting),
       lastChatMs:this.lastChatAt==null?null:Math.max(0,this.now()-this.lastChatAt)};
     return {mode:this.mode,used:this.api.used,limit:null,
-      busy:this.busy,pending:Number(!!this.group||!!this.job && (!this.current||this.current.line.duet)),...this.stats,...chat};
+      busy:this.busy,pending:Number(!!this.group||!!this.job && (!this.current||this.current.line.duet)),...this.stats,...chat,
+      ...(this.presenter?{presenterCues:this.presenter.count}:{})};
   }
   frame(){
     this.tick();
@@ -215,7 +216,22 @@ export class Commentary {
   }
   guide(){
     const g=this.game,turn=g.activities?.duet;
-    if(!turn||turn.offered||this.busy||this.mode==='off'||this.blocked())return;
+    if(turn?.offered||this.busy||this.mode==='off'||this.blocked())return;
+    if(!turn){
+      if(!this.presenter||this.voice.enabled===false)return;
+      const now=this.now();
+      const clip=this.presenter.take(g,this.voiceGap,now);
+      if(!clip)return;
+      const {text,seconds,bytes}=clip,room=!!g.lobby;
+      // Reuse the ambient speech slot so a viewer can take the next turn.
+      const line={speaker:'主持人',presenter:true,text,seconds,seq:++this.seq,kind:'local',duet:true,
+        hasAudio:true,...(room?{room:true}:{})};
+      this.current={round:g.round,room,line,bytes,prepareMs:0,until:now+(seconds+playbackMargin)*1000};
+      this.stats.local++;
+      this.stats.voiced++;
+      g.activities.resetDuet();
+      return;
+    }
     turn.offered=true;
     this.start({duet:turn,round:g.round,room:!!g.lobby,venue:g.venue,until:this.now()+4300});
   }

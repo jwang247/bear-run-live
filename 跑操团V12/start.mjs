@@ -144,7 +144,13 @@ async function run() {
       .then(r=>r.json()).catch(()=>null);
     if(running?.preview && running.release===releaseId && running.app==='yierbubu-message-stage')return openDesk(port);
   }
-  const stage=createStage({localPanel,preview,mirror,readerFactory:connectReader});
+  let commentaryOptions;
+  if(preview && process.env.BEARRUN_PREVIEW_PACK){
+    const {previewPresenter}=await import('../tools/host-voice/presenter.mjs');
+    commentaryOptions={presenter:previewPresenter(process.env.BEARRUN_PREVIEW_PACK)};
+    console.log('已加载本机主持人试听包，点击“开启试听”后播放。');
+  }
+  const stage=createStage({localPanel,preview,mirror,readerFactory:connectReader,commentaryOptions});
   const ready=once(stage.server,'listening');
   stage.server.listen(port,'127.0.0.1');
   await ready;

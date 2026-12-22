@@ -275,7 +275,7 @@ const reply=document.querySelector('#reply');
 const replyStatus=document.querySelector('#replyStatus');
 const replyHelp=document.querySelector('#replyHelp'),defaultHelp=replyHelp.textContent;
 let previousRelease,replyConfigured=false,savingReply=false,replyRevision=0;
-let lastSeq=0,accepted=0,spoken=0,epoch=0;
+let lastSeq=0,accepted=0,spoken=0,presenterSpoken=0,epoch=0;
 // Read the stage's choice, not a value restored by the browser.
 let selectedReply=Array.from(reply.options).find(o=>o.defaultSelected)?.value||'local';
 reply.value=selectedReply;
@@ -347,7 +347,10 @@ async function receiveLine(line){
       state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
-    if(sound.dialogue.liveBusy)spoken++;
+    if(sound.dialogue.liveBusy){
+      spoken++;
+      if(line.presenter===true)presenterSpoken++;
+    }
   }
 }
 dialogueStatus.style.display='block';
@@ -557,7 +560,8 @@ async function updateRelay(){
       start.hidden=true;
       for(const item of document.querySelectorAll('.desk>.music'))item.hidden=item.id!=='replyPanel';
       for(const option of reply.options)option.hidden=option.disabled=option.value==='ai';
-      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。解说模式在控制台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
+      const presenterInfo=Number.isInteger(data.commentary?.presenterCues)?'串场使用本机 AI 合成语音，已播 '+(data.presenterSpoken||0)+' 条。':'';
+      el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。'+presenterInfo+'解说模式在控制台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
       status.value=data.windowReady?'竖屏输出中 · '+data.fps+' 帧/秒 · 音频峰值 '+data.peak.toFixed(2):'等待竖屏窗口';
     }
     if(isMac&&!data.preview){
@@ -772,7 +776,7 @@ async function begin(id,standby=false){
   starting=true;
   controls();
   sourceId=id;
-  lastSeq=accepted=spoken=0;
+  lastSeq=accepted=spoken=presenterSpoken=0;
   ctx=new AudioContext({sampleRate:48000});
   await ctx.resume();
   if (sourceId!==id) return;
@@ -813,7 +817,7 @@ async function begin(id,standby=false){
       if(!outputFresh(lastDraw,at)||!outputFresh(received,at))return;
       busy=true;
       const gap=audio.dialogue.voiceGap;
-      const stats={fps,peak:+high.toFixed(4),gap:Number.isFinite(gap)?gap:120,accepted,spoken};
+      const stats={fps,peak:+high.toFixed(4),gap:Number.isFinite(gap)?gap:120,accepted,spoken,presenterSpoken};
       high=0;
       try{
         await fetch('/window-meter',{method:'POST',headers:{'Content-Type':'application/json'},

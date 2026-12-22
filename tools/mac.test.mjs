@@ -338,3 +338,46 @@ test('Mac Vision reads a wrapped heart count, skips history and never replays a 
     assert.equal(status().reader.dispatched,2);
   }finally{finish()}
 });
+
+test('主持人四个时段均保持原音高 1.25 倍，原速缓存重算，已加速的原样复用', {skip:!mac}, async t=>{
+  const {mkdtempSync,rmSync,mkdirSync,readFileSync,writeFileSync}=await import('node:fs');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const {createHash}=await import('node:crypto');
+  const {readClips}=await import('./host-voice/presenter.mjs');
+  const lines=JSON.parse(readFileSync(new URL('./host-voice/presenter-lines.json',import.meta.url)));
+  const dir=mkdtempSync(join(tmpdir(),'presenter-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const source=join(dir,'presenter-original-100'),cache=join(dir,'presenter-v1');
+  mkdirSync(source);mkdirSync(cache);
+  function tone(seconds){
+    const n=24000*seconds,b=Buffer.alloc(44+2*n);
+    b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);
+    b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(24000,24);b.writeUInt32LE(48000,28);
+    b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(2*n,40);
+    for(let i=0;i<n;i++)b.writeInt16LE(Math.round(12000*Math.sin(2*Math.PI*440*i/24000)),44+2*i);
+    return b;
+  }
+  const normal=tone(5),fast=tone(4);
+  function name(text){return createHash('sha256').update(text).digest('hex')+'.wav'}
+  for(const [phase,[text]] of Object.entries(lines)){
+    writeFileSync(join(source,name(text)),normal);
+    if(phase!=='finish')writeFileSync(join(cache,name(text)),phase==='start'?fast:phase==='run'?Buffer.alloc(60):normal);
+  }
+  writeFileSync(join(cache,name(lines.run[1])),normal); // no source available to prove the tempo
+  const bank=readClips(cache);
+  assert.equal(Object.keys(bank).length,4);
+  for(const [phase,clips] of Object.entries(bank)){
+    assert.equal(clips.length,1);
+    const [{seconds,bytes}]=clips;
+    assert.ok(Math.abs(seconds-4)<.04);
+    assert.equal(seconds,(bytes.length-44)/48000);
+    assert.equal(bytes.readUInt32LE(4)+8,bytes.length);
+    assert.equal(bytes.readUInt32LE(40)+44,bytes.length);
+    if(phase==='start')assert.deepEqual(bytes,fast);
+    let crossings=0;
+    for(let i=46;i<bytes.length;i+=2)if(bytes.readInt16LE(i-2)<=0 && bytes.readInt16LE(i)>0)crossings++;
+    assert.ok(Math.abs(crossings/seconds-440)<2);
+    assert.deepEqual(readFileSync(join(source,name(clips[0].text))),normal);
+  }
+});

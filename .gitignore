@@ -43,3 +43,19 @@ desktop.ini
 
 # Project-local macOS wheels, symlinks and reader build
 /.mac-runtime/
+
+# Local presenter data. Only the synthetic preview fixtures belong in this tree.
+*.m4a
+*.safetensors
+*.mkv
+*.bundle
+**/host-voice/reference.*
+**/host-voice/original.*
+**/host-voice/samples/
+**/host-voice/presenter-v1/
+**/host-voice/presenter-original-*/
+**/host-voice/**/reference.*
+**/host-voice/**/original.*
+*.wav
+!/tools/host-voice/preview-demo/*.wav
+/bear-run-live-voice/
