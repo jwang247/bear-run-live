@@ -22,7 +22,7 @@ function setup(t,pipe=false){
     }});
   t.after(()=>stage.close());
   const command=(action,value,name='小乐')=>stage.command({action,value,name,round:g.round,phase:g.phase});
-  const send=(rows,connected=true)=>reader.stdout.write(JSON.stringify({connected,rows})+'\n');
+  const send=(rows,connected=true,reason,panelPid)=>reader.stdout.write(JSON.stringify({connected,rows,reason,panelPid})+'\n');
   return {g,rx,stage,command,send,output:v=>output=v,advance:n=>now+=n,started:()=>starts,flush:()=>cleared,reader:()=>link};
 }
 
@@ -267,6 +267,75 @@ test('心跳过期、画面中断均清空声音，恢复必须主动确认',t=>
   assert.equal(flush(),2);
 });
 
+test('面板短暂故障冻结游戏，两次读通后仅处理新增礼物和连送增量',t=>{
+  const {g,stage,command,send,rx,advance,flush}=setup(t,true);
+  const rows=n=>[{area:'gift',structured:true,parts:['小花','送出','小心心','x'+n]}];
+  command('input','panel');send(rows(1));command('open');command('gifts',true);
+  send(rows(2));
+  const at=g.now;
+  send([],false,'read_error');
+  assert.ok(stage.status().reconnecting);
+  assert.equal(g.host.gifts,false);
+  advance(800);g.tick(1);assert.equal(g.now,at);
+  send(rows(5));
+  assert.equal(g.host.ready,false);
+  send([],false,'layout');
+  send(rows(6));
+  assert.equal(g.host.ready,false);
+  send(rows(8));send(rows(8));
+  assert.ok(g.host.ready && g.host.gifts);
+  assert.equal(rx.summary().hearts.received,3);
+  assert.equal(stage.status().reconnects,1);
+  assert.equal(flush(),1);
+  send([],false,'window');
+  assert.ok(command('gifts',false).ok);
+  send(rows(8));send(rows(9));
+  assert.ok(g.host.ready && !g.host.gifts);
+  send([],false,'window');send(rows(9));send(rows(10));
+  assert.ok(g.host.ready && !g.host.gifts);
+  assert.equal(rx.summary().hearts.received,3);
+});
+
+test('重连不会跨越直播伴侣进程、等待复核的礼物或未启动的场次',t=>{
+  const {g,stage,command,send,rx}=setup(t,true);
+  command('input','panel');
+  const frame=pid=>send([],true,undefined,pid);
+  send([],false,'panel');frame(21);frame(21);
+  assert.equal(g.host.ready,false);
+  command('open');command('gifts',true);
+  g.host.attention('unclear');
+  send([],false,'slow');frame(21);frame(21);
+  assert.ok(g.host.ready && !g.host.gifts);
+  send([],false,'window');frame(22);frame(22);
+  assert.equal(stage.status().reconnecting,false);
+  assert.equal(g.host.ready,false);
+  assert.equal(rx.summary().reader.lastIssue,'app_changed');
+  assert.doesNotMatch(JSON.stringify(rx.summary().reader),/panelPid/);
+});
+
+for(const stop of ['pause','close','permission','login','invalid','output','timeout','expiry','round']){
+  test('短暂掉线不越过保护 '+stop,t=>{
+    const {g,stage,command,advance,output,reader}=connected(t);
+    command('gifts',true);
+    const drop=reason=>reader().heartbeatUpdate({connected:false,reason});
+    const beat=()=>reader().heartbeatUpdate({connected:true});
+    if(stop==='expiry')advance(8500);
+    drop('exited');beat();
+    assert.equal(stage.status().reconnecting,true);
+    if(['pause','close'].includes(stop))command(stop);
+    else if(stop==='output'){output(false);stage.guard();output(true);}
+    else if(stop==='timeout'){advance(5000);drop('slow');advance(1000);}
+    else if(stop==='expiry')advance(1500);
+    else if(stop==='round')g.round++;
+    else drop(stop);
+    beat();beat();
+    assert.equal(g.host.ready,false);
+    assert.equal(g.host.gifts,false);
+    assert.equal(stage.status().reconnecting,false);
+    assert.equal(stage.status().reconnects,0);
+  });
+}
+
 test('控制端保留最近 60 条，观众端排队有上限，暂停后不会重播积压提示',t=>{
   const {g,stage,command,chat}=connected(t);
   for(let n=0;n<90;n++)assert.ok(chat('怎么加入','测试'+n).ok);
@@ -387,6 +456,22 @@ test('真实面板的旧口令和身份问句静默，礼物疑问有核对提�
   assert.ok(command('dismiss',stage.status().notices.version).ok);
   assert.equal(stage.status().notices.check,0);
   assert.match(g.host.recent[0].text,/核实/);
+});
+
+test('电脑唤醒后试玩模拟心跳恢复，手动暂停和模拟掉线仍需确认',t=>{
+  let now=0;
+  const rx=createInteractions(()=>now,null,()=>{},true);
+  const d=createDirector({interactions:rx,preview:true,output:()=>false,clear(){}});
+  t.after(()=>d.close());
+  const command=(action,value)=>d.command({action,value,round:1,phase:'lobby'});
+  d.refresh();now=60000;d.guard();
+  assert.ok(d.status().ready && d.status().available);
+  command('testSignal',false);now+=60000;d.refresh();
+  assert.ok(!d.status().ready && !d.status().available);
+  command('testSignal',true);d.refresh();
+  assert.ok(!d.status().ready && d.status().available);
+  command('open');command('pause');now+=60000;d.refresh();
+  assert.equal(d.status().reason,'paused');
 });
 
 test('试玩中只允许模拟评论，无法切换真实来源',t=>{

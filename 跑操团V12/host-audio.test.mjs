@@ -29,6 +29,21 @@ function desk(t,render=async()=>wav){
   return {game,host,narrator,step,depart,spoken,calls,network(ok){online=ok;narrator.tick()}};
 }
 
+test('未开启试听不误报配音失败，合成恢复后清除旧警告',async t=>{
+  let result=null;
+  const {narrator,spoken,step}=desk(t,async()=>result);
+  narrator.voice.enabled=false;
+  const gift=uid=>narrator.cue({fact:'join'},{gift:'小心心',name:'小雨',uid,count:1});
+  assert.ok(gift('a'));await settle();
+  assert.equal(spoken.length,0);assert.equal(narrator.info().reason,null);
+  step(7);narrator.voice.enabled=true;
+  assert.ok(gift('b'));await settle();
+  assert.equal(narrator.info().reason,'voice');
+  step(7);result=wav;
+  assert.ok(gift('c'));await settle();
+  assert.ok(narrator.frame().hasAudio);assert.equal(narrator.info().reason,null);
+});
+
 test('候跑语音和画面一致，独占位置可接替，互斥动作不承诺全播',async t=>{
   for(const [gift,pattern] of [['闪耀星辰',/冲突/],['加油鸭',/接替/]]){
     const {narrator,spoken}=desk(t);

@@ -9,7 +9,7 @@ import { chatCandidate, classify, hostedCommand, isConversationTopic, silentComm
 import {feedback,giftResult,actionReceipt,answer,viewerReply} from './hosted-chat.mjs';
 
 const fields = new Set(['type', 'name', 'text', 'gift', 'count', 'id', 'uid', 'comboId']);
-const heartbeatMs = 10_000;
+export const heartbeatMs = 10_000;
 const recentIds = 20_000;
 const maxCombos = 4096;
 const comboLifetime = 60_000;

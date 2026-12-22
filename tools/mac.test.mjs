@@ -175,12 +175,12 @@ test('画面停更后，面板在线或下一次窗口上报均不能恢复礼�
 });
 
 test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保留关闭选择', {skip:!mac}, async t=>{
-  let panel;
+  let panel,warms=0;
   const requests=[],clips=[];
   const {origin}=await setup(t,{localPanel:true,windowMode:true,
     readerFactory(r){panel=r;return ()=>{};},
     commentaryOptions:{
-      voice:{close(){},async render(speaker,text){
+      voice:{close(){},warm(){warms++;},async render(speaker,text){
         clips.push([speaker,text]);
         return Buffer.alloc(44+48000*2).toString('base64');
       }},
@@ -192,8 +192,12 @@ test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保�
   const headers={origin,'user-agent':'BearStage/1','Content-Type':'application/json'};
   const post=(obj,options=headers)=>fetch(origin+'/window-meter',{headers:options,method:'POST',body:JSON.stringify(obj)});
   const meter={fps:45,peak:.31,gap:9,accepted:0,spoken:0,reply:'ai'};
-  let stream=await fetch(origin+'/events');
   const output=await fetch(origin+'/events',{headers});
+  assert.equal(warms,0);
+  let stream=await fetch(origin+'/events');
+  assert.equal(warms,1);
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(clips,[]);
   t.after(()=>Promise.all([stream.body.cancel(),output.body.cancel()]));
   const player=await fetch(origin+'/window.html',{headers}).then(r=>r.text());
   assert.match(player,/<html lang="zh" data-mac data-window>/);
@@ -229,11 +233,21 @@ test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保�
   assert.equal(opted.commentary.mode,'chat');
   assert.equal(opted.commentary.used,0);
   await command('gifts',true);
+  panel.heartbeatUpdate({connected:false,reason:'read_error'});
+  assert.equal((await status()).commentary.mode,'off');
+  panel.heartbeatUpdate({connected:true});
+  assert.equal((await status()).director.ready,false);
+  panel.heartbeatUpdate({connected:true});
+  const recovered=await status();
+  assert.ok(recovered.director.ready && recovered.director.gifts);
+  assert.equal(recovered.commentary.mode,'chat');
+  assert.equal(recovered.commentary.used,0);
   const incoming=(id,text)=>panel.event({id,type:'chat',name:'测试小熊',text}).body;
   assert.equal(incoming(1,'布布今天我捡到一片枫叶').intent,'singleChat');
   assert.equal(incoming(2,'我们一起去看大海吧').ignored,'chat_busy');
   const started=await status();
   assert.equal(started.commentary.voiced,1);
+  assert.ok(started.commentary.lastChatTiming.modelMs>=0 && started.commentary.lastChatTiming.voiceMs>=0);
   assert.equal(started.commentary.pending,0);
   assert.equal(incoming(3,'我家小猫还在睡觉').ignored,'chat_busy');
   assert.ok(panel.event({type:'gift',name:'测试小熊',gift:'小心心',id:4}).body.ok);
@@ -245,9 +259,14 @@ test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保�
   assert.deepEqual(await (await choose('chat')).json(),{ok:true,mode:'chat'});
   assert.equal((await status()).commentary.mode,'chat');
   assert.deepEqual(await (await choose('off')).json(),{ok:true,mode:'off'});
+  const before=warms;
+  panel.heartbeatUpdate({connected:false,reason:'slow'});
+  panel.heartbeatUpdate({connected:true});panel.heartbeatUpdate({connected:true});
+  assert.equal((await status()).commentary.mode,'off');
   await stream.body.cancel();
   await new Promise(resolve=>setTimeout(resolve,50));
   stream=await fetch(origin+'/events');
+  assert.equal(warms,before);
   assert.match(await fetch(origin).then(r=>r.text()),/value="off" selected/);
   assert.equal((await post(meter)).status,204);
   await command('open');
@@ -285,5 +304,37 @@ test('Mac receipts after image removal skip history, count new hearts once and o
     assert.equal(status().reader.dispatched,2);
     assert.equal(status().count,1);
     assert.equal(status().commentary?.used??0,0);
+  }finally{finish()}
+});
+
+test('Mac Vision reads a wrapped heart count, skips history and never replays a reconnect', {skip:!mac}, async t=>{
+  const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
+  const {stdout}=await promisify(execFile)(program,['--vision-fixture'],{timeout:15000});
+  const {initial,rows}=JSON.parse(stdout);
+  assert.deepEqual(initial,[]);
+  assert.equal(rows.length,3);
+  for(const row of rows){
+    assert.equal(row.area,'gift');
+    assert.deepEqual(row.parts.slice(1),['送出','小心心','x1']);
+  }
+  const {stage}=await setup(t);
+  stage.interactions.game.host.open();
+  stage.interactions.game.host.gifts=true;
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(stage.interactions,()=>fake);
+  const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');
+  const status=()=>stage.interactions.summary();
+  try{
+    send([rows[0]]);
+    assert.equal(status().hearts.received,0);
+    send(rows);
+    send(rows);
+    assert.equal(status().hearts.received,2);
+    assert.equal(status().hearts.joined,2);
+    fake.stdout.write('{"connected":false,"reason":"window"}\n');
+    send([...rows,{...rows[1],parts:['断线期间','送出','小心心','x1']}]);
+    send(rows);
+    assert.equal(status().hearts.received,2);
+    assert.equal(status().reader.dispatched,2);
   }finally{finish()}
 });

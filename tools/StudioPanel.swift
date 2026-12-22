@@ -1,5 +1,8 @@
 // Mac companion reader. Read only public accessibility labels of Douyin
-// Webcast Mate. No screenshots, input fields, clicks, disk logs or network.
+// Webcast Mate. Optional on-device Vision is restricted to its gift pane.
+// No input fields, clicks, audio, screen files, disk logs or network.
+import Vision
+import ScreenCaptureKit
 import AppKit
 import ApplicationServices
 import Foundation
@@ -122,12 +125,7 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
     if pair == nil {
         var candidates: [(CGRect,CGRect)] = []
         for g in zones where g.minY - label.box.maxY < 80 && !contains(g,chatHeaders) {
-            guard scan.pieces.contains(where:{ p in
-                guard p.image, p.text=="gift-icon", g.contains(CGPoint(x:p.box.midX,y:p.box.midY)) else {return false}
-                let line = scan.pieces.filter { abs($0.box.midY - p.box.midY) <= 7 &&
-                    g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }.sorted { $0.box.minX < $1.box.minX }
-                return hasReceipt(line)
-            }) else { continue }
+            guard !accessibleGifts(scan.pieces,g,locate:true).isEmpty else { continue }
             for c in zones where validZones(g,c,win) && !contains(c,giftHeaders) {
                 guard !scan.pieces.contains(where: { $0.image && $0.text=="gift-icon" &&
                     c.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }) else {continue}
@@ -138,8 +136,224 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
     }
     guard let (g,c) = pair else { return ["connected":false,"reason":"layout"] }
     learned = (pid,win,label.box,g,c)
-    return ["connected":true,"rows":rows(scan.pieces,g,"gift") + rows(scan.pieces,c,"chat")]
+    let gifts = accessibleGifts(scan.pieces,g)
+    let structured = scan.pieces.contains { $0.image && $0.text == "gift-icon" &&
+        g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }
+    let giftRows = structured ? gifts.map { $0.row } : rows(scan.pieces,g,"gift")
+    return ["connected":true,"rows":giftRows + rows(scan.pieces,c,"chat")]
 }
+// The content filter is bound to a single Webcast Mate window. Only the
+// previously validated gift rectangle is requested. No audio or file output.
+@available(macOS 14.0, *)
+final class GiftCrop {
+    static let shared = GiftCrop()
+    var cached: (pid_t, CGRect, SCWindow)?
+    func capture(_ pid:pid_t, _ frame:CGRect, _ zone:CGRect) -> CGImage? {
+        guard CGPreflightScreenCaptureAccess(), frame.contains(zone), zone.midX > frame.midX,
+              zone.width >= 120, zone.width < frame.width*0.48, zone.height >= 38 else { return nil }
+        _ = NSScreen.main
+        if cached?.0 != pid || cached?.1 != frame {
+            cached=nil
+            let ready=DispatchSemaphore(value:0)
+            var selection:[SCWindow]=[]
+            SCShareableContent.getExcludingDesktopWindows(true,onScreenWindowsOnly:true) { content,_ in
+                selection=content?.windows.filter {
+                    $0.owningApplication?.processID == pid && $0.owningApplication?.bundleIdentifier == bundleID &&
+                    $0.windowLayer == 0 && $0.title?.contains("直播伴侣")==true &&
+                    $0.frame.equalTo(frame)
+                } ?? []
+                ready.signal()
+            }
+            guard ready.wait(timeout:.now()+1.2) == .success, selection.count==1 else { return nil }
+            cached=(pid,frame,selection[0])
+        }
+        guard let window=cached?.2 else {return nil}
+        let filter=SCContentFilter(desktopIndependentWindow:window)
+        let config=SCStreamConfiguration()
+        config.capturesAudio=false
+        config.showsCursor=false
+        config.ignoreShadowsSingleWindow=true
+        config.sourceRect=zone.offsetBy(dx:-frame.minX,dy:-frame.minY)
+        config.width=Int(zone.width*2)
+        config.height=Int(zone.height*2)
+        let done=DispatchSemaphore(value:0)
+        var crop:CGImage?
+        SCScreenshotManager.captureImage(contentFilter:filter,configuration:config) { image,_ in
+            crop=image
+            done.signal()
+        }
+        guard done.wait(timeout:.now()+1.2) == .success, let image=crop,
+              image.width==config.width, image.height==config.height else {cached=nil;return nil}
+        return image
+    }
+}
+struct LineToken {
+    let text:String
+    let box:CGRect
+}
+func recognizeGiftText(_ image:CGImage) throws -> [LineToken] {
+    let request=VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages=["zh-Hans","en-US"]
+    request.usesLanguageCorrection=false
+    request.minimumTextHeight=0.018
+    let handler=VNImageRequestHandler(cgImage:image,options:[:])
+    try handler.perform([request])
+    let w=CGFloat(image.width)/2, h=CGFloat(image.height)/2
+    return (request.results ?? []).compactMap { item -> LineToken? in
+        guard let match=item.topCandidates(1).first, match.confidence>=0.30 else {return nil}
+        let b=item.boundingBox
+        return LineToken(text:match.string,box:CGRect(x:b.minX*w,y:(1-b.maxY)*h,width:b.width*w,height:b.height*h))
+    }
+}
+
+struct Gift {
+    let sender: String
+    let name: String
+    let count: Int
+    let y: CGFloat
+    var row: JSON {
+        ["area":"gift", "structured":true, "images":[Int](), "parts":[sender,"送出",name,"x\(count)"]]
+    }
+    func same(_ other: Gift) -> Bool {
+        sender == other.sender && name == other.name && count == other.count
+    }
+}
+
+// The accessibility tree keeps scrolled-out items at a one-point edge.
+// Their structure can identify the pane, but only visible rows may fire.
+func accessibleGifts(_ parts: [Piece], _ zone: CGRect, locate: Bool = false) -> [Gift] {
+    let items = parts.filter { zone.contains(CGPoint(x:$0.box.midX, y:$0.box.midY)) }
+    var result: [Gift] = []
+    for i in items.indices where items[i].image && items[i].text == "gift-icon" && i+1 < items.count {
+        for actionLength in [1,2] where i > actionLength {
+            let fields = Array(items[(i-actionLength-1)...(i+1)])
+            guard hasReceipt(fields), let sender = fields.first, let last = fields.last,
+                  let count = Int(last.text.filter { $0.isNumber }) else { continue }
+            let y = items[i].box.midY
+            let straight = abs(last.box.midY-y) <= 8 && last.box.midX > items[i].box.midX
+            let wrapped = (12...30).contains(last.box.midY-y) && last.box.minX-zone.minX < 42
+            if !locate {
+                guard fields.allSatisfy({ $0.box.height >= 6 }),
+                      fields.dropLast().allSatisfy({ abs($0.box.midY-y) <= 9 }),
+                      straight || wrapped else { continue }
+            }
+            let action = fields.dropFirst().dropLast(2).map { $0.text }.joined()
+            let name = action.replacingOccurrences(of: #"^送出(?:了)?\s*"#, with:"", options:.regularExpression)
+            result.append(Gift(sender:sender.text, name:name, count:count, y:y-zone.minY))
+            break
+        }
+    }
+    return result.sorted { $0.y < $1.y }
+}
+
+// A receipt requires a sender, a known gift and an explicit positive amount.
+// A wrapped count must be alone on the immediately following, indented line.
+private let noticePattern = try! NSRegularExpression(
+    pattern: #"^([^:：]{1,32}?)送出了?(小心心|大啤酒|棒棒糖|玫瑰|鲜花|加油鸭|爱你[呦哟]|天鹅之梦|送你花花|抖音(?:音符)?|墨镜|thuglife|闪耀星辰)[\p{So}\uFE0F\u200D]{0,6}[x×✕*]([1-9][0-9]{0,3})$"#,
+    options:.caseInsensitive)
+func visionGifts(_ tokens: [LineToken]) -> [Gift] {
+    var lines: [[LineToken]] = []
+    for t in tokens.sorted(by: { $0.box.midY < $1.box.midY }) where t.box.height >= 6 {
+        if let first = lines.last?.first, abs(first.box.midY-t.box.midY) <= 6 {
+            lines[lines.count-1].append(t)
+        } else { lines.append([t]) }
+    }
+    let text = lines.map { line in
+        line.sorted { $0.box.minX < $1.box.minX }.map { $0.text }.joined()
+            .folding(options:.widthInsensitive,locale:nil).filter { !$0.isWhitespace }
+    }
+    var result: [Gift] = []
+    for i in text.indices where text[i].contains("送出") {
+        let y = lines[i][0].box.midY
+        var full = text[i]
+        if i+1 < text.count, (12...30).contains(lines[i+1][0].box.midY-y),
+           lines[i+1].contains(where:{ $0.box.minX < 42 }),
+           text[i+1].range(of:#"^[xX×✕*][1-9][0-9]{0,3}$"#, options:.regularExpression) != nil {
+            full += text[i+1]
+        }
+        let line = full as NSString
+        guard let m = noticePattern.firstMatch(in:full,range:NSRange(location:0,length:line.length)),
+              let count = Int(line.substring(with:m.range(at:3))) else { continue }
+        result.append(Gift(sender:line.substring(with:m.range(at:1)),name:line.substring(with:m.range(at:2)),count:count,y:y))
+    }
+    return result
+}
+
+// Join by position within a single sample. Retain the chosen spelling while
+// scrolling, even if the second source loses emoji in the sender name.
+struct GiftMerger {
+    struct Observed {
+        let event: Gift
+        let printed: String
+        let exact: String?
+    }
+    private var previous: [Observed]?
+    mutating func combine(_ labels: [Gift], _ vision: [Gift]) -> [Gift] {
+        var left = labels
+        var prior = previous ?? []
+        var next: [Observed] = []
+        var visible: [Gift] = []
+        for item in vision {
+            let index = left.firstIndex { abs($0.y - item.y) < 10 }
+            let exact = index.map { left.remove(at:$0) }
+            let current = exact ?? item
+            let oldIndex = prior.firstIndex { p in
+                guard p.event.name == current.name else { return false }
+                if let priorExact = p.exact, let sender = exact?.sender { return sender == priorExact }
+                return p.printed == item.sender || p.event.sender == item.sender
+            }
+            let old = oldIndex.map { prior.remove(at:$0) }
+            let gift = Gift(sender:old?.event.sender ?? current.sender, name:current.name, count:current.count, y:current.y)
+            next.append(Observed(event:gift, printed:item.sender, exact:exact?.sender ?? old?.exact))
+            // First frame is the game tracker's baseline. New OCR-only
+            // receipts and combo increments must agree on consecutive reads.
+            if previous == nil || exact != nil || old?.event.same(gift) == true { visible.append(gift) }
+        }
+        for label in left {
+            let oldIndex = prior.firstIndex { $0.exact == label.sender && $0.event.name == label.name }
+            let old = oldIndex.map { prior.remove(at:$0) }
+            let event = Gift(sender:old?.event.sender ?? label.sender,name:label.name,count:label.count,y:label.y)
+            next.append(Observed(event:event,printed:old?.printed ?? label.sender,exact:label.sender))
+            visible.append(event)
+        }
+        previous = next
+        return visible.sorted { $0.y < $1.y }
+    }
+}
+
+// Opt-in is local to this installation. Checking permissions never opens
+// a system prompt. A restored capture starts with a new history baseline.
+let visionOptIn = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
+    .appendingPathComponent("gift-vision.enabled").path
+var merger = GiftMerger()
+var visionAvailable: Bool?
+func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
+    let frame = feeds(scan,rect,pid)
+    guard frame["connected"] as? Bool == true, let (_,_,_,g,c) = learned else {
+        return frame
+    }
+    let start = ProcessInfo.processInfo.systemUptime
+    var tokens: [LineToken]?
+    if #available(macOS 14.0, *), FileManager.default.fileExists(atPath:visionOptIn),
+       let image = GiftCrop.shared.capture(pid,rect,g) {
+        tokens = try? recognizeGiftText(image)
+    }
+    // Changing source can change a nickname. Reset the downstream baseline
+    // on either transition, so old rows cannot become new gift events.
+    if let wasActive = visionAvailable, wasActive != (tokens != nil) {
+        return ["connected":false, "reason":"read_error"]
+    }
+    visionAvailable = tokens != nil
+    guard let lines = tokens else { return frame }
+    let exact = accessibleGifts(scan.pieces,g)
+    let visual = visionGifts(lines)
+    let merged = merger.combine(exact,visual)
+    let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
+    return ["connected":true, "giftMs":ms, "rows":merged.map { $0.row } + rows(scan.pieces,c,"chat"),
+            "axGifts":exact.count, "visualGifts":visual.count, "emptyGiftPane":lines.contains { $0.text.contains("礼物消息") }]
+}
+
 func readPanel() -> JSON {
     guard AXIsProcessTrusted() else { return ["connected":false,"reason":"permission"] }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
@@ -160,7 +374,9 @@ func readPanel() -> JSON {
               (attr(window,"AXTitle") as? String ?? "").contains("直播伴侣") else { continue }
         let scan = Scan()
         scan.walk(window)
-        return feeds(scan,rect,app.processIdentifier)
+        var frame = mergePanel(scan,rect,app.processIdentifier)
+        if frame["connected"] as? Bool == true { frame["panelPid"] = Int(app.processIdentifier) }
+        return frame
     }
     learned = nil
     return ["connected":false,"reason":"window"]
@@ -170,6 +386,28 @@ func emit(_ result: JSON) {
         FileHandle.standardOutput.write(bytes + Data([10]))
     }
 }
+// Generated entirely in memory. No access to Webcast Mate or viewer data.
+func fixture() -> CGImage {
+    let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:524,pixelsHigh:258,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:rep)
+    NSColor(white:0.24,alpha:1).setFill()
+    NSRect(x:0,y:0,width:524,height:258).fill()
+    for (y,n,wrap) in [(12,"跑操队员",false),(84,"🌈🌈🌈🌈🌈🌈💪团团",true),(196,"晨光小队员",false)] {
+        func write(_ text:String,_ x:CGFloat,_ top:Int,_ color:NSColor)->CGFloat {
+            let s=NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:24),.foregroundColor:color])
+            s.draw(at:NSPoint(x:x,y:258-CGFloat(top)-s.size().height))
+            return x+s.size().width
+        }
+        let e=write(n,32,y,NSColor(red:0.59,green:0.89,blue:0.99,alpha:1))
+        let t=write("送出  小心心",e+12,y,.white)
+        let q=write("💞",t+10,y,.white)
+        _=write("x1",wrap ? 32 : q+14,wrap ? y+44 : y,.white)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage!
+}
+
 let args = CommandLine.arguments
 if args.contains("--self-test") {
     let w=CGRect(x:0,y:0,width:1200,height:800), g=CGRect(x:900,y:350,width:260,height:100), c=CGRect(x:900,y:460,width:260,height:255)
@@ -210,7 +448,55 @@ if args.contains("--self-test") {
     s.groups=[g,c]
     s.pieces=[part(314,"互动消息"),part(492,"甲：送出小心心")] + [sender,verb,heart,fragment(1050,"gift-icon"),amount]
     precondition(feeds(s,w,5)["connected"] as? Bool == false)
+    let nextLine = part(400,"x1")
+    let multi = [sender,verb,heart,icon,nextLine]
+    s.pieces = [part(314,"互动消息"),fragment(901,"高级消息",true)] + multi
+    let wrapped = feeds(s,w,6)["rows"] as? [JSON]
+    precondition(wrapped?.count == 1 && wrapped?[0]["parts"] as? [String] == ["测试队员","送出","小心心","x1"])
+    let clipped = receipt.map { Piece(box:CGRect(x:$0.box.minX,y:g.minY,width:20,height:1),text:$0.text,image:$0.image) }
+    s.pieces = [part(314,"互动消息")] + clipped + clipped
+    let scrolled = feeds(s,w,7)
+    precondition(scrolled["connected"] as? Bool == true && (scrolled["rows"] as? [JSON])?.isEmpty == true)
+    func token(_ t:String,_ x:Int,_ y:Int) -> LineToken {
+        LineToken(text:t,box:CGRect(x:x,y:y,width:14,height:14))
+    }
+    let first = token("团团 送出 小心心",14,10)
+    let parsed = visionGifts([first,token("Ｘ１",14,32)])
+    precondition(parsed.count == 1 && parsed.first?.count == 1 && parsed.first?.sender == "团团")
+    precondition(visionGifts([first]).isEmpty)
+    precondition(visionGifts([first,token("x1",15,49)]).isEmpty)
+    precondition(visionGifts([first,token("x1",135,32)]).isEmpty)
+    precondition(visionGifts([token("团团：送出小心心x1",12,10)]).isEmpty)
+    precondition(visionGifts([token("团团送出小心心x0",12,10)]).isEmpty)
+    precondition(visionGifts([token("团团送出不明礼物x1",12,10)]).isEmpty)
+    let exact = Gift(sender:"🌈团团",name:"小心心",count:1,y:17)
+    var sample = GiftMerger()
+    precondition(sample.combine([exact],parsed).count == 1)
+    precondition(sample.combine([],parsed).first?.sender == exact.sender)
+    precondition(sample.combine([exact],parsed).first?.sender == exact.sender)
+    var delayed = GiftMerger()
+    precondition(delayed.combine([],[]).isEmpty)
+    precondition(delayed.combine([],parsed).isEmpty)
+    precondition(delayed.combine([],parsed).count == 1)
+    precondition(delayed.combine([exact],parsed).first?.sender == "团团")
+    let combo = visionGifts([token("团团送出小心心×2",12,10)])
+    precondition(delayed.combine([],combo).isEmpty && delayed.combine([],combo).first?.count == 2)
     print("Mac 消息分区与礼物解析自检通过（离线样例）。")
+} else if args.contains("--vision-fixture") {
+    _ = NSScreen.main
+    let tokens = try recognizeGiftText(fixture())
+    var sample = GiftMerger()
+    _ = sample.combine([],[])
+    let first = sample.combine([],visionGifts(tokens))
+    let next = sample.combine([],visionGifts(tokens))
+    emit(["initial":first.map { $0.row }, "rows":next.map { $0.row }])
+} else if args.contains("--gift-health") {
+    let frame = readPanel()
+    let keys: Set<String> = ["connected","reason","giftMs","axGifts","visualGifts","emptyGiftPane"]
+    var info = frame.filter { keys.contains($0.key) }
+    info["enabled"] = FileManager.default.fileExists(atPath:visionOptIn)
+    info["permission"] = CGPreflightScreenCaptureAccess()
+    emit(info)
 } else if args.count == 3, args[1] == "--pipe", let parent = Int32(args[2]) {
     while getppid() == parent {
         autoreleasepool {
@@ -218,6 +504,10 @@ if args.contains("--self-test") {
             var result = readPanel()
             let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
             if ms > 3500 { result = ["connected":false, "reason":"slow"] }
+            if result["connected"] as? Bool != true {
+                visionAvailable = nil
+                merger = GiftMerger()
+            }
             result["readMs"] = ms
             emit(result)
         }

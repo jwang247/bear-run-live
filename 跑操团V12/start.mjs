@@ -14,7 +14,7 @@ const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
 const phases=['idle','locate','layout','gift','chat'];
 export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL(mac?'../.mac-runtime/StudioPanel':'./StudioPanel-v8.exe',import.meta.url)),
     ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true,singleChat:true})) {
-  let connected = false, closing = false, child, retry, last = 0;
+  let connected = false, closing = false, child, retry, last = 0, panelPid;
   const health=track.health??{};
   Object.assign(health,{goodReads:0,peakReadMs:0,failures:0,lastIssue:null,lastIssueAt:null,
     lastIssueStage:null,workerRestarts:0,lastRestartAt:null,peakGuardMs:0});
@@ -28,7 +28,7 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
     }
     if (connected) track.reset();
     connected=false;
-    interactions.heartbeatUpdate({connected:false});
+    interactions.heartbeatUpdate({connected:false,reason});
   }
   function launch() {
     if (closing) return;
@@ -54,12 +54,16 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         health.peakReadMs=Math.max(health.peakReadMs,health.readMs??0);
         if(frame.connected!==true) return offline(readerIssues.has(frame.reason)?frame.reason:'offline');
         if(!Array.isArray(frame.rows) || frame.rows.length>600) return offline();
+        // A replacement of the Mac app is not a momentary read failure.
+        // Keep process identity private to this pipe, never in status or logs.
+        if(panelPid!==undefined && panelPid!==frame.panelPid)offline('app_changed');
+        panelPid=Number.isSafeInteger(frame.panelPid) && frame.panelPid>0 ? frame.panelPid : undefined;
         if(!connected) track.reset();
+        const previous=health.unclearGifts??0;
+        const items=track.tick(frame.rows);
         connected=true;
         health.goodReads++;
         interactions.heartbeatUpdate({connected:true});
-        const previous=health.unclearGifts??0;
-        const items=track.tick(frame.rows);
         if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
         for (const item of items) interactions.event(item);
       } catch { offline(); }

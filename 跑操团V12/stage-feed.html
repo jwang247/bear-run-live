@@ -246,6 +246,7 @@ import {renderer,syncWarmHearts} from './paint.mjs';
 import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
 import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
+import {connectFrames} from './stage-stream.mjs';
 import {Dialogue} from './dialogue.mjs';
 const displayTime=motionClock();
 const nativeWindow=document.documentElement.hasAttribute('data-window');
@@ -589,7 +590,9 @@ async function updateRelay(){
         timeout:'请求超时，使用本机台词',rate:'请求受限，使用本机台词',unavailable:'服务暂不可用，使用本机台词'};
       const mode=c.mode==='chat'?'单句聊天':c.mode==='ai'?'预设话题解说':c.mode==='local'?'本机问答':'解说待机';
       const chat=c.mode==='chat'||c.chats?' · 单句回复 '+(c.chats||0)+' 条（其中本机接替 '+(c.fallbacks||0)+' 条）':'';
-      replyStatus.textContent=mode+chat+' · 请求 '+(c.used||0)+' 次 · 模型回复 '+(c.ai||0)+' 条 · 本机回复 '+(c.local||0)+' 条 · 开始播放 '+(data.spoken||0)+' 条 · 跳过口播 '+(c.discarded||0)+' 条'+
+      const timing=c.lastChatTiming;
+      const latency=c.mode==='chat'&&timing?' · 上句模型 '+(timing.modelMs/1000).toFixed(2)+' 秒，配音 '+(timing.voiceMs/1000).toFixed(2)+' 秒':'';
+      replyStatus.textContent=mode+chat+latency+' · 请求 '+(c.used||0)+' 次 · 模型回复 '+(c.ai||0)+' 条 · 本机回复 '+(c.local||0)+' 条 · 开始播放 '+(data.spoken||0)+' 条 · 跳过口播 '+(c.discarded||0)+' 条'+
         ((c.mode==='ai'||c.mode==='chat')&&why[c.reason]?' · '+why[c.reason]:'');
     }
     if(data.hearts){
@@ -608,7 +611,6 @@ async function updateRelay(){
 }
 setInterval(updateRelay,1500);
 updateRelay();
-const events=new EventSource('/events');
 let painted=0, fps=0, peak=0, sampleAt=performance.now(), lastDraw;
 // Drive canvas updates from the same audio clock used by the recorded track.
 // Timers in a background browser page may otherwise drop to one tick per second.
@@ -702,7 +704,8 @@ function draw(frameIndex,stamp){
     sampleAt=now;
   }
 }
-events.onmessage=e=>{
+function receiveFrame(e){
+  const reconnected=received===-Infinity;
   received=performance.now();
   const last=state;
   state=JSON.parse(e.data);
@@ -717,8 +720,8 @@ events.onmessage=e=>{
   if (!last) {
     if(state.source?.preview)previewClock(stamp=>draw(undefined,stamp));
     else timer=setInterval(draw,1000/15);
-    status.value='游戏已连接';
   }
+  if(!last || reconnected)status.value='游戏已连接';
   if(!last || last.source?.connected!==state.source?.connected)controls();
   if(state.source?.preview)trialSound.update(state);else if(last?.source?.preview)trialSound.stop();
   sound?.update(state);
@@ -743,7 +746,8 @@ function lostFeed(){
   status.value='正在重新连接游戏';
   controls();
 }
-events.onerror=lostFeed;
+const feed=connectFrames(receiveFrame,lostFeed);
+setInterval(()=>feed.check(),2500);
 // Optional handover on the mirror desk. Preload sound with a real user
 // gesture. Never terminate another encoder or send frames while it is live.
 async function waitForRelease(id){

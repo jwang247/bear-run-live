@@ -98,13 +98,15 @@ export function hostDesk(refresh){
     panel.dataset.live=String(live);
     if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
     el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
-    el('hostState').textContent=reasons[h.reason]||'准备中';
+    const reconnecting=h.reason==='offline'&&d.reconnecting;
+    el('hostState').textContent=reconnecting?'正在重连互动面板':reasons[h.reason]||'准备中';
     const safe=el('safetyHint');
     safe.hidden=simulated||closed;
     const noClient=!info.windowMode&&!info.screenOpen&&info.ready&&info.activeClients===0;
     const stopped=!live&&h.reason!=='waiting';
     safe.dataset.alert=String(stopped||noClient);
-    safe.textContent=stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
+    safe.textContent=reconnecting?'正在尝试恢复互动，暂勿送礼。重连后仅处理新消息。':
+      stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
       noClient?'视频流暂无接收端，请核对伴侣预览和手机画面。':
       '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。';
     const attention=d.notices;
@@ -115,6 +117,7 @@ export function hostDesk(refresh){
     ].filter(Boolean).join(' ');
     const routine='热身 '+WARMUP+' 秒 · 跑操 '+ROUND/60+' 分钟 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
+      reconnecting?'连续两次读取正常后自动恢复。点暂停可取消自动恢复。':
       !live&&!d.output?'请先启动本机画面，再连接互动消息。':
       !live&&!d.available&&info.reader?.lastIssue==='window'?'请还原直播伴侣窗口，展开互动消息，连接后点「恢复互动」。':
       !live&&!d.available?'请检查互动面板和读取权限。':
@@ -127,10 +130,10 @@ export function hostDesk(refresh){
       d.available?'本机面板已连接':'面板未接通，请检查授权与面板是否展开。';
     for(const button of panel.querySelectorAll('[data-host]'))button.disabled=busy||closed;
     panel.querySelector('[data-host="dismiss"]').disabled=!live||busy;
-    el('hostOpen').hidden=live||closed;
+    el('hostOpen').hidden=live||closed||reconnecting;
     el('hostOpen').disabled=busy||!d.output||!d.available;
     el('hostOpen').textContent=h.reason==='waiting'?'启动自动跑操':'恢复互动';
-    el('hostPause').hidden=!live;
+    el('hostPause').hidden=!live&&!reconnecting;
     el('testSignal').hidden=!simulated;
     el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
     el('endHost').hidden=simulated;
@@ -183,6 +186,7 @@ export function hostDesk(refresh){
       '\n'+(Number.isFinite(elapsed)?'上次受理距今 '+Math.floor(elapsed/1000)+' 秒':'本场尚未受理互动')+' · 本机显示回执 '+(d.receipts||0)+
       (d.grouped?' · '+d.grouped+' 条合并提示':'')+
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
+      (d.reconnects?' · 自动恢复 '+d.reconnects+' 次':'')+
       (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
       (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
     el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
@@ -201,7 +205,7 @@ export function hostDesk(refresh){
     if(key==='close')return ask('close',undefined,'结束本机活动',(frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
       '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。','确认结束');
     if(key==='gifts'&&!frame.host.gifts)return ask('gifts',true,'开启礼物反馈',
-      '请先核对账号具有相应权限，评论和礼物可正常接收。暂停后需重新确认。','确认开启');
+      '请先核对账号具有相应权限，评论和礼物可正常接收。短暂读取故障自动恢复后会保留开关，手动暂停或长期中断后需重新确认。','确认开启');
     void act(key,key==='testSignal'?!info.director.available:['gifts','guide'].includes(key)?!frame.host[key]:undefined);
   };
   // Always retain the newest state for commands. Only repaint the desk when

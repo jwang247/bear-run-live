@@ -26,7 +26,7 @@ const assets=new Map();
 function expose(base,paths){
   for(const path of paths)assets.set('/'+path,new URL(path,base));
 }
-expose(root,['host-desk.mjs','smooth-clock.mjs','dialogue.mjs','dialogue-caption.mjs']);
+expose(root,['host-desk.mjs','smooth-clock.mjs','stage-stream.mjs','dialogue.mjs','dialogue-caption.mjs']);
 expose(audioAssets,['audio/running.mp3']);
 expose(game,[
   ...['host-display','coach','coach-cues','phone-stage','preview-audio','venues','summer-art','winter-art',
@@ -167,6 +167,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   const listening=new Set();
   let local;
   const trialVoice={
+    get enabled(){return !!local;},
     async render(speaker,text){return local?.render(speaker,text)??null;},
     close(){listening.clear();local?.close();local=undefined;}
   };
@@ -174,7 +175,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
     connected:()=>team.host.ready && (preview?activeStage():emitting()) && summary().source.connected});
   if(preview)narrator.setMode('local');
-  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,
+  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,onResume:updateSpeech,
     output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
 
   function updateSpeech(){
@@ -414,7 +415,13 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
         res.flushHeaders();
         viewers.add(res);
-        if(!windowMode||!req.headers['user-agent']?.includes('BearStage/1'))desks.add(res);
+        if(!windowMode||!req.headers['user-agent']?.includes('BearStage/1')){
+          desks.add(res);
+          // Load only the offline worker while the host sets up the panel.
+          // Speech and model requests remain gated on a live, connected desk.
+          if(localPanel && desks.size===1 && !muted && replyPreference!=='off')
+            narrator.voice.warm?.();
+        }
       res.once('close', () => {
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
@@ -456,7 +463,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if(ticks%40===0)director.refresh();
       director.guard();
       const active=activeStage();
-      // A transport recovery alone must never resume a hosted round.
+      // Output recovery alone must never resume a hosted round.
       const dt=Math.min(.25,(current-previous)/1000);
       if(active)team.tick(dt);
       narrator.tick();

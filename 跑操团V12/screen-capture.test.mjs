@@ -8,7 +8,8 @@ const page=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
 const source=page.slice(page.indexOf('let screenWindow, screenVideo'),page.indexOf('function controls(){'));
 
 test('热身和跑操只画一层气泡，合影字幕单独显示，断开后两层都不显示',()=>{
-  const drawSource=page.slice(page.indexOf('function draw(frameIndex'),page.indexOf('events.onmessage='));
+  const drawSource=page.match(/^function draw\(frameIndex\b[\s\S]*?^}/m)?.[0];
+  assert.ok(drawSource,'未找到舞台绘制函数');
   const line={speaker:'布布',kind:'ai',text:'松露，跟上队伍啦！',progress:.5};
   const text=[];
   const ctx=new Proxy({fillText:s=>text.push(s),globalAlpha:1},{get:(o,k)=>o[k]??(()=>{})});

@@ -4,7 +4,7 @@ const wishes={slow:'慢走',normal:'常速',fast:'加速'};
 const maxPendingReceipts=3;
 const no=reason=>({ok:false,reason});
 
-// One automatic session per game. Reconnecting alone cannot resume it.
+// One automatic session per game. The director owns recovery decisions.
 export class HostSession {
   constructor(game){
     this.game=game;
