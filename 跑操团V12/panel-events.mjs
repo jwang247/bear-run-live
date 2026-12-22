@@ -144,7 +144,11 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
     // An @ mention, emoji or nickname can span several accessibility nodes.
     // Preserve spaces inside each fragment without inventing any between nodes.
     const comment=parts.join('').replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/u,'');
-    const colon=comment.match(/^([^：:]+?)\s*[:：]\s*(.+)$/u);
+    // In separate sender / message columns a colon inside the message
+    // must not move the start of that message into the spoken nickname.
+    const columns=row.structured===true && parts.length===2 &&
+      !/[:：]/u.test(parts[0]) && !/^[:：]/u.test(parts[1]);
+    const colon=!columns && comment.match(/^([^：:]+?)\s*[:：]\s*(.+)$/u);
     if(colon) [,name,text]=colon;
     else if(parts.length===2) [name,text]=parts;
     else if(row.structured===true && parts.length>2){

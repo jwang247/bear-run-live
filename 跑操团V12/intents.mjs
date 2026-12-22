@@ -171,7 +171,7 @@ const conversationRules = [
 ];
 
 const conversations = new Set(conversationRules.map(([intent]) => intent));
-const facts = new Set([...factRules.map(([intent]) => intent), 'checkin', 'nextRound', 'find']);
+const facts = new Set([...factRules.map(([intent]) => intent), 'checkin', 'nextRound', 'find', 'viewerReply']);
 export const isConversationTopic = intent => conversations.has(intent);
 export const isFactIntent = intent => facts.has(intent);
 const rules = [...conversationRules.filter(([name])=>name==='foundBear'),

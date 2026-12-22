@@ -49,7 +49,7 @@ test('本机回应区分被夸对象和下班、加班，重复话题轮换，�
   assert.match(responses[0],/布布/);assert.match(responses[1],/一二/);
   assert.match(responses[4],/下班/);assert.match(responses[5],/加班/);
   assert.equal(new Set(responses).size,12);
-  assert.deepEqual(spoken,responses);
+  assert.deepEqual(spoken,responses.map(line=>'测试阿榛，'+line));
   assert.equal(requests.length,0);
   assert.equal(g.players.length,1);
   assert.match(send('小熊跑多久了'),/已跑84秒/);
@@ -91,7 +91,7 @@ test('可选模型只收到预设细分话题，失败时回到本地同一条�
   for(const [msg,detail] of [['布布好萌','夸布布'],['一二好可爱','夸一二'],['今天又加班了','提到加班'],['我刚跑完三公里','刚跑完步']]){
     const line=send(msg);await wait();
     assert.ok(requests.at(-1)[1].content.includes(detail));
-    assert.equal(spoken.at(-1),line);
+    assert.equal(spoken.at(-1),'测试阿榛，'+line);
   }
   assert.equal(requests.length,4);
   assert.doesNotMatch(JSON.stringify(requests),/测试阿榛|demo-viewer|好萌|今天又加班了|三公里|一二好可爱/);

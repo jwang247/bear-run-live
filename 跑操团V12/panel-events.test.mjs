@@ -7,6 +7,17 @@ const row=(parts,images=[])=>({area:'gift',structured:true,parts,images});
 const chat={conversation:true,singleChat:true};
 const expected=(gift,count=1)=>({type:'gift',name:'小叶',gift,count});
 
+test('两栏评论不拿正文拼昵称，显式分隔符和完整单行仍能点名',()=>{
+  const read=parts=>parseRow({area:'chat',structured:true,parts},chat);
+  for(const parts of [['小叶','跳'],['小叶：','跳'],['小叶',':跳'],['小叶','：','跳'],['小叶：跳']]){
+    assert.deepEqual(read(parts),{type:'chat',name:'小叶',text:'跳'});
+  }
+  for(const message of ['我想说：跳','我想说:一二好可爱']){
+    const result=read(['小叶',message]);
+    if(result)assert.deepEqual(result,{type:'chat',name:'小叶',text:message});
+  }
+});
+
 test('专用礼物区的普通礼物保留名称和数量，开通聊天不会把模仿礼物的评论当成赠送',()=>{
   for(const [parts,label,count] of [
     [['小叶','送出','人气票','x1'],'人气票',1],

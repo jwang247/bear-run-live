@@ -130,6 +130,28 @@ export function publicName(value) {
   return {display,voice};
 }
 
+// Keep the same words after the public spelling and its local pronunciation.
+// Shorten the receipt first so even a 28-character name stays intact.
+export function addressed({display,voice},body){
+  return {text:display+'，'+body,spoken:voice+'，'+body};
+}
+const fits=({display,voice},body)=>Math.max(display.length,voice.length)+1+body.length<=48;
+const compactThanks=gift=>'谢谢'+gift+'！';
+const thanks=[
+  gift=>'谢谢你的'+gift+'！',
+  gift=>gift+'收到啦，谢谢你！',
+  gift=>'谢谢你送来的'+gift+'！',
+  gift=>'接住你的'+gift+'啦，谢谢！',
+  gift=>'小熊收到'+gift+'啦，谢谢！',
+  gift=>'谢谢呀，'+gift+'收到了！',
+  gift=>'你的'+gift+'到啦，谢谢！',
+  gift=>'谢谢你呀，我收到'+gift+'啦！',
+];
+function thanksLine(who,gift,action,wording){
+  const receipt=thanks[variantIndex(wording)](gift);
+  return addressed(who,(fits(who,receipt+action)?receipt:compactThanks(gift))+action);
+}
+
 /**
  * Pass the public chat nickname only, never a UID. Call after a gift is
  * accepted, with count = the new units, returning = already on this team.
@@ -149,7 +171,7 @@ export function giftLine({name, gift, returning, queued, count, past, venue} = {
   if (queued) choices = waiting;
   else if (gift === '小心心' && returning) choices = checkIn;
   else if (gift === '大啤酒' && n % 2 === 0) choices = doubleSwitch;
-  const {display, voice} = publicName(name);
+  const who = publicName(name);
   const index=variantIndex(variant);
   const welcome=gift==='小心心' && !queued && !returning && index%4===0 ? arrivals.get(venue)?.[index/4] : null;
   let action = past ? (returning===false&&!queued?'欢迎入队！':'') : welcome || choices[index];
@@ -160,33 +182,14 @@ export function giftLine({name, gift, returning, queued, count, past, venue} = {
       鲜花:'螺旋起飞！',加油鸭:'前排领队！',爱你呦:'公主抱来啦！',天鹅之梦:'跟一二牵手！',
       送你花花:'跟布布牵手！',抖音:'水枪来啦！',墨镜:'皇帝驾到！',闪耀星辰:'豪华跑车！',
     };
-    action=Math.max(display.length,voice.length)+gift.length+4+extra.length<=48 ? extra : '欢迎入队，'+compact[gift];
+    action=fits(who,compactThanks(gift)+extra) ? extra : '欢迎入队，'+compact[gift];
   }
-  return thanksLine({display,voice},gift,action,wording);
-}
-function thanksLine({display,voice},gift,action,wording){
-  // Place the action first on some turns. Each thank-you stands alone if
-  // arriving too late to describe the effect. For very long names choose the
-  // same compact wording for both the on-screen and the spoken form.
-  const short = nick => '谢谢' + nick + '的' + gift + '！' + action;
-  const variants = [
-    short,
-    nick => nick + '，谢谢你的' + gift + '！' + action,
-    nick => gift + '收到啦，谢谢' + nick + '！' + action,
-    nick => action + '谢谢' + nick + '送来的' + gift + '！',
-    nick => '接住' + nick + '的' + gift + '啦，谢谢！' + action,
-    nick => action + gift + '是' + nick + '送的，谢谢你！',
-    nick => nick + '，' + gift + '收到啦，谢谢呀！' + action,
-    nick => action + '谢谢你呀，' + nick + '！' + gift + '收到了！',
-  ];
-  const preferred = variants[variantIndex(wording)];
-  const format = Math.max(preferred(display).length,preferred(voice).length)>48 ? short : preferred;
-  return {text:format(display), spoken:format(voice)};
+  return thanksLine(who,gift,action,wording);
 }
 
 const greetings=[
-  n=>'欢迎'+n+'来跑操团！',n=>n+'，你好呀，一起看小熊跑步吧！',
-  n=>'嗨，'+n+'，咱们在操场见面啦！',n=>'你好，'+n+'！跟着鼓点打个招呼吧！',
+  '欢迎来跑操团！','你好呀，一起看小熊跑步吧！',
+  '嗨，咱们在操场见面啦！','你好，跟着鼓点打个招呼吧！',
 ];
 export const GREET_VARIANTS=greetings.length;
 const roomCheckIn=['爱心打卡成功！','打卡收到啦！','老队友，打卡啦！','小熊帮你记好打卡啦！',
@@ -196,23 +199,18 @@ const roomCheckIn=['爱心打卡成功！','打卡收到啦！','老队友，打
 // the game has accepted it; readers own event IDs, combos and deduplication.
 export function lobbyLine({name,gift,returning,greet}={},variant=0){
   const i=variantIndex(variant);
-  if(greet===true){
-    const {display,voice}=publicName(name);
-    const greetLine=greetings[i%GREET_VARIANTS];
-    return {text:greetLine(display),spoken:greetLine(voice)};
-  }
+  if(greet===true)return addressed(publicName(name),greetings[i%GREET_VARIANTS]);
   gift=canonicalGift(gift);
   if(!lines.has(gift))return null;
+  const who=publicName(name);
   if(gift==='小心心'){
     const action=(returning?roomCheckIn:lines.get(gift))[i];
-    return thanksLine(publicName(name),gift,action,i);
+    return thanksLine(who,gift,action,i);
   }
-  const {display,voice}=publicName(name);
   const {position}=giftRule(gift);
   const detail=position?'位置可以被接替。':'动作冲突时以后一个为准。';
-  const receipt='，'+gift+'已登记，';
-  const hint=Math.max(display.length,voice.length)+receipt.length+detail.length<=48
+  const receipt=gift+'已登记，';
+  const hint=fits(who,receipt+detail)
     ? detail : position?'位置可接替。':'冲突时后者优先。';
-  const line=who=>who+receipt+hint;
-  return {text:line(display),spoken:line(voice)};
+  return addressed(who,receipt+hint);
 }

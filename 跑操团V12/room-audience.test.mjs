@@ -10,7 +10,7 @@ const clip=Buffer.alloc(48000+44).toString('base64');
 function boot(t,render){
   let now=0,n,id=0;
   const voices=[],apiCalls=[];
-  const api=createInteractions(()=>now,undefined,(v,w)=>n.cue(v,w),true);
+  const api=createInteractions(()=>now,undefined,(...a)=>n.cue(...a),true);
   const heartbeat=()=>api.heartbeatUpdate({connected:true});
   heartbeat();
   const g=api.game;

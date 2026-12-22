@@ -25,7 +25,7 @@ async function run(list,race,interval,mode='ai'){
    return {ok:false,status:503};
  }});
  const old=api.reply.bind(api);api.reply=async v=>{attempts.push(v.topic);return old(v)};
- const io=createInteractions(now,null,(q,g)=>voice.cue(q,g),false,(...args)=>voice.single(...args)),game=io.game;
+ const io=createInteractions(now,null,(...args)=>voice.cue(...args),false,(...args)=>voice.single(...args)),game=io.game;
  const wav=Buffer.alloc(44+48000*2).toString('base64');
  voice=new Commentary({game,now,connected:()=>io.summary().source.connected,api,
  voice:{render:async()=>wav,close(){}}});voice.setMode(mode);

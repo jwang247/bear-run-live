@@ -13,7 +13,7 @@ import {WARMUP} from './lobby.mjs';
 function setup(t,{preview=true,seed=412,render}={}){
   let ms=0,id=0,model=0;
   const now=()=>ms,lines=[];
-  const io=createInteractions(now,null,(q,gift)=>speaker.cue(q,gift),preview,(...a)=>speaker.single(...a));
+  const io=createInteractions(now,null,(...a)=>speaker.cue(...a),preview,(...a)=>speaker.single(...a));
   const g=io.game,host=g.host;
   g.activities.random=seeded(seed);
   g.activities.reset();

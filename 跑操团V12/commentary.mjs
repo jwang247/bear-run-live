@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {Companion,topics,speechText,validFocus,oneSentence,validChatLine} from './companion.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import {localLine,isFactIntent,isConversationTopic,singleMessage} from './intents.mjs';
-import {giftLine,lobbyLine,publicName,GIFT_VARIANTS,GREET_VARIANTS} from './gift-lines.mjs';
+import {addressed,giftLine,lobbyLine,publicName,GIFT_VARIANTS,GREET_VARIANTS} from './gift-lines.mjs';
 import {replyOptions} from './reply-options.mjs';
 import {Variety} from './variety.mjs';
 import {approvedTalk,nextTalk} from './track-talk.mjs';
@@ -21,8 +21,8 @@ const phase=g=>g.elapsed<12?'start':g.elapsed>=ROUND-14?'end':'running';
 const secondsLeft=g=>Math.max(0,g.lobby?.remaining??(ROUND-g.elapsed));
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 
-// Personalize only after the model has answered. Captions keep the public
-// spelling, while the local synthesizer uses the same pronunciation as gifts.
+// Apply the address after selecting the reply. Only the local narrator sees
+// the name, and captions keep the public spelling used by gift receipts.
 function addressReply(name,body){
   let {display,voice}=publicName(name);
   if(body.startsWith(voice+'，'))body=body.slice(voice.length+1);
@@ -36,7 +36,7 @@ function addressReply(name,body){
       ({display,voice}=publicName(parts.join('')));
     }
   }
-  return {text:display+'，'+body,spoken:voice+'，'+body,body};
+  return {...addressed({display,voice},body),body};
 }
 
 export class Commentary {
@@ -157,13 +157,14 @@ export class Commentary {
     const now=this.now(),round=g.round;
     if(this.busy || (g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || g.photo || secondsLeft(g)<1.5)return discard();
     const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic)) || !!sky[topic];
-    // Asking how to sign up and actually signing up share the same intent
-    // but require different responses. Suppress only identical fixed lines.
+    // A repeated request from one person must not silence another viewer.
+    // Don't retain the public name in the cooldown map.
+    const target=addressee ? createHash('sha256').update(addressee).digest('hex')+':' : '';
     const tag=gift ? [round,g.lobby?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
-      : round+(g.lobby?':room:':':cue:')+(roomAnswer||fact||topic||trackLine);
+      : round+(g.lobby?':room:':':cue:')+target+(roomAnswer||fact||topic||trackLine);
     const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || (useful && !sky[topic]))?22000:10500;
     const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
-      trackLine,focus,addressee:trackLine && topic && this.mode==='ai'?addressee:null,until:now+lifetime};
+      trackLine,focus,addressee:gift?undefined:addressee,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Gift deduplication and game effects belong to events.mjs. A fresh
     // gift may be thanked again once the microphone really is free.
@@ -212,10 +213,9 @@ export class Commentary {
         answer={text:local,source:'local'};
       }
     }else if(gift?.ordinary){
-      const {display,voice}=publicName(gift.name);
       const line=gift.returning?'跑操打卡成功！':
         ['欢迎加入跑操！','小熊已经入队啦！','找到你的小熊了吗？'][this.variety.index('ordinary',3)];
-      answer={text:display+'，'+line,spoken:voice+'，'+line,source:'local'};
+      answer={...addressed(publicName(gift.name),line),source:'local'};
     }else if(gift?.greet){
       answer=lobbyLine(gift,this.variety.index('race/hello',GREET_VARIANTS));
     }else if(gift && job.room){
@@ -260,9 +260,8 @@ export class Commentary {
     }
     if(!this.valid(job)||!answer){this.stats.discarded++;return;}
     const kind=answer.source==='deepseek'?'ai':'local';
-    const addressed=job.addressee && (job.single || kind==='ai') ? addressReply(job.addressee,answer.text) : null;
-    const text=addressed?.text??answer.text;
-    const spoken=gift?answer.spoken:addressed?.spoken??text;
+    const reply=job.addressee ? addressReply(job.addressee,answer.text) : answer;
+    const {text,spoken=text}=reply;
     if(!speechText(spoken)){this.stats.discarded++;return;}
     let audio;
     if(!immediate && !captionOnly){
@@ -290,7 +289,7 @@ export class Commentary {
       this.lastChatAt=now;
       if(kind==='local')this.stats.fallbacks++;
       // The desk adds the sender itself. It should show the name just once.
-      job.publish(addressed?.body??answer.text);
+      job.publish(reply.body??answer.text);
     }else if(!gift && !line.fact && !captionOnly)this.variety.note(answer.text);
     if(!gift && isConversationTopic(topic))this.memory.note(g,topic);
     if(!gift && (job.single || (kind==='ai' && topic!=='scene')))g.coach?.react('reply');

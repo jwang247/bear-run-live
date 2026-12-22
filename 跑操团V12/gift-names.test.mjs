@@ -7,9 +7,12 @@ import {captionParts} from './dialogue-caption.mjs';
 
 const trials=Array.from({length:GIFT_VARIANTS},(_,i)=>i);
 const name='春天的云朵';
-const safe=line=>{
+const safe=(line,{display,voice}={display:name,voice:name})=>{
   assert.ok(line.text.length<=48,line.text);
   assert.ok(speechText(line.spoken),line.spoken);
+  assert.ok(line.text.startsWith(display+'，'),line.text);
+  assert.ok(line.spoken.startsWith(voice+'，'),line.spoken);
+  assert.equal(line.text.slice(display.length),line.spoken.slice(voice.length));
   assert.doesNotMatch(line.spoken,/[A-Za-z0-9]|再送|快送|送个|多送|解锁|充值|购买|打赏|满钻|连击|undefined/);
   const pages=captionParts(line.text);
   assert.equal(pages.join(''),line.text);
@@ -25,8 +28,7 @@ test('Display preserves safe public decorations while speech pronounces Latin, m
   ]){
     assert.deepEqual(publicName(raw),{display,voice});
     for(const line of [lobbyLine({name:raw,greet:true}),lobbyLine({name:raw,gift:'鲜花'}),giftLine({name:raw,gift:'抖音'})]){
-      safe(line);
-      assert.ok(line.text.includes(display));assert.ok(line.spoken.includes(voice));
+      safe(line,{display,voice});
     }
   }
 });
@@ -43,13 +45,15 @@ test('Contact details, long numbers, abuse, prompt text and invalid nicknames ne
     assert.deepEqual(giftLine({name:value,gift:'墨镜'}),giftLine({name:hidden.display,gift:'墨镜'}));
   }
   const line=lobbyLine({uid:'内部账号',greet:true});
+  safe(line,{display:'这位朋友',voice:'这位朋友'});
+  safe(giftLine({name:'小熊12345',gift:'小心心'}),{display:'这位朋友',voice:'这位朋友'});
   assert.doesNotMatch(JSON.stringify(line),/内部账号/);
 });
 test('A greeting welcomes a visitor without assigning a place or inventing a gift',()=>{
   const seen=new Set();
   for(const variant of trials){
     const line=lobbyLine({name,greet:true},variant);
-    safe(line);assert.ok(line.spoken.includes(name));assert.doesNotMatch(line.text,/客厅/);
+    safe(line);assert.doesNotMatch(line.text,/客厅/);
     assert.doesNotMatch(line.spoken,/入队|加队|报道|生效|打卡|队友|感谢|谢谢|小心心/);
     seen.add(line.text);
   }
@@ -63,14 +67,14 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
       const start=lobbyLine(message,variant);
       if(gift!=='小心心'){
         safe(start);
-        assert.ok(start.spoken.includes(name)&&start.spoken.includes(gift));
+        assert.ok(start.spoken.includes(gift));
         assert.match(start.spoken,/已登记.*(?:接替|冲突)/);
         assert.doesNotMatch(start.spoken,/出发时生效/);
       }
       for(const line of [giftLine(message,variant),...(gift==='小心心'?[start]:[])]){
 
         safe(line);
-        for(const token of [name,'谢谢',gift])assert.ok(line.text.includes(token)&&line.spoken.includes(token));
+        for(const token of ['谢谢',gift])assert.ok(line.text.includes(token)&&line.spoken.includes(token));
         if(!returning)assert.match(line.spoken,/欢迎.*入队/);
         if(returning && gift==='小心心'){
           assert.match(line.spoken,/打卡/);
@@ -83,6 +87,21 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
     assert.deepEqual(lobbyLine({name,gift:alias}),lobbyLine({name,gift}));
   }
   for(const gift of ['__proto__','礼炮','魔法棒',undefined,null,{}])assert.equal(lobbyLine({name,gift}),null);
+});
+test('在相同动作下切换致谢措辞，也只在开头点名一次',()=>{
+  const who=publicName('Momo🌈');
+  for(const {gift} of gifts){
+    const variants=new Set();
+    for(const wording of trials){
+      const line=giftLine({name:who.display,gift,returning:false},0,wording);
+      safe(line,who);
+      assert.equal(line.spoken.split(who.voice).length,2);
+      assert.ok(line.spoken.includes(gift));
+      assert.match(line.spoken,/欢迎入队/);
+      variants.add(line.spoken);
+    }
+    assert.equal(variants.size,GIFT_VARIANTS);
+  }
 });
 test('Race effect, queued action and delayed thanks remain distinct for every wording',()=>{
   for(const {gift} of gifts)for(const i of trials){
@@ -105,9 +124,11 @@ test('Longest accepted names and expanded pronunciations stay inside both 48-uni
         lobbyLine({name:value,gift,returning:false},i),
         lobbyLine({name:value,gift,returning:true},i),
         giftLine({name:value,gift,returning:false,venue:'tulip'},i),
+        giftLine({name:value,gift,returning:true,count:2},i),
+        giftLine({name:value,gift,past:true},i),
         giftLine({name:value,gift,queued:true},i),
       ]){
-        safe(line);assert.ok(line.text.includes(display));assert.ok(line.spoken.includes(voice));
+        safe(line,{display,voice});
       }
     }
   }

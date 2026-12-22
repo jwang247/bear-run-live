@@ -107,6 +107,50 @@ test('昵称与回复合计过长时只缩短称呼，口播和字幕均能完�
   assert.ok(speechText(spoken[0][1]));
 });
 
+test('热身和跑操的个人问答、游戏动作与报数都先点名，一条回复只有一个音频',async t=>{
+  for(const race of [false,true]){
+    for(const text of ['你好','一二好可爱','怎么加入','找我','我在','小熊跳一下','一二一','喝水','一二加油',
+      '找找','本轮口令','有多少人','第几圈','还剩多久','跳了几次','还有几圈','第几场','怎么换性别','下雪']){
+      const {g,chat,step,spoken,lines,requests}=fixture(t);
+      if(race)g.tick(g.lobby.remaining);
+      assert.ok(chat(text).ok,text);
+      await step(.25);
+      const label=g.phase+' '+text;
+      assert.equal(requests.length,0,label);
+      assert.equal(lines.length,1,label);
+      assert.ok(lines[0].hasAudio,label);
+      assert.match(lines[0].text,/^阿榛同学，(?!阿榛同学)/,label);
+      assert.deepEqual(spoken,[[lines[0].speaker,lines[0].text]],label);
+      assert.equal(g.players.length,0,label);
+    }
+  }
+});
+
+test('本机点名按本条发送者区分，忙时不串名，切回闲聊不沿用观众昵称',async t=>{
+  const {g,io,step,n,spoken}=fixture(t,{mode:'local'});
+  const locate=name=>io.event({type:'chat',name,text:'找我'}).body;
+  assert.ok(locate('小满').ok);
+  assert.ok(locate('不插话').ok);
+  await step(3.5);
+  assert.equal(spoken.length,1);
+  assert.match(spoken[0][1],/^小满，未查到/);
+  assert.ok(locate('Momo🌈').ok);
+  await step(.25);
+  assert.match(n.frame().text,/^Momo🌈，/);
+  assert.match(spoken[1][1],/^莫莫，/);
+  await step(3);
+  assert.ok(locate('微信123456789').ok);
+  await step(3);
+  assert.match(spoken[2][1],/^这位朋友，/);
+  assert.doesNotMatch(JSON.stringify(spoken),/不插话|微信|123456789/);
+  await step(.5);
+  g.activities.beginDuet(g);
+  const {speaker,text}=g.activities.duet;
+  n.guide();await step(.25);
+  assert.deepEqual(spoken[3],[speaker,text]);
+  assert.ok(n.frame().duet);
+});
+
 test('真实面板格式仅新增聊天候选，首屏、重复扫描和断线恢复不重放',async t=>{
   const {g,io,requests,step}=fixture(t);
   const first=row('我捡到了一颗松果'),next=row('今天云朵像小羊');
@@ -199,7 +243,7 @@ test('超出本地词库的闲聊诚实回复，单句接口失败也不假装�
     assert.equal(spoken[0][1],lines[0].text);
     assert.match(lines[0].text,/没听懂|还不会答|没弄明白|拿不准/);
     const body=g.host.recent[0].text.split(' · ')[1];
-    assert.equal(lines[0].text,mode==='chat'?'阿榛同学，'+body:body);
+    assert.equal(lines[0].text,'阿榛同学，'+body);
     assert.doesNotMatch(g.host.recent[0].text,/风筝|转交|主持|教练/);
     assert.equal(g.host.notices.version,0);
   }

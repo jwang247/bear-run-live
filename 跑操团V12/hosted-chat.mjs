@@ -64,8 +64,16 @@ export function actionReceipt(game,cmd,result) {
   feedback(game,cmd,hint||'等下一轮再试哦','warn');
 }
 
-const liveNumbers=new Set(['time','count','lapCount','jumpCount']);
-const starting=room=>'小熊正在热身，'+Math.ceil(room.remaining)+'秒后开跑。';
+// Only speak text authored by the rules, never the clipped desk receipt
+// (which already contains a name) or the viewer's raw message.
+export function viewerReply(g,cmd,text,notify,{kind='chat',fact='viewerReply',short=false,spoken=text}={}){
+  feedback(g,cmd,text,kind);
+  if(!g.photo && speechText(spoken))notify({fact,roomAnswer:spoken,short},undefined,cmd.name);
+}
+
+// Use a snapshot for spoken counts. A live countdown can advance by several
+// seconds while synthesizing the name and the rest of the sentence.
+const starting=room=>'提问时还在热身，'+Math.ceil(room.remaining)+'秒后开跑。';
 
 function commands(g){
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'正在合影，发「我在」查下一场席位。';
@@ -116,11 +124,11 @@ function help(g,intent,uid) {
     case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'合影结束自动开始下一场。');
     case 'duration':return '热身'+WARMUP+'秒，跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
     case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
-    case 'count':return '本场'+count+'位观众入队，最多'+LIMIT+'人。';
+    case 'count':return '提问时有'+count+'位观众入队，最多'+LIMIT+'人。';
     case 'lapCount':return room?starting(room):photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
     case 'lapDuration':return '步速由弹幕票选，每圈用时会变。';
     case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
-    case 'jumpCount':return room?'起跑后统计跳跃次数。':'本场已跳'+g.jumpsThisRound+'次。';
+    case 'jumpCount':return room?'起跑后统计跳跃次数。':'提问时已跳'+g.jumpsThisRound+'次。';
     case 'weather':case 'sun':case 'snow':case 'rain':
       return room?'现在是'+skies[g.weather]+'，开跑后三人同选可换天气。':photo?'下一场开跑后可选天气。':'发「晴天」「下雨」或「下雪」，三人同选切换。';
     case 'jumpHelp':return photo?commands(g):'发「小熊跳一下」试试吧！';
@@ -147,8 +155,10 @@ function help(g,intent,uid) {
 export function answer(g,cmd,action,intent,notify){
   const {uid}=cmd,room=g.lobby;
   const reply=(text,kind='help',fact)=>{
-    feedback(g,cmd,text,kind);
-    if(fact && !g.photo && speechText(text))notify({fact,roomAnswer:text});
+    // Keep personal gift status at the desk. A request for a check is
+    // neither a gift confirmation nor a reason to repeat the transaction.
+    const spoken=fact==='missing'?'先别重复操作，请核对赠送记录。':text.replace('暂勿送礼','先别再送啦');
+    viewerReply(g,cmd,text,notify,{kind,fact,spoken});
     return {intent:action||intent};
   };
   switch(action){
@@ -179,7 +189,7 @@ export function answer(g,cmd,action,intent,notify){
       return reply(room?'给小熊递杯水，歇一歇吧！':g.ids.has(uid)?'接住！给你的小熊送杯水。':'给跑道上的小熊送杯水！','chat');
     }
     case 'lapsLeft':return reply(room?starting(room):g.photo?'本场已结束，正在合影。':
-      '按时间跑，提问时第'+(Math.floor(g.distance+1e-8)+1)+'圈，剩'+Math.ceil(ROUND-g.elapsed)+'秒。','help',room?'lapCount':null);
+      '按时间跑，提问时第'+(Math.floor(g.distance+1e-8)+1)+'圈，剩'+Math.ceil(ROUND-g.elapsed)+'秒。','help','lapCount');
     case 'startHelp':return reply(room?starting(room):g.photo?commands(g):'已经开跑啦，发「我在」查队。','help','time');
     case 'venueHelp':return reply('本场是'+venueFor(g.venue).name+'。','help','weather');
     case 'timeElapsed':return reply(room?starting(room):g.photo?'这场跑了'+ROUND+'秒，正在合影。':
@@ -207,11 +217,6 @@ export function answer(g,cmd,action,intent,notify){
   if(intent==='missing')g.host.attention('check');
   const text=help(g,intent,uid);
   if(!text)return {ignored:'unsupported_command'};
-  if(liveNumbers.has(intent) && !room && !g.photo)notify({fact:intent});
-  // Counts, timestamps and personal status may be stale when speech starts.
-  const stable=room && ['time','lapCount','jumpCount'].includes(intent);
-  const personal=['queue','missing','leader'].includes(intent) || (intent==='join' && (reservation(g,uid)||g.ids.has(uid)||g.elapsed>=ROUND-2));
-  const speak=stable || (!personal&&!liveNumbers.has(intent));
   const fact=['sun','rain','snow'].includes(intent)?'weather':intent;
-  return reply(text,'help',speak?fact:null);
+  return reply(text,'help',fact);
 }

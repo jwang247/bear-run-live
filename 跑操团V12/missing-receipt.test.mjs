@@ -21,7 +21,7 @@ const complaints=[
 test('已送礼的疑问优先核对队伍记录，不触发礼物、动作说明或单句聊天',()=>{
   for(const enabled of [false,true]){
     const calls=[];
-    const io=createInteractions(()=>1000,null,()=>calls.push('cue'),false,()=>calls.push('chat'));
+    const io=createInteractions(()=>1000,null,(cue,gift,name)=>calls.push({cue,gift,name}),false,()=>calls.push('chat'));
     const g=io.game;
     io.heartbeatUpdate({connected:true});
     g.host.open();
@@ -39,7 +39,13 @@ test('已送礼的疑问优先核对队伍记录，不触发礼物、动作说�
     }
     assert.deepEqual(reader.tick(rows,30),[]);
     assert.equal(g.host.notices.check,complaints.length);
-    assert.deepEqual(calls,[]);
+    assert.equal(calls.length,complaints.length);
+    for(const {cue,gift,name} of calls){
+      assert.equal(name,'小松');
+      assert.equal(gift,undefined);
+      assert.equal(cue.fact,'missing');
+      assert.equal(cue.roomAnswer,'先别重复操作，请核对赠送记录。');
+    }
     assert.equal(g.players.length+g.pending.length,0);
     assert.equal(io.summary().interaction.gifts,0);
   }

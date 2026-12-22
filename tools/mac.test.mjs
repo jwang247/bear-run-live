@@ -239,7 +239,7 @@ test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保�
   assert.ok(panel.event({type:'gift',name:'测试小熊',gift:'小心心',id:4}).body.ok);
   assert.equal((await status()).hearts.received,1);
   assert.deepEqual(requests,['布布今天我捡到一片枫叶']);
-  assert.deepEqual(clips,[['布布','像一只红色小熊掌！']]);
+  assert.deepEqual(clips,[['布布','测试小熊，像一只红色小熊掌！']]);
   assert.deepEqual(await (await choose('local')).json(),{ok:true,mode:'local'});
   assert.equal((await status()).commentary.mode,'local');
   assert.deepEqual(await (await choose('chat')).json(),{ok:true,mode:'chat'});

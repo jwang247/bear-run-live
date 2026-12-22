@@ -6,7 +6,7 @@ import {LobbyGame} from './lobby.mjs';
 import {nextTalk,talkKey} from './track-talk.mjs';
 import { JUMP_TEXT, cleanChatText, cleanNickname, skies } from './gameplay/game.mjs';
 import { chatCandidate, classify, hostedCommand, isConversationTopic, silentComment } from './intents.mjs';
-import {feedback,giftResult,actionReceipt,answer} from './hosted-chat.mjs';
+import {feedback,giftResult,actionReceipt,answer,viewerReply} from './hosted-chat.mjs';
 
 const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
 const fields = new Set(['type', 'name', 'text', 'gift', 'count', 'id', 'uid', 'comboId']);
@@ -142,10 +142,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if(special?.action==='play'||text==='一二'||text==='布布'){
       const message=game.activities.respond(game,special?.cheer?special.cheer+'加油':text);
       if(message){
-        feedback(game,command,message);
-        if(!game.photo&&!game.host.notices.unclear){
-          notify({fact:'freePlay',roomAnswer:message,short:true});
-        }
+        if(game.host.notices.unclear)feedback(game,command,message);
+        else viewerReply(game,command,message,notify,{fact:'freePlay',short:true});
         return success({intent:'play'});
       }
     }
@@ -164,7 +162,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       const reason=response.body.ignored;
       const receipt=reason==='already_voted'?'这轮已投过天气票':
         reason?'等下一场开跑再选天气':ballot[intent]?skies[intent]+'已有'+ballot[intent]+'票，三票切换':'已切换为'+skies[intent];
-      feedback(game,command,receipt,reason?'warn':'chat');
+      // The deciding vote already triggered one collective weather line.
+      if(!reason && ballot[intent])viewerReply(game,command,receipt,notify,
+        {fact:'weather',spoken:'已记下你的'+skies[intent]+'票啦！'});
+      else feedback(game,command,receipt,reason?'warn':'chat');
       return response;
     }
     let conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
@@ -307,7 +308,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       feedback(game,command,giftResult(game,command,returning),'gift');
       if(game.host.gifts)game.coach.react(action==='小心心'?'heart':['墨镜','闪耀星辰'].includes(action)?'cheer':'gift');
     }else if(command.text===JUMP_TEXT){
-      feedback(game,command,value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！');
+      const line=value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！';
+      viewerReply(game,command,line,notify,{short:true});
     }
     const effect=conversation && command.type==='gift' && giftRule(command.gift);
     if(conversation && command.type==='gift' && !effect){
