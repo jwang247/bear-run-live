@@ -33,11 +33,11 @@ function setup(t,{key='beach',reply,render,mode='local'}={}){
     async line(){await settle();return narrator.frame();},
   };
 }
-test('Four original sets of local scene, weather and chat lines are distinct, short and safe',()=>{
+test('Four sets of scene and chat lines stay distinct and omit the retired weather ballot',()=>{
   const seen=new Set();
   for(const {key,name} of venues){
     assert.ok(venuePrompt(key).includes(name));
-    for(const topic of ['scene','skySun','skyRain','skySnow','frontRow','backRow','music','relax','running','greet']){
+    for(const topic of ['scene','frontRow','backRow','music','relax','running','greet']){
       const lines=venueOptions(key,topic,'end');
       assert.ok(lines.length>=(topic==='scene'?9:1),key+' '+topic);
       for(const s of lines){
@@ -52,7 +52,10 @@ test('Four original sets of local scene, weather and chat lines are distinct, sh
     }
   }
   assert.deepEqual(venueOptions('constructor','scene'),[]);
-  assert.ok(venueOptions('xmas','skySun').every(s=>!/太阳|阳光/.test(s)));
+  for(const topic of ['skySun','skyRain','skySnow']){
+    assert.equal(Object.hasOwn(topics,topic),false);
+    for(const {key} of venues)assert.deepEqual(venueOptions(key,topic),[]);
+  }
 });
 test('Every course stays silent through idle time, even after reconnect or a late start',async t=>{
   for(const {key} of venues){
@@ -118,7 +121,8 @@ test('Run answers retain all locally grounded gift rules and avoid stale race-on
     assert.equal(line?.kind,'local',fact);assert.ok(speechText(line.text),line.text);
     if(fact==='duration')assert.match(line.text,/3分钟.*8秒.*起跑线/);
     if(fact==='like')assert.match(line.text,/点赞/);
-    assert.doesNotMatch(line.text,/客厅|两千赞|点赞达标/);
+    assert.doesNotMatch(line.text,/客厅|两千赞|点赞达标|三人同选|三票|天气票/);
+    if(fact==='weather')assert.match(line.text,/本场是晴天/);
     if(fact==='napHelp'||fact==='haltHelp')assert.doesNotMatch(line.text,/教练|四秒|叫醒/);
     if(fact==='lapTotal'||fact==='lapDuration')assert.doesNotMatch(line.text,/停|立正/);
   }

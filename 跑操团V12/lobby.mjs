@@ -29,7 +29,6 @@ export class LobbyGame extends Game {
     this.activities.reset();
     this.venue=nextVenue(this.venue,this.random);
     this.trackShape=this.random()<.5?'oval':'square';
-    this.weatherMode='auto';
     this.updateSky();
     this.lobby={time:0,hop:null,remaining:WARMUP};
     this.feed=[];
@@ -40,7 +39,6 @@ export class LobbyGame extends Game {
     return {phase:this.phase,round:this.round,trackOnly:true,venue:this.venue,trackShape:this.trackShape};
   }
   updateSky(){
-    if(this.weatherMode!=='auto')return super.updateSky();
     this.weather=venueFor(this.venue).sky;
   }
   event(value){
@@ -54,7 +52,6 @@ export class LobbyGame extends Game {
   }
   #start(){
     this.host.resetDisplay();
-    this.weatherMode='auto';
     this.updateSky();
     this.lobby=null;
     this.feed=[];

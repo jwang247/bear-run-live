@@ -4,7 +4,7 @@
 import {releaseId} from './release.mjs';
 import {outputTimeoutMs} from './smooth-clock.mjs';
 const origin='http://127.0.0.1:8799';
-const counters=['count','total','waiting','hearts','glasses','room','reader','votes',
+const counters=['count','total','waiting','hearts','glasses','room','reader',
   'commentary','lastAction','allowChatJoin','carryPlayers'];
 const flags=(value,...keys)=>keys.every(key=>typeof value?.[key]==='boolean');
 const validStage=s=>s?.app==='yierbubu-message-stage' && s.release===releaseId && s.preview===false && !s.mirror &&

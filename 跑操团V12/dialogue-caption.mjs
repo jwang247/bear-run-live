@@ -1,5 +1,4 @@
-// While speaking, use the space between the lap and percent labels.
-// The moving paw and progress bar return as soon as the line is over.
+// Shared caption pagination and labels. The track HUD handles warm-up and race.
 const palettes = {
   '一二': { ink: '#932c4a', tint: '#ffe1e8', rim: '#ce5465' },
   '布布': { ink: '#7a3d17', tint: '#ffedb6', rim: '#b5652c' },
@@ -43,10 +42,10 @@ export function captionLabel(caption) {
   return '';
 }
 
-export function drawDialogue(ctx, caption) {
+export function drawPhotoCaption(ctx, caption) {
   if (!caption || !Object.hasOwn(palettes, caption.speaker) ||
       typeof caption.text !== 'string' || !caption.text.trim()) return;
-  const { speaker, text, photo } = caption;
+  const { speaker, text } = caption;
   const label = captionLabel(caption);
   const { ink, tint, rim } = palettes[speaker];
   const p = Number.isFinite(caption.progress) ? clamp(caption.progress) : .5;
@@ -54,28 +53,22 @@ export function drawDialogue(ctx, caption) {
   if (!opacity) return;
 
   ctx.save();
-  // Match the scoreboard and the portrait, independent of the canvas CSS size.
-  if(photo)ctx.setTransform(1.52,0,0,1.52,129.6,232);
-  else ctx.setTransform(1.45,0,0,1.45,106,257);
-  if (!photo) {
-    ctx.fillStyle = '#fffaf0';
-    ctx.fillRect(99, 89, 352, 35);
-  }
+  // Match the photo's camera, independent of the canvas CSS size.
+  ctx.setTransform(1.52,0,0,1.52,129.6,232);
   ctx.globalAlpha *= opacity;
-  const size = photo ? 22 : 20;
-  ctx.font = '800 ' + size + 'px' + font;
+  ctx.font = '800 22px' + font;
   // A single readable line, with no typewriter effect or clipped punctuation.
-  const lineWidth = label ? 248 : Math.min(photo ? 356 : 263, Math.max(136, Math.ceil(ctx.measureText(text).width)));
+  const lineWidth = label ? 248 : Math.min(356, Math.max(136, Math.ceil(ctx.measureText(text).width)));
   const tagWidth = label ? 78 : 64;
-  const width = lineWidth + tagWidth + 18, x = ((photo ? 540 : 550) - width) / 2;
-  const y = photo ? 749 : 89, height = photo ? 42 : 34;
+  const width = lineWidth + tagWidth + 18, x = (540 - width) / 2;
+  const y = 749, height = 42;
   const center = y + height / 2;
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, height/2);
   ctx.fillStyle = '#fffdf4';
   ctx.shadowColor = '#55371355';
-  ctx.shadowBlur = photo ? 6 : 0;
-  ctx.shadowOffsetY = photo ? 3 : 0;
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 3;
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.lineWidth = 1.75;

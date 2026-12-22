@@ -1,6 +1,7 @@
 const pace={slow:.76,normal:1,fast:1.24};
 export const POLL_AT=60, POLL_FOR=15;
 const wishes={slow:'慢走',normal:'常速',fast:'加速'};
+const maxPendingReceipts=3;
 const no=reason=>({ok:false,reason});
 
 // One automatic session per game. Reconnecting alone cannot resume it.
@@ -48,8 +49,25 @@ export class HostSession {
     this.notices[key]+=count;
     this.notices.version++;
   }
+  get pollSeconds(){
+    return this.poll?Math.ceil(POLL_AT+POLL_FOR-this.game.elapsed-1e-8):0;
+  }
+  get pollClosed(){
+    // A pause clears an open ballot. It doesn't reopen on resume.
+    return !this.poll && !this.game.lobby && this.game.elapsed>=POLL_AT-1e-8;
+  }
+  paceReply(currentOnly=false){
+    const {lobby,photo,elapsed}=this.game;
+    if(lobby)return '热身中，开跑'+POLL_AT+'秒后投步速，持续'+POLL_FOR+'秒。';
+    if(photo)return '本场跑完啦，下场开跑'+POLL_AT+'秒后投步速。';
+    const speed=wishes[this.pace];
+    if(currentOnly)return '现在的步速是'+speed+'。';
+    if(this.poll)return '提问时投票还剩'+this.pollSeconds+'秒，结束后确定步速。';
+    if(this.pollClosed)return '本场投票已结束，现在是'+speed+'，下场再投吧！';
+    return '提问时离步速投票还有'+Math.ceil(POLL_AT-elapsed)+'秒。';
+  }
   vote(uid,key){
-    if(!this.ready||!this.poll||!Object.hasOwn(pace,key))return '每场开跑一分钟后投票。';
+    if(!this.ready||!this.poll||!Object.hasOwn(pace,key))return this.paceReply();
     const {byViewer,result}=this.poll;
     const previous=byViewer.get(uid);
     if(previous===key)return '已选'+wishes[key]+'，可以改票。';
@@ -116,7 +134,10 @@ export class HostSession {
     if(this.recent.length>60)this.recent.pop();
     if(kind==='coach'){
       if(!this.current || this.current.kind==='coach')this.show(item);
-      else this.queue=[item,...this.queue.filter(q=>q.kind!=='coach')];
+      else {
+        this.queue=[item,...this.queue.filter(q=>q.kind!=='coach')];
+        if(this.queue.length>maxPendingReceipts)this.#groupReceipts();
+      }
       return;
     }
     if(kind==='vote'&&this.current?.kind==='vote'&&!this.queue.length){
@@ -125,12 +146,14 @@ export class HostSession {
     }
     if(!this.current){this.show(item);return;}
     this.queue.push(item);
-    // During a burst alternate a current result with a truthful batch count.
-    // Count receipts, never infer a number of people or accepted transactions.
-    if(!this.batch && this.queue.length<=3)return;
+    if(this.batch || this.queue.length>maxPendingReceipts)this.#groupReceipts();
+  }
+  // Keep a pace decision at the front, even when it arrives at a full
+  // queue. Count only receipts, never people or accepted transactions.
+  #groupReceipts(){
     const group=this.batch??={count:0,gift:0,join:0};
     const coach=this.queue.find(q=>q.kind==='coach');
-    const lead=this.queue.findLast(q=>q.kind==='gift'||q.kind==='join')??item;
+    const lead=this.queue.findLast(q=>q.kind==='gift'||q.kind==='join')??this.queue.at(-1);
     for(const q of this.queue){
       if(q===lead||q===coach)continue;
       group.count++;
@@ -158,7 +181,7 @@ export class HostSession {
   snapshot(){
     const {ready,gifts,pace,reason,current}=this;
     const poll=this.poll?{...this.poll.result}:null;
-    return {ready,pollSeconds:poll?Math.ceil(POLL_AT+POLL_FOR-this.game.elapsed-1e-8):0,gifts:ready && gifts,reviewGifts:this.notices.unclear>0,
+    return {ready,pollSeconds:this.pollSeconds,gifts:ready && gifts,reviewGifts:this.notices.unclear>0,
       guide:this.game.activities.enabled,pace,poll,paceFactor:this.game.paceFactor??1,reason,feedback:current};
   }
 }

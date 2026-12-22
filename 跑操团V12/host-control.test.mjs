@@ -309,6 +309,28 @@ test('零票不编造观众选择，自动结算不清除礼物回执',t=>{
   assert.equal(g.players.length,0);
 });
 
+test('步速结果插入已满的三条回执时，优先展示结算，合并计数不包含结算本身',t=>{
+  for(const hasGift of [false,true]){
+    const {g}=connected(t);
+    g.tick(WARMUP);g.tick(74.9);
+    g.host.say('正在展示');
+    g.host.say('第一条');
+    g.host.say('第二条',{kind:hasGift?'gift':'chat'});
+    g.host.say('第三条');
+    assert.equal(g.host.queue.length,3);
+    g.tick(.1);
+    assert.equal(g.host.current.text,'正在展示');
+    assert.equal(g.host.queue.length,2);
+    assert.equal(g.host.queue[0].kind,'coach');
+    assert.equal(g.host.queue[1].text,hasGift?'第二条':'第三条');
+    assert.deepEqual(g.host.batch,{count:2,gift:0,join:0});
+    g.tick(4);assert.equal(g.host.current.decision.total,0);
+    g.tick(4);assert.match(g.host.current.text,/合并 2 条回执/);
+    g.tick(4);assert.equal(g.host.current.text,hasGift?'第二条':'第三条');
+    assert.equal(g.host.queue.length,0);
+  }
+});
+
 test('开跑满一分钟自动投票，观众可改票，十五秒后生效并精确计算跨界距离',t=>{
   const {g,command,chat}=connected(t);
   g.tick(WARMUP);g.tick(59.75);

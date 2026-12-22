@@ -48,7 +48,7 @@ function fixture(){
 }
 
 test('独立试玩、正式启动、镜像使用不同端口和互斥的数据来源',()=>{
-  assert.equal(releaseId,'interaction-20261222-15.0');
+  assert.equal(releaseId,'interaction-20261222-15.3');
   assert.deepEqual(launchMode([]),{port:8799,mirror:false,preview:false,localPanel:true});
   assert.deepEqual(launchMode(['--mirror']),{port:8810,mirror:true,preview:false,localPanel:false});
   for(const args of [['--preview'],['--preview','--open']])
@@ -88,8 +88,15 @@ test('镜像只读同步原场次和当前配音，媒体状态属于新编码�
     assert.equal(clip.status,200);assert.deepEqual(Buffer.from(await clip.arrayBuffer()),f.audio);
     const forged=await get('/commentary.wav?seq=123%26extra');
     assert.equal(forged.status,404);
-    const asset=await get('/phone-stage.mjs');
-    assert.equal(asset.status,200);await asset.text();
+    const page=await (await get('/')).text();
+    assert.ok(page.includes('跑操团 · V'+releaseId.split('-').at(-1)));
+    assert.doesNotMatch(page,/弹幕换天气|data-room="(?:sun|rain|snowfall)"/);
+    for(const path of ['/phone-stage.mjs','/team-camera.mjs','/track-hud.mjs']){
+      const asset=await get(path);
+      assert.equal(asset.status,200,path);
+      assert.match(asset.headers.get('content-type'),/^text\/javascript/);
+      await asset.text();
+    }
     for(const url of ['/event','/source','/room','/scene']){
       const response=await fetch(uri+url,{method:'POST',headers:{origin:uri},body:'{}'});
       assert.equal(response.status,403);

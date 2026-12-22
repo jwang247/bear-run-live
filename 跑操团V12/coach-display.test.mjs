@@ -2,8 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {coachDesk} from './gameplay/coach.mjs';
 import {coachTiming} from './gameplay/coach-cues.mjs';
-import {phone,phoneCrop} from './gameplay/phone-stage.mjs';
-import {track} from './gameplay/field.mjs';
+import {pawWindow,phoneCrop} from './gameplay/phone-stage.mjs';
+import {teamFrame} from './gameplay/team-camera.mjs';
+import {liveNotice} from './gameplay/paint.mjs';
+import {menu} from './gameplay/track-hud.mjs';
 import {WARMUP} from './gameplay/game.mjs';
 
 const base={source:{connected:true},host:{ready:true},now:12};
@@ -40,43 +42,39 @@ function frame(calls){
   assert.fail('缺少卡片外框');
 }
 
-test('两种跑道的无字熊爪窗与天气、步速卡对齐，长屏不裁切，无主持和陪跑标签',async t=>{
+test('热身、开跑、投票时无字熊爪窗固定在左下，右下礼物板保持完整且不挡跟拍区',t=>{
   globalThis.Path2D=class {};
-  globalThis.Image=class {};
-  t.after(()=>{delete globalThis.Path2D;delete globalThis.Image;});
-  const {forecast,liveNotice}=await import('./gameplay/paint.mjs');
+  t.after(()=>delete globalThis.Path2D);
   const draw=coachDesk();
   let previous;
   for(const trackShape of ['oval','square']){
-    const state={...base,trackShape};
-    const calls=capture(draw,state),desk=frame(calls);
-    assert.ok(calls.some(([op])=>op==='clip'));
-    assert.ok(calls.every(([op])=>op!=='fillText' && op!=='strokeText'));
+    const state={...base,trackShape,players:[]};
     const mast=capture(liveNotice,state);
     assert.ok(!mast.some(([op,label])=>op==='fillText' && /AI\s*(自动主持|辅助解说)/.test(label)));
     assert.ok(!mast.some(([op,label])=>op==='fillText' && label==='系统陪跑'));
     const status=mast.find(([op,label])=>op==='fillText' && label==='弹幕互动');
     assert.ok(status);
     const [,,x,y,width]=status;
-    let top=Infinity,bottom=0;
-    for(let i=0;i<1000;i++){
-      const edge=track(i/1000,0,-.5,trackShape);
-      const screenY=phone.y+phone.scale*edge.y;
-      top=Math.min(top,screenY);
-      bottom=Math.max(bottom,screenY);
-    }
-    assert.ok(y>0 && y<top);
-    for(const poll of [null,{slow:1234,normal:2000,fast:1766}]){
-      const ballot=frame(capture(forecast,{...state,host:{...state.host,poll}}));
-      assert.equal(ballot.top,desk.top);
-      assert.equal(ballot.bottom,desk.bottom);
-      assert.ok(desk.left-ballot.right>=10);
-      assert.ok(desk.top>bottom && desk.bottom<900);
-      if(previous)assert.deepEqual({desk,ballot},previous);
-      previous={desk,ballot};
+    assert.ok(y>0 && y<teamFrame.top);
+    for(const [lobby,poll] of [[{time:4,remaining:26},null],[null,null],[null,{slow:1234,normal:2000,fast:1766}]]){
+      const s={...state,lobby,host:{...state.host,gifts:true,poll}};
+      const calls=capture(draw,s),desk=frame(calls);
+      assert.ok(calls.some(([op])=>op==='clip'));
+      assert.ok(calls.every(([op])=>op!=='fillText' && op!=='strokeText'));
+      assert.deepEqual(desk,{left:pawWindow.deskX,right:pawWindow.deskX+pawWindow.deskWidth,
+        top:pawWindow.y,bottom:pawWindow.y+pawWindow.height});
+      const hud=capture(menu,s),board=frame(hud);
+      assert.ok(hud.some(([op,label])=>op==='fillText' && label==='小心心'));
+      assert.equal(hud.some(([op,label])=>op==='fillText' && label==='弹幕投步速'),!!poll);
+      assert.ok(desk.right<270 && board.left>270);
+      assert.ok(board.top>teamFrame.bottom && board.bottom<=880);
+      assert.ok(board.top>=650 && desk.top>=780);
+      assert.equal(desk.bottom,853);
+      if(previous)assert.deepEqual({desk,board},previous);
+      previous={desk,board};
       for(const [a,b] of [[9,16],[1206,2622],[9,20]]){
         const crop=phoneCrop(a,b);
-        assert.ok(ballot.left>=crop.left && desk.right<=crop.right);
+        assert.ok(desk.left>=crop.left && board.right<=crop.right);
         assert.ok(x-width/2>=crop.left && x+width/2<=crop.right);
       }
     }

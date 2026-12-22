@@ -114,6 +114,9 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         assert.equal((await fetch(origin+'/stage.flv')).status,403);
         assert.equal((await cmd('start')).status,409);
         assert.equal((await cmd('signup')).status,409);
+        assert.equal((await cmd('sameQuestion')).status,200);
+        assert.equal(stage.interactions.summary().interaction.comments,3);
+        assert.equal(stage.interactions.game.players.length,0);
         for(const k of ['heart','jump','hello','heart'])assert.equal((await cmd(k)).status,200);
         assert.equal(stage.interactions.game.players.length,2);
         assert.equal(stage.interactions.game.lobby.time,0);
@@ -122,6 +125,7 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         stage.interactions.game.tick(stage.interactions.game.lobby.remaining);
         assert.equal(stage.interactions.game.phase,'race');
         assert.equal((await cmd('photo','race')).status,200);
+        assert.equal((await cmd('sameQuestion','photo')).status,409);
         stage.interactions.game.tick(8);
         assert.equal(stage.interactions.game.lobby.activity,undefined);
         assert.equal((await cmd('like','lobby',2)).status,409);
@@ -130,7 +134,7 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         assert.equal(stage.interactions.game.players.length,1);
       }else{
         stage.interactions.heartbeatUpdate({connected:true});
-        for(const k of ['signup','hello','heart','jump','call','start','photo','like','total'])assert.equal((await cmd(k)).status,409);
+        for(const k of ['signup','hello','heart','jump','call','start','photo','like','total','sameQuestion'])assert.equal((await cmd(k)).status,409);
         assert.equal(stage.interactions.game.players.length,0);
       }
       for(const url of ['/','/host-display.mjs','/venues.mjs','/paint.mjs','/sound.mjs','/gifts/heart.svg']){

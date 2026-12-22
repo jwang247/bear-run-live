@@ -275,6 +275,7 @@ test('问路和报名只答入队规则，同一人连送按新增数记账且�
   const send=item=>room.event({name:'松果',uid:'a',...item}).body;
   const next=async()=>{now+=2000;n.tick();await settle();return n.frame()?.text};
   assert.ok(send({type:'chat',text:'怎么加入',id:'q'}).ok);
+  now+=900;n.tick();
   await settle();
   assert.match(n.frame().text,/弹幕不能入队/);
   assert.ok(send({type:'chat',text:'报名',id:'a'}).ok);

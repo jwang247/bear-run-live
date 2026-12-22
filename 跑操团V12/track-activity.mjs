@@ -1,6 +1,7 @@
 import {ROUND} from './gameplay/game.mjs';
 import {lifeDuets} from './duet-life.mjs';
 import {placeDuets} from './duet-places.mjs';
+import {trackDuets,trackEvent} from './duet-live.mjs';
 
 // This is game state, not a source of audience events. Never infer attendance
 // from the roster or manufacture a receipt, a vote or a gift.
@@ -14,22 +15,36 @@ const manual=g=>available(g)&&!g.host.poll;
 const clues=Object.entries(marks).flatMap(([mark,label])=>
   ['谁旁边有'+label+'？',label+'跟着谁？','找找看，谁带着'+label+'？','谁把'+label+'带上场啦？']
     .map(title=>({mark,title})));
-function turn(script,index){
+function turn(topic,index){
+  const {script}=topic;
   const speaker=index%2 ? script[0] : (script[0]==='一二'?'布布':'一二');
-  return {script,index,speaker,text:script[index],offered:false,published:false};
+  return {topic,script,index,speaker,text:script[index],offered:false,published:false};
 }
+const key=script=>script[1].replace(/[0-9]+/gu,'#');
 
 export class TrackActivity {
   constructor(random=Math.random){
     this.random=random;
     this.enabled=true;
     this.history=new Set();
+    this.mix=[];
     this.remainingClues=[];
     this.reset();
   }
   reset(){
     this.active=null;
+    this.highlight=null;
+    this.awaitingVote=false;
     this.resetDuet();
+  }
+  // Keep only the latest confirmed moment, without a name or any chat text.
+  record(g,kind){
+    if(this.enabled&&available(g))this.highlight=trackEvent(g,kind);
+  }
+  isCurrent(g,part){
+    const {topic}=part;
+    return part===this.duet && this.enabled && available(g) && !g.host.poll?.byViewer.size &&
+      g.round===topic.round && g.phase===topic.phase && (!topic.valid||topic.valid(g,part.index>1));
   }
   // Only unspoken turns are cancelled. A manual puzzle has its own lifetime.
   resetDuet(){
@@ -49,22 +64,49 @@ export class TrackActivity {
     return this.active;
   }
   beginDuet(g){
-    const pool=[...lifeDuets,...(placeDuets[g.venue]??[]),...placeDuets[g.lobby?'warm':'race']];
-    const fresh=pool.filter(script=>!this.history.has(script));
-    // Retain recency across changes of venue, warm-ups and races. Once every
-    // eligible conversation has played, reuse the least recently heard one.
-    const script=fresh.length?choose(fresh,this.random):[...this.history].find(item=>pool.includes(item));
-    this.history.delete(script);
-    this.history.add(script);
-    this.duet=turn(script,1);
+    if(!this.enabled||!available(g)||g.host.poll?.byViewer.size)return;
+    if(!this.mix.length)this.mix=['life','track','event','track','event','life','track','event','track','track'];
+    const moment=this.highlight;
+    this.highlight=null;
+    const possible=moment?.valid(g)?moment.scripts:[];
+    // Prefer a fresh event while it is still timely. Any unused event
+    // slot becomes a track conversation, never a made-up audience action.
+    const next=possible.length&&this.lastKind!=='event'?this.mix.indexOf('event'):-1;
+    let index=next>=0?next:Math.floor(this.random()*this.mix.length);
+    if(this.lastKind==='event'&&this.mix[index]==='event'&&this.mix.includes('track'))index=this.mix.indexOf('track');
+    let [kind]=this.mix.splice(index,1);
+    const recent=[...this.history].slice(-4);
+    const events=possible.filter(script=>!recent.includes(key(script)));
+    if(kind==='event'&&!events.length)kind='track';
+    const pool=kind==='event'?events.map(script=>({script,valid:moment.valid})):
+      kind==='life'?[...lifeDuets,...(placeDuets[g.venue]??[])].map(script=>({script})):trackDuets(g);
+    const fresh=pool.filter(({script})=>!this.history.has(key(script)));
+    let item;
+    if(fresh.length)item=choose(fresh,this.random);
+    else for(const k of this.history){
+      item=pool.find(({script})=>key(script)===k);
+      if(item)break;
+    }
+    const id=key(item.script);
+    this.history.delete(id);
+    this.history.add(id);
+    this.lastKind=kind;
+    this.duet=turn({...item,kind,round:g.round,phase:g.phase},1);
   }
   advance(g,dt,quiet){
     // Showing a vote alone need not silence the bears. A real vote
     // reserves the rest of the poll for audience interaction.
     if(!available(g)||g.host.poll?.byViewer.size){
-      if(this.active||this.duet||this.since)this.reset();
+      if(this.active||this.duet||this.since||this.highlight)this.reset();
+      this.awaitingVote=available(g)&&!!g.host.poll?.byViewer.size;
       return;
     }
+    if(this.awaitingVote){
+      this.awaitingVote=false;
+      if(g.host.recent[0]?.decision?.total)this.record(g,'vote');
+    }
+    if(this.highlight&&!this.highlight.valid(g))this.highlight=null;
+    if(this.duet&&!this.isCurrent(g,this.duet))this.resetDuet();
     const a=this.active;
     if(a){
       a.age+=dt;
@@ -83,7 +125,7 @@ export class TrackActivity {
       if(!prior.offered)return;
       // Only the previous line actually making it on air allows the reply.
       if(prior.published && prior.index+1<prior.script.length){
-        this.duet=turn(prior.script,prior.index+1);
+        this.duet=turn(prior.topic,prior.index+1);
       }else{
         this.duet=null;
         this.since=0;
@@ -92,7 +134,10 @@ export class TrackActivity {
       return;
     }
     this.since+=dt;
-    if(this.since>=this.delay && left(g)>=17)this.beginDuet(g);
+    // Once the direct response has finished, a fresh action is a more
+    // natural cue than another full idle interval.
+    const delay=this.highlight&&this.lastKind!=='event'&&(!this.mix.length||this.mix.includes('event'))?1.5:this.delay;
+    if(this.since>=delay && left(g)>=17)this.beginDuet(g);
   }
   // Return only prewritten text; a viewer never supplies a speech prompt.
   respond(g,text){
@@ -105,6 +150,7 @@ export class TrackActivity {
     if(!manual(g)||left(g)<3)return '稍后再来玩吧！';
     if(cheer){
       const name=cheer[1],title=name+'收到加油啦！';
+      this.record(g,name==='一二'?'cheerYi':'cheerBu');
       // A cheer is acknowledged, but cannot move another viewer's clue.
       if(a?.kind==='seek'&&!a.reveal)return title;
       this.active={kind:'cheer',title,hint:'爱心应援',mark:'heart',target:bears[name],duration:4,age:0};
@@ -116,6 +162,7 @@ export class TrackActivity {
       return round.title+round.hint;
     }
     const found=a.target===bears[text];
+    if(found&&!a.reveal)this.record(g,'found');
     const title=marks[a.mark]+'在'+names(a.target)+'身边！';
     if(!a.reveal)this.active={...a,reveal:true,age:0,duration:4,title,hint:'下一题再见！'};
     return (found?'找到了！':'看另一只，')+title;

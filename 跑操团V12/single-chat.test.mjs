@@ -114,7 +114,8 @@ test('热身和跑操的个人问答、游戏动作与报数都先点名，一�
       const {g,chat,step,spoken,lines,requests}=fixture(t);
       if(race)g.tick(g.lobby.remaining);
       assert.ok(chat(text).ok,text);
-      await step(.25);
+      // Shared rules allow a short window for other viewers to ask too.
+      await step(text==='怎么加入'?1:.25);
       const label=g.phase+' '+text;
       assert.equal(requests.length,0,label);
       assert.equal(lines.length,1,label);
@@ -149,6 +150,85 @@ test('本机点名按本条发送者区分，忙时不串名，切回闲聊不�
   n.guide();await step(.25);
   assert.deepEqual(spoken[3],[speaker,text]);
   assert.ok(n.frame().duet);
+});
+
+test('点名和查队口语只用发言人的公开昵称，感叹号口令照常触发',async t=>{
+  const {io,g,spoken,requests,step}=fixture(t);
+  g.tick(g.lobby.remaining);
+  const check=async(text,action,pattern)=>{
+    const before=spoken.length;
+    const event=parseRow(row(text),options);
+    assert.ok(event,text);
+    const result=io.event(event).body;
+    if(action)assert.equal(result.intent,action,text);
+    else assert.equal(result.action.action,'小熊跳一下');
+    await step(.25);
+    assert.equal(spoken.length,before+1,text);
+    assert.match(spoken.at(-1)[1],pattern,text);
+    await step(7);
+  };
+  for(const text of ['我叫什么名字？','布布，可以念一下我的ID吗','你能念我的名字吗','求点名','帮我念一下ID']){
+    await check(text,'callName',/^阿榛同学，点到你/);
+  }
+  for(const text of ['找我！','布布找我呀','我是哪个小熊']){
+    await check(text,'locate',/^阿榛同学，未查到/);
+  }
+  await check('小熊跳一下！',null,/^阿榛同学，小熊跳起来/);
+  assert.equal(spoken.length,9);
+  assert.equal(g.players.length,0);
+  assert.equal(requests.length,0);
+  for(const text of ['请念小李的名字','点名@晴天','我叫小荷','念我的账号','念我的ID123456789']){
+    assert.notEqual(hostedCommand(text)?.action,'callName',text);
+  }
+});
+
+test('未能口播的招呼不进入冷却，不同来源的同名观众可先后查队',async t=>{
+  const {io,chat,step,spoken}=fixture(t);
+  const ask=(uid,text)=>io.event({type:'chat',uid,name:'小满',text});
+  chat('我在');
+  ask('first','你好');
+  await step(3.25);
+  assert.equal(spoken.length,1);
+  ask('first','你好');
+  await step(3.25);
+  assert.match(spoken[1][1],/^小满，/);
+  ask('first','你好');
+  assert.equal(spoken.length,2);
+  ask('first','找我');
+  await step(3.25);
+  ask('second','找我');
+  await step(3.25);
+  assert.equal(spoken.length,4);
+  assert.ok(spoken.slice(2).every(([,line])=>line.startsWith('小满，未查到')));
+});
+
+test('天气只回答当前场地，步速票才会生效，提问与改票仍只点名一次',async t=>{
+  const {io,g,step,spoken,requests}=fixture(t);
+  g.tick(g.lobby.remaining);
+  async function ask(name,text,match){
+    const before=spoken.length;
+    const event=parseRow({area:'chat',structured:true,parts:[name,'：',text]},options);
+    assert.ok(event,text);
+    io.event(event);
+    await step(3.25);
+    assert.equal(spoken.length,before+1);
+    const line=spoken.at(-1)[1];
+    assert.ok(line.startsWith(name+'，'),line);
+    assert.match(line,match);
+  }
+  const sky=g.weather;
+  await ask('小花','下雪还差几票？',/天气跟着场地走/);
+  assert.equal(g.weather,sky);
+  g.tick(60-g.elapsed);
+  await ask('小花','慢走',/已选慢走/);
+  await ask('小雨','下雨',/天气跟着场地走/);
+  await ask('小花','加速',/改投加速/);
+  await ask('小秋','投票结果是什么',/投票还剩/);
+  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:1});
+  await step(2);
+  assert.equal(g.host.pace,'fast');
+  assert.equal(g.weather,sky);
+  assert.equal(requests.length,0);
 });
 
 test('真实面板格式仅新增聊天候选，首屏、重复扫描和断线恢复不重放',async t=>{

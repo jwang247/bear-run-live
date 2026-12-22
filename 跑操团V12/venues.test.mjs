@@ -15,7 +15,6 @@ const courses=[
   ['beach','海边','海边操场','sun'],
   ['snow','雪地','雪地操场','snow'],
 ];
-const clearSkyVotes={sun:0,rain:0,snow:0};
 function boot(){
   let seq=0;
   const api=createInteractions(()=>0,null,undefined,true);
@@ -35,14 +34,14 @@ function boot(){
 
 for(const [key,short,name,sky] of courses){
   test(name+' · 场地名只查规则，不改场地或生成投票',()=>{
-    const {g,chat,api}=boot();
+    const {g,chat}=boot();
     const original=g.venue;
     assert.equal(venueFor(key).sky,sky);
     for(const label of [short,name,'投给'+short]){
       chat('甲',label);
       assert.equal(g.venue,original);
       assert.equal(g.roomInfo().venueVotes,undefined);
-      assert.deepEqual(api.votes(),clearSkyVotes);
+      assert.equal(g.weather,venueFor(original).sky);
     }
     assert.equal(g.players.length,0);
     g.tick(WARMUP-1);
@@ -68,43 +67,35 @@ test('首次四等分，之后排除上次场地并三等分，边界只取一�
   }
 });
 
-test('天气票和选场互不串用，三人同选后清票，断线与合影均重置',()=>{
+test('天气随场地，旧天气词不会切换、累计票数或干扰步速票，合影与下轮均无天气战报',()=>{
   const {g,api,chat}=boot();
-  assert.equal(chat('甲','下雪').intent,'snow');
-  assert.deepEqual(api.votes(),clearSkyVotes);
   const sky=venueFor(g.venue).sky;
+  assert.equal(chat('甲','下雪').intent,'weather');
+  assert.equal(g.weather,sky);
   chat('甲','雪地');
   g.tick(g.lobby.remaining);
-  assert.equal(g.weather,sky);
-  assert.equal(chat('甲','下雨').intent,'rain');
-  assert.equal(chat('甲','晴天').ignored,'already_voted');
-  chat('丙','晴天');
-  chat('乙','下雨');
-  assert.deepEqual(api.votes(),{sun:1,rain:2,snow:0});
-  assert.equal(g.weather,sky);
-  chat('丁','下雨');
-  assert.equal(g.weather,'rain');
-  assert.equal(g.weatherPicks,1);
-  assert.deepEqual(api.votes(),clearSkyVotes);
-  chat('甲','晴天');
+  assert.equal(g.dispatch({type:'weather',value:'rain'}).ok,false);
+  g.tick(60);
+  chat('甲','慢走');
+  for(const word of ['下雨','下雪','晴天']){
+    for(const who of ['甲','乙','丙'])assert.equal(chat(who,word).intent,'weather');
+    assert.equal(g.weather,sky);
+    assert.deepEqual(g.snapshot().host.poll,{slow:1,normal:0,fast:0});
+  }
+  assert.doesNotMatch(JSON.stringify(g.host.recent),/三人|三票|已切换|天气票/);
   api.heartbeatUpdate({connected:false});
-  assert.deepEqual(api.votes(),clearSkyVotes);
-  assert.equal(g.weather,sky);
   api.heartbeatUpdate({connected:true});
-  for(const who of ['甲','乙','丙'])chat(who,'晴天');
-  assert.equal(g.weather,'sun');
-  chat('甲','下雨');
-  g.tick(ROUND);
-  assert.equal(g.album.weather,'sun');
-  assert.equal(g.album.weatherPicks,2);
-  assert.deepEqual(api.votes(),clearSkyVotes);
-  assert.equal(chat('甲','下雪').ignored,'vote_unavailable');
+  assert.equal(g.weather,sky);
+  g.tick(ROUND-60);
+  assert.equal(g.host.pace,'slow');
+  assert.equal(g.album.weather,sky);
+  assert.equal(g.album.weatherPicks,undefined);
+  assert.equal(chat('甲','下雨').intent,'weather');
   g.tick(PHOTO);
-  assert.equal(g.weatherPicks,0);
-  chat('甲','海边');
+  assert.equal(g.previousRace.weatherPicks,undefined);
+  assert.equal(g.weather,venueFor(g.venue).sky);
   g.tick(g.lobby.remaining);
   assert.equal(g.weather,venueFor(g.venue).sky);
-  assert.deepEqual(api.votes(),clearSkyVotes);
 });
 
 // Verify the semantic effect, not simply a successful receipt or an on-screen label.
@@ -205,7 +196,7 @@ test('起跑线和跑道同时只跳一次，忙时弹幕不会排队或重新�
 });
 
 for(const preview of [true,false]){
-  test('/room · '+(preview?'试玩端直接显示操场，保留三人天气投票':'正式端拒绝全部选场和天气模拟按钮'),async()=>{
+  test('/room · '+(preview?'试玩端保留礼物测试，拒绝选场和天气模拟按钮':'正式端拒绝全部选场和天气模拟按钮'),async()=>{
     // Ephemeral loopback fixture. No panel process, studio reader, model or encoder.
     const stage=createStage({preview,localPanel:!preview,clock:()=>0,
       commentaryOptions:{api:{used:0},voice:{close(){}}}});
@@ -213,7 +204,7 @@ for(const preview of [true,false]){
     await once(stage.server,'listening');
     try{
       const origin='http://127.0.0.1:'+stage.server.address().port;
-      const {game:g,votes}=stage.interactions;
+      const {game:g}=stage.interactions;
       const post=async(kind,allowed)=>{
         const r=await fetch(origin+'/room',{method:'POST',headers:{origin,'content-type':'application/json'},
           body:JSON.stringify({kind,phase:g.phase,round:g.round})});
@@ -235,16 +226,12 @@ for(const preview of [true,false]){
         g.tick(g.lobby.remaining);
       }
       for(const [key] of courses)await post(key,false);
-      for(const [kind,sky] of [['sun','sun'],['rain','rain'],['snowfall','snow']]){
-        for(let i=1;i<=3;i++){
-          await post(kind,preview);
-          assert.deepEqual(votes(),preview?{...clearSkyVotes,[sky]:i%3}:clearSkyVotes);
-        }
-        if(preview)assert.equal(g.weather,sky);
-      }
-      assert.equal(g.weatherPicks,preview?3:0);
+      for(const kind of ['sun','rain','snowfall'])await post(kind,false);
+      assert.equal(g.weather,venueFor(g.venue).sky);
       assert.equal(g.players.length,preview?1:0);
-      assert.equal((await (await fetch(origin+'/status')).json()).encoder,null);
+      const status=await (await fetch(origin+'/status')).json();
+      assert.equal(status.encoder,null);
+      assert.equal(Object.hasOwn(status,'votes'),false);
     }finally{await stage.stop()}
   });
 }

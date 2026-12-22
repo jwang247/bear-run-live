@@ -1,19 +1,14 @@
 // The app sends 9:16, but Douyin centre-crops that picture on tall phones.
 // All coordinates below are in the 540 x 960 logical stage. Scenery bleeds
 // to the four edges. Physics, name tags, props and runners share one camera.
-import {oval,grad,layer,seeded,W} from './field.mjs';
+import {oval,grad,layer,seeded} from './field.mjs';
 
-export const phone=Object.freeze({x:58.32,y:111,scale:.784});
 export const photoCam=Object.freeze({x:64.8,y:116,scale:.76});
-// Both panels use the same baseline and margins on every course. Deriving
-// the ballot width from the desk keeps their gap intact as the desk changes.
-const inset=62,deskWidth=116,gap=12;
-export const lowerRow=Object.freeze({
-  y:810,height:72,radius:16,
-  ballotX:inset,ballotWidth:W-2*inset-deskWidth-gap,
-  deskX:W-inset-deskWidth,deskWidth
-});
-export function playSpace(c,f=phone){
+// Leave the bottom 81 logical pixels clear for phone controls.
+const lowerEdge=879;
+export const giftPanel=Object.freeze({x:282,y:lowerEdge-226,width:196,height:226});
+export const pawWindow=Object.freeze({deskX:68,deskWidth:116,y:784,height:69,radius:13});
+export function playSpace(c,f){
   c.translate(f.x,f.y);
   c.scale(f.scale,f.scale);
 }

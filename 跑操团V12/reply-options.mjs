@@ -144,16 +144,16 @@ const chat = {
 const minute = ROUND / 60;
 const rules = {
   join: [
-    '弹幕不能入队，跑操时可以免费投天气票。',
+    '弹幕不能入队，跑操时可以免费投步速票。',
     '礼物互动开启后，实际收到任意礼物都可以入队。',
     '弹幕不能入队，发「小熊跳一下」也能互动。',
-    '礼物互动关闭时无法入队，天气投票照常。',
+    '礼物互动关闭时无法入队，发「找找」也能玩。',
   ],
   freePlay: [
     '不入队也能发「小熊跳一下」，看看哪只会跳！',
-    '跑操时发「下雨」就能投天气票，没入队也行。',
-    '只发弹幕也能玩！试试「小熊跳一下」或「晴天」。',
-    '发「下雪」可以投票，发「小熊跳一下」能让一只熊跳起来。',
+    '步速投票不用入队，开票时发「慢走」「常速」或「加速」。',
+    '只发弹幕也能玩！试试「小熊跳一下」或「找找」。',
+    '发「一二加油」或「布布加油」给小熊打气吧！',
   ],
   repeatHeart: [
     '每位队员只有一只熊，入队后的小心心算打卡。',
@@ -282,27 +282,6 @@ const rules = {
     '一二的搭档对应「天鹅之梦」，布布的搭档对应「送你花花」。',
   ],
 };
-const weatherNames = new Map([['sun','晴天'],['rain','雨天'],['snow','雪天']]);
-const sky = {
-  skySun: [
-    '晴天先到三票！小熊们，迎着阳光跑吧！',
-    '晴天票凑齐了，小影子跟上队伍喽！',
-    '大家选了晴天，连耳朵尖都暖烘烘的！',
-    '这回是晴天胜出，看看小熊的影子呀！',
-  ],
-  skySnow: [
-    '雪天先满三票，快看天上的小雪花！',
-    '大家选了下雪，哪朵会落在熊鼻子上呢？',
-    '下雪的票凑齐了，小耳朵可得捂好！',
-    '这轮选出雪天啦，雪花也跟着跑吗？',
-  ],
-  skyRain: [
-    '下雨先满三票，听，雨点也来伴奏啦！',
-    '大家选了雨天，转弯时小心脚下！',
-    '下雨的票凑齐啦，小伞记得撑好哦！',
-    '雨天胜出，滴答滴答，跟着雨点数拍子！',
-  ],
-};
 const scene = [
   '看小熊一左一右，像不像两只小鼓槌？',
   '数数看，拐弯时小耳朵晃了几下呀？',
@@ -316,24 +295,12 @@ export function replyOptions({topic,fact}={}, state={}) {
   if (fact) {
     if (typeof fact!=='string') return [];
     if (fact==='join' && (count>=LIMIT || (Number.isFinite(seconds) && seconds<=2))) return [];
-    if (fact==='weather') {
-      const current=weatherNames.has(weather) ? '现在是'+weatherNames.get(weather)+'。' : '';
-      return [
-        '单独发「晴天」「下雨」或「下雪」，一人一票，谁先满三票谁当选。',
-        '每人一票，先凑齐三票就换天气，选「晴天」「下雨」或「下雪」。',
-        '「下雪」「晴天」「下雨」三选一，每人一票，最先到三票的生效。',
-      ].map(line=>current+line);
-    }
     if (fact==='jump') fact='jumpHelp';
     if (fact==='find') fact='findHelp';
     return Object.hasOwn(rules,fact) ? [...rules[fact]] : [];
   }
   if (typeof topic!=='string') return [];
   if (Object.hasOwn(chat,topic)) return [...chat[topic]];
-  if (Object.hasOwn(sky,topic)) {
-    if (weather && topic.toLowerCase()!=='sky'+weather) return [];
-    return [...sky[topic]];
-  }
   if (topic!=='scene') return [];
   const options=[...scene];
   if (weather==='rain') options.push('雨天跑步，别让小雨点钻进领口啦。');

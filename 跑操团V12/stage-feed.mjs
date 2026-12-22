@@ -31,7 +31,7 @@ expose(audioAssets,['audio/running.mp3']);
 expose(game,[
   ...['host-display','coach','coach-cues','phone-stage','preview-audio','venues','summer-art','winter-art',
     'background','bears','effects','field','game','gifts','nametags','paint','rides','score',
-    'sound','spiral'].map(name=>name+'.mjs'),
+    'sound','spiral','team-camera','track-hud'].map(name=>name+'.mjs'),
   ...Object.values(giftImages),
 ]);
 const search = ['../', '../试播工具/'].map(path => new URL(path, root));
@@ -252,7 +252,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       const incoming=upstream?.();
       res.write('data: ' + JSON.stringify(incoming?.frame ?? { ...team.snapshot(), source,waiting,
         ...(windowMode?{singleChat:narrator.mode==='chat'}:{}),
-        votes:interactions.votes(),liveReplies:narrator.mode!=='off',commentary:narrator.frame() }) + '\n\n');
+        liveReplies:narrator.mode!=='off',commentary:narrator.frame() }) + '\n\n');
       if(!incoming?.frame)interactions.markFrame();
     }
   }
@@ -355,10 +355,15 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         if(!team.host.ready)return send(res,409,{ok:false,reason:'paused',room:team.roomInfo()});
         let result={ok:false};
         if(preview && cmd.kind==='photo' && team.phase==='race')result=team.dispatch({type:'event',value:'photo'});
-        else if(preview && team.phase==='race' && ['sun','snowfall','rain'].includes(cmd.kind)){
-          const id=++testId,text={sun:'晴天',snowfall:'下雪',rain:'下雨'}[cmd.kind];
-          result=interactions.event({type:'chat',name:'天气投票'+id,text,id}).body;
-        }else if(preview && ['jump','heart','hello','glasses','generic'].includes(cmd.kind)){
+        else if(preview && cmd.kind==='sameQuestion' && !team.photo){
+          // Send three independent comments through the ordinary rules.
+          // The preview never injects a prewritten combined answer.
+          for(const [name,text] of [['小禾','加入。'],['小松','我关注了为什么没有我'],['小团子','怎么进队']]){
+            result=director.event({type:'chat',name,text,id:++testId}).body;
+            if(!result.ok)break;
+          }
+        }
+        else if(preview && ['jump','heart','hello','glasses','generic'].includes(cmd.kind)){
           const id=++testId;
           const gift={heart:'小心心',glasses:'墨镜',generic:'纸飞机'}[cmd.kind];
           const item=gift?{type:'gift',gift}:
@@ -390,7 +395,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       if (url.pathname === '/status') {
         director?.guard();
         const gameStatus=follower?follower.status():{...summary(), ...upstream?.()?.status,
-          commentary:narrator.info(),votes:interactions.votes()};
+          commentary:narrator.info()};
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(localPanel?{replyPreference}:{}),

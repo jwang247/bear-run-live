@@ -9,26 +9,23 @@ import {Variety} from './variety.mjs';
 import {approvedTalk,nextTalk} from './track-talk.mjs';
 import {VenueMemory,isVenue,venueFacts,venueOptions} from './venue-voice.mjs';
 import {ROUND} from './gameplay/game.mjs';
+import {sharedAnswer} from './hosted-chat.mjs';
 
-// Reserve the entire microphone from generation to the natural end of playback.
-// Allow for a stage snapshot, the local WAV fetch, decoding and Web Audio start.
+// Keep one viewer reply in flight. It can be prepared during the current
+// ambient line, but must leave time for WAV fetch, decoding and playback.
 const playbackMargin=.85;
 const smallTalk=new Set(['cheer','cute','slow','greet','thanks']);
 const counters=new Set(['time','count','lapCount','jumpCount']);
 const durableGifts=new Set(['小心心','墨镜','闪耀星辰']);
-const sky={skySnow:'snow',skySun:'sun',skyRain:'rain'};
 const phase=g=>g.elapsed<12?'start':g.elapsed>=ROUND-14?'end':'running';
 const secondsLeft=g=>Math.max(0,g.lobby?.remaining??(ROUND-g.elapsed));
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
+const mergeMs=900, maxWaitMs=4500, maxViewers=64;
 
 // Apply the address after selecting the reply. Only the local narrator sees
 // the name, and captions keep the public spelling used by gift receipts.
-function addressReply(name,body){
+function fitName(name,budget){
   let {display,voice}=publicName(name);
-  if(body.startsWith(voice+'，'))body=body.slice(voice.length+1);
-  // Both the audio worker and the caption player accept 48 UTF-16 units.
-  // Preserve the complete answer and re-screen any shortened nickname.
-  const budget=48-body.length-1;
   if(Math.max(display.length,voice.length)>budget){
     const parts=Array.from(graphemes.segment(display),x=>x.segment);
     while(parts.length && Math.max(display.length,voice.length)>budget){
@@ -36,7 +33,33 @@ function addressReply(name,body){
       ({display,voice}=publicName(parts.join('')));
     }
   }
-  return {...addressed({display,voice},body),body};
+  return {display,voice};
+}
+
+function addressReply(name,body){
+  const {voice}=publicName(name);
+  if(body.startsWith(voice+'，'))body=body.slice(voice.length+1);
+  return {...addressed(fitName(name,48-body.length-1),body),body};
+}
+
+// Don't join raw handles into a single nickname. Keep the public spelling
+// and pronunciation separate, and keep room for the complete answer.
+function addressGroup(members,body){
+  if(members.size===1)return addressReply(members.values().next().value.name,body);
+  const people=[];
+  for(const {name} of members.values()){
+    const who=fitName(name,6);
+    if(!people.some(p=>p.display===who.display||p.voice===who.voice))people.push(who);
+    if(people.length===3)break;
+  }
+  while(people.length){
+    const suffix=people.length<members.size?'等'+members.size+'位':'';
+    const prefix=key=>people.map(who=>who[key]).join('、')+suffix;
+    const result=addressed({display:prefix('display'),voice:prefix('voice')},body);
+    if(result.text.length<=48 && speechText(result.spoken))return result;
+    people.pop();
+  }
+  return addressed(publicName('这几位朋友'),body);
 }
 
 export class Commentary {
@@ -45,7 +68,7 @@ export class Commentary {
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null,
-      chats:0,fallbacks:0,chatAccepted:0,chatSkipped:0};
+      chats:0,fallbacks:0,chatAccepted:0,chatSkipped:0,groupReplies:0,groupViewers:0};
     this.recent=new Map();
     this.voiceGap=Infinity;
     this.variety=new Variety(now);
@@ -60,11 +83,13 @@ export class Commentary {
   clear(){
     if(this.game.activities?.duet)this.game.activities.resetDuet();
     this.current=null;
+    this.group=null;
     this.recent.clear();
     this.voiceGap=Infinity;
     if(this.job){
       this.job.expired=true;
       this.job.cancel?.abort();
+      this.job.afterPlayback?.();
       // A cancelled worker cannot publish into a later session.
       this.job=null;
     }
@@ -76,14 +101,18 @@ export class Commentary {
   }
   valid(token){
     const g=this.game;
-    if(token.duet && (token.duet!==g.activities.duet || !g.activities.enabled ||
+    if(token.duet && (token.duet!==g.activities.duet || !g.activities.isCurrent(g,token.duet) || !g.activities.enabled ||
        g.host.notices.unclear || g.host.poll?.byViewer.size))return false;
     return !token.expired && this.mode!=='off' && !this.blocked() &&
       !g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
       g.round===token.round &&
       (!token.sky || token.sky===g.weather) && this.now()<token.until;
   }
-  get busy(){return !!(this.job||this.current);}
+  get busy(){return !!(this.job||this.current||this.group);}
+  // Only idle dialogue can yield. A second viewer never joins a backlog.
+  get viewerBusy(){
+    return !!((this.job && !this.job.duet)||(this.current && !this.current.line.duet));
+  }
   tick(){
     if(this.mode==='off')return;
     this.memory.sync(this.game);
@@ -98,15 +127,64 @@ export class Commentary {
     // New events invalidate only unpublished lines. Never cut a spoken
     // sentence because the weather, a hint or the ambient topic changed.
     if(this.current && !this.valid(this.current))this.current=null;
+    if(!this.current || this.job?.expired)this.job?.afterPlayback?.();
+    if(this.group)this.flushGroup();
+  }
+  // Keep just one short-lived set of viewers asking the same public
+  // question. Never store raw messages or queue individual follow-ups.
+  collect(job,uid){
+    const now=this.now();
+    const group=this.group??={...job,addressee:undefined,tag:undefined,
+      members:new Map(),readyAt:now+mergeMs,until:now+maxWaitMs,needsPair:this.viewerBusy};
+    if(group.fact!==job.fact || group.roomAnswer!==job.roomAnswer ||
+       group.members.has(uid)||group.members.size>=maxViewers){
+      this.stats.discarded++;
+      return false;
+    }
+    group.until=now+maxWaitMs;
+    group.members.set(uid,{name:job.addressee,tag:job.tag,expires:group.until});
+    return true;
+  }
+  flushGroup(){
+    const group=this.group,now=this.now();
+    const valid=this.valid(group) && secondsLeft(this.game)>=1.5;
+    const {members,fact,roomAnswer}=group;
+    // Age each question separately so an older viewer's timeout never
+    // takes the newest arrivals with it. Repeats can't extend the window.
+    for(const [uid,member] of members){
+      if(now<member.expires)break;
+      members.delete(uid);
+      this.stats.discarded++;
+    }
+    // A slow local voice can prepare one group as the current sentence
+    // ends. Use measured synthesis time, never predict a playback cutoff.
+    const canPrepare=members.size>1 && !this.job && this.current &&
+      this.current.until-now<=Math.min(3000,this.current.prepareMs);
+    if(valid && (now<group.readyAt || (this.viewerBusy && !canPrepare)))return;
+    this.group=null;
+    for(const uid of members.keys()){
+      if(!valid || !sharedAnswer(this.game,fact,uid,roomAnswer)){
+        members.delete(uid);
+        this.stats.discarded++;
+      }
+    }
+    if(members.size<(group.needsPair?2:1)){
+      this.stats.discarded+=members.size;
+      return;
+    }
+    for(const {tag} of members.values())this.recent.set(tag,now+6500);
+    // Allow synthesis and the end of a playing duet after collection.
+    group.until=now+6500;
+    this.start(group);
   }
   info(){
     this.tick();
-    const waiting=Number(!!this.job?.single && !this.current);
+    const waiting=Number(!!this.job?.single && !this.job.published);
     const chat={chatWaiting:waiting,
       chatWithdrawn:Math.max(0,this.stats.chatAccepted-this.stats.chats-waiting),
       lastChatMs:this.lastChatAt==null?null:Math.max(0,this.now()-this.lastChatAt)};
     return {mode:this.mode,used:this.api.used,limit:null,
-      busy:this.busy,pending:Number(!!this.job&&!this.current),...this.stats,...chat};
+      busy:this.busy,pending:Number(!!this.group||!!this.job && (!this.current||this.current.line.duet)),...this.stats,...chat};
   }
   frame(){
     this.tick();
@@ -125,7 +203,7 @@ export class Commentary {
       return false;
     };
     this.tick();
-    if(this.busy||!message||singleMessage(message)!==message||typeof publish!=='function'||
+    if(this.viewerBusy||!message||singleMessage(message)!==message||typeof publish!=='function'||
        this.blocked()||g.photo||secondsLeft(g)<(g.lobby?4:2))return discard();
     const tag=g.round+':chat:'+createHash('sha256').update(JSON.stringify([uid,message])).digest('hex');
     for(const [k,end] of this.recent)if(end<=now)this.recent.delete(k);
@@ -141,7 +219,7 @@ export class Commentary {
     turn.offered=true;
     this.start({duet:turn,round:g.round,room:!!g.lobby,venue:g.venue,until:this.now()+4300});
   }
-  cue(input,gift,addressee){
+  cue(input,gift,addressee,viewerKey){
     const {topic,fact}=input??{},g=this.game;
     this.tick();
     // Only the rules engine supplies roomAnswer (fixed local text). Do
@@ -155,32 +233,47 @@ export class Commentary {
     const discard=()=>{this.stats.discarded++;return false;};
     if(gift?.queued)return false;
     const now=this.now(),round=g.round;
-    if(this.busy || (g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || g.photo || secondsLeft(g)<1.5)return discard();
-    const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic)) || !!sky[topic];
+    const occupied=(gift||addressee) ? this.viewerBusy : this.busy;
+    if((g.lobby && !gift && !roomAnswer && !localChat) || this.blocked() || g.photo || secondsLeft(g)<1.5)return discard();
+    const share=addressee && !gift && !input.short && sharedAnswer(g,fact,viewerKey,roomAnswer);
+    if(occupied && !share)return discard();
+    const useful=!!fact || (isConversationTopic(topic) && !smallTalk.has(topic));
     // A repeated request from one person must not silence another viewer.
     // Don't retain the public name in the cooldown map.
-    const target=addressee ? createHash('sha256').update(addressee).digest('hex')+':' : '';
+    const target=addressee ? createHash('sha256').update(viewerKey||addressee).digest('hex')+':' : '';
     const tag=gift ? [round,g.lobby?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
       : round+(g.lobby?':room:':':cue:')+target+(roomAnswer||fact||topic||trackLine);
-    const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || (useful && !sky[topic]))?22000:10500;
-    const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:sky[topic]??(topic==='scene'||fact==='weather'?g.weather:null),
+    const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || useful)?22000:10500;
+    const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:(topic==='scene'||fact==='weather'?g.weather:null),
       trackLine,focus,addressee:gift?undefined:addressee,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Gift deduplication and game effects belong to events.mjs. A fresh
     // gift may be thanked again once the microphone really is free.
     if(this.recent.has(tag) && !(gift&&!gift.greet&&giftRule(gift.gift)))return discard();
+    if(share)return this.collect(job,viewerKey);
     this.start(job);
     return true;
   }
   start(job){
+    // A direct reply or gift can win the mic during the collection
+    // window. A single earlier question must never turn into a backlog.
+    if(this.group && !job.duet)this.group.needsPair=true;
     if(job.tag)this.recent.set(job.tag,this.now()+(job.gift?.greet?20000:job.gift?4500:6500));
+    // The local synthesizer is single-flight. Suppress an unfinished duet
+    // and release its worker before giving it the viewer's sentence.
+    const previous=this.job;
+    if(previous)previous.expired=true;
     this.job=job;
-    this.prepare(job).catch(()=>{this.stats.reason='unavailable';}).finally(()=>{
+    job.done=this.prepare(job,previous?.done).catch(()=>{this.stats.reason='unavailable';}).finally(()=>{
       if(this.job===job)this.job=null;
       this.tick();
     });
   }
-  async prepare(job){
+  async prepare(job,draining){
+    if(draining){
+      await draining;
+      if(!this.valid(job)){this.stats.discarded++;return;}
+    }
     const {topic,fact,gift,roomAnswer}=job;
     const g=this.game;
     const speaker=job.duet?.speaker ?? (job.single && /^(一二|布布)/.test(job.message)?job.message.slice(0,2):this.seq%2?'布布':'一二');
@@ -246,13 +339,12 @@ export class Commentary {
       const relevant=fact ? rules : venueOptions(g.venue,topic,phase(g));
       let options=[...relevant,answer.text,...replyOptions({topic,fact},context())];
       if(rules.length || (personalized && topic==='scene'))options=relevant;
-      if(g.venue==='xmas' && topic==='skySun')options=[...relevant,'晴天票凑齐啦，夜空里的星灯还亮着呢！'];
       const key=(relevant.length?g.venue+'/':'')+(fact?'fact/':'topic/')+(fact||topic);
       const choice=this.variety.choose(key,options.filter(speechText));
       if(choice)answer={...answer,text:choice};
       // Keep factual help available as text even if all voice variants were
       // just used. Repetitive small talk can quietly give way to the next cue.
-      else if(fact || sky[topic] || topic==='scene'){
+      else if(fact || topic==='scene'){
         if(relevant.length)answer={...answer,text:relevant[0]};
         captionOnly=true;
       }
@@ -260,18 +352,37 @@ export class Commentary {
     }
     if(!this.valid(job)||!answer){this.stats.discarded++;return;}
     const kind=answer.source==='deepseek'?'ai':'local';
-    const reply=job.addressee ? addressReply(job.addressee,answer.text) : answer;
+    const reply=job.members ? addressGroup(job.members,answer.text)
+      : job.addressee ? addressReply(job.addressee,answer.text) : answer;
     const {text,spoken=text}=reply;
     if(!speechText(spoken)){this.stats.discarded++;return;}
+    // Skip obviously late rule answers before occupying the one local
+    // synthesizer. The exact duration is checked again against the WAV.
+    if(job.members && secondsLeft(g)<playbackMargin+spoken.length*.18){
+      this.stats.discarded+=job.members.size;
+      return;
+    }
     let audio;
+    const renderAt=this.now();
     if(!immediate && !captionOnly){
       try{audio=await this.voice.render(speaker,spoken);}catch{}
     }
-    if(!this.valid(job)||(!gift && fact && factsNow()!==original)){this.stats.discarded++;return;}
+    const prepareMs=this.now()-renderAt;
+    // Keep the playing line and its WAV addressable until its natural end.
+    // tick/clear also release this wait on expiry, pause or phase change.
+    if(this.current && (this.current.line.duet||job.members) && this.valid(job)){
+      await new Promise(resolve=>{job.afterPlayback=resolve;});
+      delete job.afterPlayback;
+    }
+    if(!this.valid(job)||(!gift && fact && factsNow()!==original)||
+       (job.members && [...job.members.keys()].some(uid=>!sharedAnswer(g,fact,uid,roomAnswer)))){
+      this.stats.discarded+=job.members?.size??1;
+      return;
+    }
     const bytes=audio?Buffer.from(audio,'base64'):null;
     const seconds=bytes?(bytes.length-44)/48000:Math.min(6.5,Math.max(2.8,text.length*.19));
     if(!immediate && !captionOnly && !bytes)this.stats.reason='voice';
-    // Do not hold a clip waiting for a gap, or start a line across a boundary.
+    // Recheck the remaining time after any handoff from the ambient line.
     const duration=seconds+playbackMargin;
     if(!Number.isFinite(seconds)||seconds<=0||duration>secondsLeft(g)||
         (bytes && this.voiceGap<seconds+.15)){
@@ -282,9 +393,14 @@ export class Commentary {
     const line={speaker,text,kind,hasAudio:!!bytes,seconds,seq:++this.seq,
       ...(job.duet?{duet:true}:{}),...(immediate?{fact}:{}),...(job.room?{room:true}:{}),
       ...(gift?.greet?{welcome:true}:gift?{thanks:true}:{})};
-    this.current={round:job.round,room:job.room,line,bytes,until:now+duration*1000};
+    this.current={round:job.round,room:job.room,line,bytes,prepareMs,until:now+duration*1000};
+    if(job.members?.size>1){
+      this.stats.groupReplies++;
+      this.stats.groupViewers+=job.members.size;
+    }
     if(job.duet)job.duet.published=true;
     else if(job.single){
+      job.published=true;
       this.stats.chats++;
       this.lastChatAt=now;
       if(kind==='local')this.stats.fallbacks++;

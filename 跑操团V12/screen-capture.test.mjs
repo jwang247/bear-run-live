@@ -2,9 +2,40 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
+import {captionLabel,drawPhotoCaption} from './dialogue-caption.mjs';
 
 const page=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
 const source=page.slice(page.indexOf('let screenWindow, screenVideo'),page.indexOf('function controls(){'));
+
+test('热身和跑操只画一层气泡，合影字幕单独显示，断开后两层都不显示',()=>{
+  const drawSource=page.slice(page.indexOf('function draw(frameIndex'),page.indexOf('events.onmessage='));
+  const line={speaker:'布布',kind:'ai',text:'松露，跟上队伍啦！',progress:.5};
+  const text=[];
+  const ctx=new Proxy({fillText:s=>text.push(s),globalAlpha:1},{get:(o,k)=>o[k]??(()=>{})});
+  let painted;
+  const state={source:{connected:true},phase:'lobby',lobby:{remaining:25},now:5};
+  const draw=new Script(drawSource+'\ndraw').runInNewContext({
+    state,performance:{now:()=>5},received:5,painted:0,sampleAt:0,displayTime:()=>5,outputFresh:()=>true,
+    sound:{dialogue:{caption:()=>line}},captionLabel,drawPhotoCaption,canvas:{getContext:()=>ctx},
+    paint:(frame,time,bubble)=>{painted={frame,bubble}},
+  });
+  for(const connected of [true,false]){
+    state.source.connected=connected;
+    for(const phase of ['lobby','race','photo']){
+      state.phase=phase;
+      state.lobby=phase==='lobby'?{remaining:25}:null;
+      state.album=phase==='photo'?{}:null;
+      state.photoUntil=phase==='photo'?13:0;
+      text.length=0;
+      draw();
+      const photo=connected&&phase==='photo';
+      assert.equal(!!painted.frame.photoCaption,photo);
+      assert.deepEqual(text,photo?[line.text,'AI',line.speaker]:[]);
+      if(!connected||photo)assert.equal(painted.bubble,null);
+      else assert.deepEqual({...painted.bubble},{speaker:line.speaker,label:'AI',text:line.text});
+    }
+  }
+});
 
 // Execute the real popup handlers without a browser, audio device or live stage.
 function fixture(){

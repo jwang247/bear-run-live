@@ -60,8 +60,8 @@ test('无人输入连续三轮，双熊闲聊按场景轮换，不虚构观众�
   assert.equal(g.players.length+g.pending.length,0);
   assert.equal(host.seq,3);
   assert.ok(host.recent.every(item=>item.kind==='coach' && item.decision.total===0));
-  assert.equal(g.jumpsThisRound+g.weatherPicks,0);
-  assert.deepEqual(io.votes(),{sun:0,snow:0,rain:0});
+  assert.equal(g.jumpsThisRound,0);
+  assert.equal(host.poll,null);
 });
 
 test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，超时自行揭晓，无人也可补水',async t=>{
@@ -126,7 +126,7 @@ test('安静时闲聊可关，投票、暂停、未读清的礼物、合影、�
   assert.equal(g.snapshot().activity,null);
 });
 
-test('观众来信后，尚未合成完的闲聊不能迟到补播',async t=>{
+test('观众来信后，未播闲聊作废，合成器空闲后只念观众回复',async t=>{
   const held=Promise.withResolvers();
   let first=true;
   const {g,send,wait,speaker}=setup(t,{render:async()=>{
@@ -137,8 +137,14 @@ test('观众来信后，尚未合成完的闲聊不能迟到补播',async t=>{
   await wait(.5);
   assert.ok(speaker.job?.duet);
   assert.ok(send('喜欢吃西瓜吗').ok);
+  await wait(.25);
+  assert.equal(speaker.frame(),null);
   held.resolve(Buffer.alloc(48044).toString('base64'));
   await wait(.25);
+  assert.match(speaker.frame().text,/^小松，.*(西瓜|勺)/);
+  assert.ok(speaker.frame().hasAudio);
+  assert.equal(speaker.frame().seq,1);
+  await wait(2);
   assert.equal(speaker.frame(),null);
   assert.equal(speaker.busy,false);
   assert.match(g.host.recent[0].text,/西瓜|勺/);
@@ -218,14 +224,38 @@ test('闲聊库按场地和阶段选用，完整对话由两只熊轮流讲，�
   assert.ok(placeDuets.race.includes(g.activities.duet.script));
 });
 
-test('闲聊已开口时遇到弹幕、礼物和动作，播完当句后放弃剩余对话',async t=>{
+test('接话期间断开、切场或关闭解说，不再发出准备好的观众语音',async t=>{
+  for(const action of ['offline','phase','off']){
+    const {g,send,wait,speaker,director}=setup(t);
+    speaker.setMode('chat');
+    g.activities.delay=0;
+    await wait(.25);
+    const first=speaker.frame();
+    assert.ok(first.duet);
+    assert.equal(send('我在公园看到一只小松鼠').intent,'singleChat');
+    await wait(.25);
+    assert.equal(speaker.info().chatWaiting,1);
+    if(action==='offline')director.heartbeatUpdate({connected:false});
+    if(action==='phase')g.tick(g.lobby.remaining);
+    if(action==='off')speaker.setMode('off');
+    await wait(2.5);
+    assert.equal(speaker.frame(),null,action);
+    assert.equal(speaker.info().chatWaiting,0);
+    assert.equal(speaker.info().chats,0);
+    assert.equal(speaker.seq,first.seq);
+  }
+});
+
+test('闲聊说完当句再点名答首条问题，其他口播不排队，礼物和动作照常生效',async t=>{
   const {director,g,send,wait,speaker,lines,calls}=setup(t);
   speaker.setMode('chat');
   g.activities.delay=0;
   await wait(.25);
   const first=speaker.frame();
   assert.ok(first.duet);
-  assert.equal(send('我在公园看到一只小松鼠').ignored,'chat_busy');
+  const audio=speaker.audio(String(first.seq));
+  assert.equal(send('我在公园看到一只小松鼠').intent,'singleChat');
+  assert.equal(send('今晚的月亮真圆','小禾').ignored,'chat_busy');
   assert.ok(director.event({type:'gift',name:'栗子',gift:'小心心',id:'heart'}).body.ok);
   assert.equal(g.players.length,1);
   assert.ok(send('小熊跳一下').ok);
@@ -233,13 +263,20 @@ test('闲聊已开口时遇到弹幕、礼物和动作，播完当句后放弃�
   assert.equal(g.activities.duet,null);
   await wait(.75);
   assert.equal(speaker.frame(),first);
-  await wait(2.5);
+  assert.equal(speaker.audio(String(first.seq)),audio);
+  assert.equal(speaker.info().chatWaiting,1);
+  assert.equal(speaker.info().chatWithdrawn,0);
+  await wait(1.25);
+  assert.match(speaker.frame().text,/^小松，/);
+  assert.equal(speaker.frame().seq,first.seq+1);
+  assert.equal(speaker.info().chatWaiting,0);
+  await wait(2);
   assert.equal(speaker.frame(),null);
   assert.equal(speaker.busy,false);
-  assert.deepEqual(lines,[first.text]);
-  assert.equal(calls(),0);
+  assert.equal(lines.length,2);
+  assert.equal(calls(),1);
   assert.equal(send('我喜欢刚出炉的面包').intent,'singleChat');
   await wait(.25);
-  assert.equal(calls(),1);
-  assert.equal(lines.length,2);
+  assert.equal(calls(),2);
+  assert.equal(lines.length,3);
 });

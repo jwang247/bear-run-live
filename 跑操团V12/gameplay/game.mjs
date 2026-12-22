@@ -15,7 +15,7 @@ const MAX_SINGLE_SECONDS=Math.max(...Object.values(effectSeconds),GIANT_SECONDS,
 const MAX_PENDING=500;
 const extendedTime=(old,duration,n)=>Math.min(duration*3,Math.max(0,old)+duration*n);
 const rotations=(old,n)=>Math.min(n,Math.max(0,3-Math.ceil(Math.max(0,old)/FLIGHT_SECONDS)));
-export const skies = {auto:'自动', sun:'晴天', rain:'下雨', snow:'下雪'};
+export const skies = Object.freeze({sun:'晴天',rain:'雨天',snow:'雪天'});
 const ok = message => ({ok:true,message});
 const fail = message => ({ok:false,message});
 const clean = (str,n) => typeof str === 'string'
@@ -85,10 +85,8 @@ export class Game {
     this.now = this.elapsed = this.distance = this.sequence = this.playerId = 0;
     this.round = 1;
     this.jumpsThisRound = 0;
-    this.weatherPicks = 0;
     this.previousRace = null;
     this.paused = false;
-    this.weatherMode = 'auto';
     this.weather = 'sun';
     this.feed = [];
     this.effects = [];
@@ -190,11 +188,6 @@ export class Game {
     if (type==='pause' && typeof value==='boolean') {
       this.paused=value;
       return ok(value?'已暂停':'继续跑操');
-    }
-    if (type==='weather' && typeof value==='string' && Object.hasOwn(skies,value)) {
-      this.weatherMode=value;
-      this.updateSky();
-      return ok('天气 · '+skies[value]);
     }
     if (type==='event') {
       if (this.photo) return fail('正在拍合照，稍等几秒');
@@ -359,7 +352,7 @@ export class Game {
       this.jump=null;
       this.photoUntil=this.now+PHOTO;
       this.album={round:this.round, weather:this.weather, at:this.now,
-        jumps:this.jumpsThisRound,weatherPicks:this.weatherPicks,laps:Math.floor(this.distance+1e-8),
+        jumps:this.jumpsThisRound,laps:Math.floor(this.distance+1e-8),
         players:this.players.map(({name,id,white,stats})=>({name,id,white,stats:{...stats}}))};
       return this.note('毕业合照 · 茄子！','photo');
     }
@@ -367,7 +360,7 @@ export class Game {
   }
 
   updateSky() {
-    const sky=this.weatherMode==='auto' ? ['sun','rain','sun','snow','sun'][Math.min(4,Math.floor(5*this.elapsed/ROUND))] : this.weatherMode;
+    const sky=['sun','rain','sun','snow','sun'][Math.min(4,Math.floor(5*this.elapsed/ROUND))];
     if (this.weather!==sky) {
       this.weather=sky;
       this.note({sun:'太阳出来啦！',rain:'下雨啦，撑开小伞！',snow:'下雪啦，穿好棉袄！'}[sky],'weather');
@@ -378,9 +371,9 @@ export class Game {
     const rides=this.remainingRides();
     const a=this.album;
     this.previousRace=a?.round===this.round?{
-      count:a.players.length,laps:a.laps,jumps:a.jumps,weatherPicks:a.weatherPicks,
+      count:a.players.length,laps:a.laps,jumps:a.jumps,
     }:null;
-    this.jumpsThisRound=this.weatherPicks=0;
+    this.jumpsThisRound=0;
     this.jump=null;
     this.round++;
     this.elapsed=this.distance=this.photoUntil=this.leader=this.leadUntil=this.yiMate=this.buMate=0;
@@ -438,10 +431,10 @@ export class Game {
   }
 
   snapshot() {
-    const {now,elapsed,round,paused,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,
+    const {now,elapsed,round,paused,weather,players,leader,leadUntil,yiMate,buMate,
       effects,feed,photoUntil,album,front,distance,jump,jumpsThisRound,previousRace}=this;
     return {...this.nextInfo(),jump,jumpsThisRound,previousRace,
-      now,elapsed,round,paused,auto:false,demo:false,weatherMode,weather,players,leader,leadUntil,yiMate,buMate,
+      now,elapsed,round,paused,auto:false,demo:false,weather,players,leader,leadUntil,yiMate,buMate,
       effects,feed,photoUntil,album,front,distance};
   }
 }

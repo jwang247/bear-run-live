@@ -40,12 +40,6 @@ body.preview h2{font-size:25px}
 body.preview .roomDesk{margin:10px 0;padding:16px}
 body.preview .roomDesk>.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 body.preview .roomDesk>.actions button{padding:9px 6px}
-body.preview #trialPanel{margin-top:12px;padding-top:10px}
-#trialPanel{margin-top:14px;padding-top:12px;border-top:1px solid #e9d9b9}
-#trialPanel .actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:7px 0 9px}
-#trialPanel button{padding:10px 2px;font-size:14px}
-#trialPanel button[aria-pressed=true]{background:#26694d;color:#fff9ed}
-#trialPanel button[data-room=sun],#trialPanel button[data-room=rain],#trialPanel button[data-room=snowfall]{background:#d5e8eb;color:#194552}
 #listen{background:#cfefe1;color:#174733;font-size:14px;margin-right:10px;padding:10px 15px}
 #localLine{margin-top:12px;padding:10px 12px;border-radius:10px;background:#ffffff12;line-height:1.7}
 #localLine:empty{display:none}
@@ -134,7 +128,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   </form>
 </dialog>
 <section id="hostPanel" hidden>
-  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V15.0</span></div>
+  <div class="statusLine"><span class="badge" id="deskBadge">本机舞台</span><span class="deskVersion">跑操团 · V15.3</span></div>
   <div class="statusLine">
     <h1>自动跑操</h1>
     <span id="hostState" role="status">准备中</span>
@@ -164,7 +158,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   </div>
   <div class="pad brief">
     <div class="statusLine"><b id="raceTitle">集合中</b><strong id="hostRoster"></strong></div>
-    <div id="routeVote"></div>
+    <div id="raceSummary"></div>
     <small id="pollStats" hidden></small>
     <div class="row2" id="guideRow">
       <button id="guideToggle" data-host="guide" aria-pressed="true">安静时闲聊 · 开</button>
@@ -195,15 +189,6 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 <div class="roomDesk">
   <div class="bar"><h3 id="roomTitle">准备集合</h3><span id="roomValue"></span></div>
   <small id="roomTip">正在连接操场…</small>
-  <div id="trialPanel" hidden>
-    <b id="trialTitle">弹幕换天气</b>
-    <div class="actions">
-      <button data-room="sun" hidden>晴天</button>
-      <button data-room="snowfall" hidden>下雪</button>
-      <button data-room="rain" hidden>下雨</button>
-    </div>
-    <small id="trialTip"></small>
-  </div>
   <div class="actions">
     <button data-room="photo" hidden>跳到合影</button>
     <button class="primary" data-room="heart" hidden>模拟小心心</button>
@@ -211,6 +196,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <button data-room="generic" hidden>模拟纸飞机</button>
     <button data-room="jump" hidden>小熊跳一下</button>
     <button data-room="hello" hidden>打招呼</button>
+    <button data-room="sameQuestion" hidden>模拟三人同问</button>
   </div>
   <small id="cmdNote" role="status"></small>
 </div>
@@ -255,7 +241,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 import {hostDesk} from './host-desk.mjs';
 import {venueFor} from './venues.mjs';
 import {previewAudio} from './preview-audio.mjs';
-import {captionParts,captionLabel,drawDialogue} from './dialogue-caption.mjs';
+import {captionParts,captionLabel,drawPhotoCaption} from './dialogue-caption.mjs';
 import {renderer,syncWarmHearts} from './paint.mjs';
 import {gifts,WARMUP} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
@@ -400,9 +386,7 @@ function roomDesk(){
   el('subtitle').textContent=preview?'本机试玩 · 仅模拟互动 · 不开播':'1080 × 1920　手机适配 · 直播伴侣等比铺满';
   el('roomTitle').textContent=photo?'跑完全队合影':venueFor(state.venue).name;
   for(const id of ['listen','listenTip','localLine'])el(id).hidden=!preview;
-  el('trialPanel').hidden=!preview||state.phase!=='race';
   if(preview){
-    el('trialTip').textContent='每次点击模拟一位观众投票，三人同选即切换。';
     if(!state.commentary||photo){demoCue=null;el('localLine').textContent='';}
     else if(demoCue?.seq!==state.commentary.seq){
       const line=state.commentary;
@@ -415,7 +399,7 @@ function roomDesk(){
   el('roomTip').textContent=photo?'合影后回到起跑线，重新热身 '+WARMUP+' 秒。':course+' · '+
     (r?(preview?'热身 '+WARMUP+' 秒后自动开跑，可用模拟礼物测试入队。':'热身 '+WARMUP+' 秒后自动开跑，热身期间不消耗礼物特效时间。'):
       preview?'可模拟互动，也可以提前合影。':'可发「我在」找小熊，发「累了」喝口水。');
-  const keys=preview?(photo?['heart','generic']:['jump','hello','heart','glasses','generic',...(r?[]:['photo','sun','rain','snowfall'])]):[];
+  const keys=preview?(photo?['heart','generic']:['jump','hello','heart','glasses','generic','sameQuestion',...(r?[]:['photo'])]):[];
   for(const b of document.querySelectorAll('[data-room]')){
     b.hidden=!keys?.includes(b.dataset.room);
     b.disabled=sending||inUse||!state.source?.connected;
@@ -431,6 +415,7 @@ async function roomCommand(kind){
       body:JSON.stringify({kind,phase:state.phase,round:state.round}),signal:AbortSignal.timeout(2500)});
     const data=await response.json();
     if(!data.ok)el('cmdNote').textContent='请核对当前画面和互动状态。';
+    else if(kind==='sameQuestion')el('cmdNote').textContent='三位试玩观众已询问如何入队。可在互动回执里查看合并结果。';
     else if(data.ignored==='jump_busy')el('cmdNote').textContent='小熊落地后可以再跳。';
   }catch{el('cmdNote').textContent='操作未确认，请先检查当前进度。';}
   finally{sending=false;roomDesk();}
@@ -702,14 +687,13 @@ function draw(frameIndex,stamp){
       caption={...demoCue,text:demoCue.parts[Math.floor(progress*demoCue.parts.length)],progress};
     }
   }
-  // Feed the same audio-clocked line into both faces and the speech bubble.
+  // Warm-up and race share one audio-clocked HUD bubble. The photo keeps its own caption slot.
   const photo=!!display.album && display.photoUntil>display.now;
-  // The warm-up timer owns the scoreboard. Use the coach's existing bubble
-  // for the current spoken page, then let its rotating hints resume.
-  const warmCaption=online && display.lobby && caption ?
+  const hudCaption=online && !photo && caption ?
     {speaker:caption.speaker,label:captionLabel(caption),text:caption.text} : null;
-  paint(online&&caption&&photo ? {...display,photoCaption:true} : display,t,warmCaption);
-  if (caption && online && !warmCaption) drawDialogue(canvas.getContext('2d'),{...caption,photo});
+  const photoCaption=online && photo && caption;
+  paint(photoCaption ? {...display,photoCaption:true} : display,t,hudCaption);
+  if (photoCaption) drawPhotoCaption(canvas.getContext('2d'),photoCaption);
   lastDraw=now;
   painted++;
   if(now-sampleAt>=1000) {

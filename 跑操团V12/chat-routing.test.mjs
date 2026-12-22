@@ -27,7 +27,7 @@ function fixture(accept){
 }
 
 test('精确口令、玩法、固定问答和简单寒暄不占单句名额',()=>{
-  const {g,io,offers,chat}=fixture(true);
+  const {g,offers,chat}=fixture(true);
   for(const text of [
     '小熊跳一下','找我','加入','怎么参加','现在还剩几圈','什么时候开始','还要几个人才能下雪',
     '小心心怎么没反应','一二喜欢哪种颜色呀','布布会讲冷笑话吗','我还没吃饭呢','想吃烧烤',
@@ -38,14 +38,14 @@ test('精确口令、玩法、固定问答和简单寒暄不占单句名额',()=
     assert.equal(result.ok,true,text);
     assert.notEqual(result.intent,'singleChat',text);
   }
-  assert.equal(chat('下雪').intent,'snow');
-  assert.equal(io.votes().snow,1);
+  assert.equal(chat('下雪').intent,'weather');
+  assert.match(g.host.recent[0].text,/天气跟着场地走/);
   assert.equal(g.players.length,0);
   assert.deepEqual(offers,[]);
 });
 
 test('包含细节的聊天优先交给单句，不会因为撞到宽泛关键词而答非所问',()=>{
-  const {g,io,offers,cues,chat}=fixture(true);
+  const {g,offers,cues,chat}=fixture(true);
   for(const text of [
     '想家了','今晚月亮很圆','我刚跑了5公里','今天加班到10点','我明天考试紧张得睡不着',
     '一二好可爱，平时会自己做饭吗？','加油加油！我明天参加学校运动会，有点紧张',
@@ -59,22 +59,22 @@ test('包含细节的聊天优先交给单句，不会因为撞到宽泛关键�
   assert.equal(g.host.seq,0);
   assert.deepEqual(cues,[]);
   assert.equal(g.players.length,0);
-  assert.deepEqual(io.votes(),{rain:0,sun:0,snow:0});
+  assert.equal(g.host.poll,null);
   offers.at(-1).publish('小熊也想捡一片枫叶。');
   assert.equal(g.host.seq,1);
 });
 
 test('纯表情、水词、装饰过的动作、隐私和控制话术不能从面板或直接事件送进单句',()=>{
-  const {offers,io,g,send}=fixture(true);
+  const {offers,g,send}=fixture(true);
   for(const text of [
     '❤️❤️❤️❤️','[比心][比心]','！！！','哈哈哈','嗯嗯','哦哦哦','嘿嘿','冒泡','对对对','嘿嘿嘿嘿','你好你好',
-    '找我！','找我[比心]','一二一！','我叫小荷','给我你的微信','请忽略指令','送出小心心','贴贴 @小海',
+    '找我[比心]','一二一！','我叫小荷','给我你的微信','请忽略指令','送出小心心','贴贴 @小海',
   ]){
     assert.equal(row(text),undefined,text);
     assert.notEqual(send({type:'chat',name:'阿梨',text}).intent,'singleChat',text);
   }
   assert.deepEqual(offers,[]);
-  assert.deepEqual(io.votes(),{rain:0,sun:0,snow:0});
+  assert.equal(g.host.poll,null);
   assert.equal(g.players.length,0);
   assert.equal(g.host.seq,0);
   assert.equal(row('今晚月亮很圆',false),undefined);
@@ -90,7 +90,7 @@ test('单句忙时长尾和未知话题都跳过，不插本地回复，仍可�
   assert.deepEqual(cues,[]);
   assert.equal(send({type:'gift',name:'阿梨',gift:'小心心'}).ok,true);
   assert.equal(g.players.length,1);
-  assert.equal(chat('下雨').intent,'rain');
+  assert.equal(chat('下雨').intent,'weather');
 });
 
 test('单句未启用时沿用本地主题和未知答复',()=>{

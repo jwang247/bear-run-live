@@ -288,73 +288,10 @@ function edge(c,lane,shape) {
   c.closePath();
 }
 
-function lawn(c,rand) {
-  c.fillStyle=grad(c,0,H,'#88cd49','#c3e95a','#def879','#c1e956','#acd948','#83bf3a');
-  c.fillRect(0,0,W,H);
-  // Paint a mottled field once, with fine tufts and small light patches.
-  for(let i=0;i<5300;i++){
-    const x=rand()*W, y=rand()*H, r=5+rand()*30;
-    const g=c.createRadialGradient(x,y,0,x,y,r);
-    g.addColorStop(0,i%2?'#59932215':'#ffffac36');
-    g.addColorStop(1,'#e3f76500');
-    c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2);
-  }
-  for(let i=0;i<64000;i++){
-    oval(c,rand()*W,rand()*H,.3+rand()*.6,.4+rand()*2.8,
-      i%2?'#608b1c13':'#fffcc029',rand()*3-1.5);
-  }
-  for(let i=0;i<140;i++){
-    const x=rand()*W, y=rand()*H;
-    oval(c,x-3,y,1.25,3,'#64a63a63',-.72);
-    oval(c,x,y-1,1.15,4,'#8ac3429c',.2);
-    oval(c,x+3,y+1,1,2.9,'#6bac2e65',.88);
-    if(i%4===0){
-      for(let j=0;j<5;j++) oval(c,x+4+Math.sin(j*TAU/5)*3,y-3+Math.cos(j*TAU/5)*3,2,2.3,'#fffef5df');
-      oval(c,x+4,y-3,2,2,'#ffbe2e');
-    }
-  }
-}
-
-const petals=[['#fff1b4','#ffce19','#f88b01'],['#ff98b3','#fa3f64','#c51645'],
-  ['#ffe5ec','#ff98b6','#e35383'],['#fffffb','#ffffee','#f5dcb6']];
-function tulip(c,x,y,s,index,tilt) {
-  c.save();
-  c.translate(x,y); c.scale(s,s); c.rotate(tilt);
-  c.fillStyle='#50892c';c.fillRect(-1.5,5,3,58);
-  for(const side of [-1,1]){
-    c.save();c.scale(side,1);
-    c.fillStyle=grad(c,6,63,'#abd641','#609c29','#2f7129');
-    c.beginPath();c.moveTo(0,59);c.quadraticCurveTo(4,24,19,18);
-    c.quadraticCurveTo(17,42,0,59);c.fill();
-    c.fillStyle='#cbeb659e';c.beginPath();c.moveTo(0,59);c.quadraticCurveTo(4,24,19,18);
-    c.quadraticCurveTo(9,31,0,59);c.fill();c.restore();
-  }
-  const [hi,mid,dark]=petals[index%4];
-  oval(c,0,1,10,12,dark);
-  for(const side of [-1,1]){
-    c.save(); c.scale(side,1);
-    const g=c.createLinearGradient(-4,9,9,-7);
-    g.addColorStop(0,dark);g.addColorStop(.6,mid);g.addColorStop(1,hi);
-    c.fillStyle=g; c.beginPath();c.moveTo(-5,10);
-    c.bezierCurveTo(-3,1,6,-10,11,-10);c.bezierCurveTo(16,-2,11,16,-5,10);c.fill();
-    oval(c,9,-3,1,4,'#ffffff61',.3);
-    c.restore();
-  }
-  c.restore();
-}
-
-export function clipScenery(c,shape){
-  c.beginPath();c.rect(0,0,W,H);edge(c,-.5,shape);edge(c,2.5,shape);
-  c.clip('evenodd');
-}
-
-export function field(venue,drawScenery,shape='oval',camera=null) {
+// A transparent track, drawn once at native resolution. Scenery stays
+// behind it, so pulling out past the edge never uncovers a blank canvas.
+export function trackLayer(venue,shape='oval') {
   const c=layer(),rand=seeded(7239);
-  if(drawScenery) {
-    c.save();drawScenery(c,venue.key);c.restore();
-  } else lawn(c,rand);
-  // Only the lanes use the same phone-safe transform as the runners.
-  if(camera){c.translate(camera.x,camera.y);c.scale(camera.scale,camera.scale);}
   const [startColor,middle,outer,endColor]=venue?.lanes||['#eb906e','#ffa184','#fa9b7c','#ee876c'];
   const laneLine=venue?.key==='xmas'?'#ffefc4':'#fffdf3';
   // Follow the same curves as the runners, with a narrow raised border.
@@ -396,19 +333,6 @@ export function field(venue,drawScenery,shape='oval',camera=null) {
       c.beginPath(); c.moveTo(-7,y-3); c.lineTo(0,y+3); c.lineTo(7,y-3); c.stroke();
     }
     c.restore();
-  }
-  if(drawScenery)return c.canvas;
-  // Keep all flowers in the grass, following both outer bends.
-  for(const side of [-1,1]) {
-    for(let i=0;i<7;i++) {
-      const x=24+i*13;
-      tulip(c,side===1?W-x:x,218-i*9+rand()*7,.55+rand()*.2,i%4,side*(rand()*.25+.06));
-    }
-  }
-  for(let i=0;i<4;i++) for(let j=0;j<26;j++) {
-    const x=j*22+rand()*11-10;
-    const y=893+i*27+rand()*11-116*Math.pow(Math.abs(x-cx)/cx,2.6);
-    tulip(c,x,y,.78+rand()*.5,Math.floor(rand()*4),rand()*.64-.32);
   }
   return c.canvas;
 }

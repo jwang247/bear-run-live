@@ -1,7 +1,7 @@
 // The virtual coach sits in screen space, clear of the lanes and the gift card.
 // Each moving part is drawn independently in a 240 × 144 tabletop.
 import {box,oval,grad,clamp,ease,mix,TAU} from './field.mjs';
-import {lowerRow} from './phone-stage.mjs';
+import {pawWindow} from './phone-stage.mjs';
 import {coachTiming as beats} from './coach-cues.mjs';
 import {ready} from './host-display.mjs';
 
@@ -177,7 +177,7 @@ export function coachDesk(){
     const phase=live?((s.lobby?s.now+time:time)%5)*TAU/5:0;
     const dx=21*Math.sin(phase),dy=10*Math.sin(2*phase)-dx*.1;
 
-    const {deskX,deskWidth:w,y,height:h,radius:r}=lowerRow;
+    const {deskX,deskWidth:w,y,height:h,radius:r}=pawWindow;
     c.save();c.translate(deskX,y);
     box(c,0,0,w,h,r,'#fffdf3','#fffef8',1.5,2);
     c.translate(3,3);

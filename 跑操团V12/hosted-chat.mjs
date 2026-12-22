@@ -1,7 +1,7 @@
 import {giftRule,giftForQuestion} from './gameplay/gifts.mjs';
 // Hosted replies are local, made from game state and the controlled vocabulary.
 // Neither the display nickname nor the original comment becomes a model prompt.
-import {LIMIT, ROUND, PHOTO, WARMUP, skies} from './gameplay/game.mjs';
+import {LIMIT, ROUND, PHOTO, WARMUP} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 import {speechText} from './companion.mjs';
 import {localLine} from './intents.mjs';
@@ -68,7 +68,7 @@ export function actionReceipt(game,cmd,result) {
 // (which already contains a name) or the viewer's raw message.
 export function viewerReply(g,cmd,text,notify,{kind='chat',fact='viewerReply',short=false,spoken=text}={}){
   feedback(g,cmd,text,kind);
-  if(!g.photo && speechText(spoken))notify({fact,roomAnswer:spoken,short},undefined,cmd.name);
+  if(!g.photo && speechText(spoken))notify({fact,roomAnswer:spoken,short},undefined,cmd.name,cmd.uid);
 }
 
 // Use a snapshot for spoken counts. A live countdown can advance by several
@@ -89,12 +89,17 @@ function giftUnavailable(g){
   if(g.players.length>=LIMIT && giftWindow!=='next')return '本场已满，暂勿送礼。';
 }
 
+const giftHelp='任意礼物都可以加入跑操哦！';
+const photoEntry='本场已入队的小熊，跑完一起合影。';
+const paceHelp='不用入队，投票时发「慢走」「常速」或「加速」。';
+const paceRules='票数最多的步速生效，平票或无人投票维持原速。';
+const paceDuration='每场开跑'+POLL_AT+'秒后开启步速投票，持续'+POLL_FOR+'秒。';
 function giftAdvice(g,uid,intent){
   const notice=giftUnavailable(g);
   if(notice)return notice;
   const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
-  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':'任意礼物都可以加入跑操哦！';
+  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':giftHelp;
   if(g.queueForNext(uid,giftForQuestion(intent).gift))return '剩余时间不足，这项动作排到下一场。';
 }
 
@@ -115,7 +120,7 @@ function help(g,intent,uid) {
       if(!photo && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
       return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
         ?'弹幕不能排队，实收的任意礼物排到下一场。'
-        :'弹幕不能入队，实际收到任意礼物就能加入跑操。');
+        :'关注和弹幕不能入队，任意礼物都可以。');
     case 'freePlay':return photo?commands(g):'弹幕不能入队，发「跳」或「找找」都能免费玩。';
     case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
@@ -129,10 +134,8 @@ function help(g,intent,uid) {
     case 'lapDuration':return '步速由弹幕票选，每圈用时会变。';
     case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
     case 'jumpCount':return room?'起跑后统计跳跃次数。':'提问时已跳'+g.jumpsThisRound+'次。';
-    case 'weather':case 'sun':case 'snow':case 'rain':
-      return room?'现在是'+skies[g.weather]+'，开跑后三人同选可换天气。':photo?'下一场开跑后可选天气。':'发「晴天」「下雨」或「下雪」，三人同选切换。';
     case 'jumpHelp':return photo?commands(g):'发「小熊跳一下」试试吧！';
-    case 'like':return '点赞不会入队，跑操时可以投天气票。';
+    case 'like':return '点赞是给小熊加油，不会入队。';
     case 'leader':return g.leader?'戴领队标记的小熊在排头。':'默认由一二和布布带队。';
     case 'napHelp':case 'haltHelp':return '开跑后自动前进，步速由弹幕票选。';
     case 'pacers':return '带星标的是系统陪跑，不占入队名额。';
@@ -142,12 +145,38 @@ function help(g,intent,uid) {
     case 'previousRace':{
       const p=g.previousRace;
       if(!p)return '首场合影后才能回顾哦。';
-      const activity=p.jumps?'，跳了'+p.jumps+'次':p.weatherPicks?'，换了'+p.weatherPicks+'次天气':'';
+      const activity=p.jumps?'，跳了'+p.jumps+'次':'';
       return '上场有'+p.count+'名队员，跑完'+p.laps+'圈'+activity+'。';
     }
     case 'reset':return '合影后重新组队，发「我在」查队。';
     default:return localLine(intent,state);
   }
+}
+
+// Only a common rule can be spoken once for several viewers. Re-evaluate
+// the rule before publishing, in case a seat or the gift window changed.
+export function sharedAnswer(g,fact,uid,body){
+  if(g.photo||!uid||!body)return false;
+  switch(fact){
+    case 'join':
+      if(g.ids.has(uid)||reservation(g,uid)||giftUnavailable(g)||g.nextInfo().giftWindow==='next')return false;
+      break;
+    case 'freePlay':
+      // The generic gift menu uses the freePlay speech channel too.
+      if(body===giftHelp)return giftAdvice(g,uid,'giftHelp')===body;
+      break;
+    case 'lapDuration':
+      if(body===paceHelp)return !g.host.pollClosed;
+      if(body===paceRules||body===paceDuration)return true;
+      break;
+    case 'photoHelp':
+      if(body===photoEntry)return true;
+      break;
+    case 'duration':case 'jumpHelp':case 'like':case 'lapTotal':
+    case 'pacers':case 'findHelp':break;
+    default:return false;
+  }
+  return help(g,fact,uid)===body;
 }
 
 // The caller has already verified the event and consumed its ID. Return only
@@ -165,15 +194,15 @@ export function answer(g,cmd,action,intent,notify){
     case 'roundNumber':return reply('现在是第'+g.round+'场，'+(room?'正在集合。':g.photo?'正在合影。':'跑操中。'));
     case 'paceSlow':case 'paceNormal':case 'paceFast':
       return reply(g.host.vote(uid,action.slice(4).toLowerCase()),g.host.poll?'vote':'help');
-    case 'paceRules':return reply('票数最多的步速生效，平票或无人投票维持原速。','help','lapDuration');
-    case 'paceWhen':return reply('每场开跑'+POLL_AT+'秒后开启步速投票，持续'+POLL_FOR+'秒。','help','lapDuration');
-    case 'paceChange':return reply('步速投票时，重发「慢走」「常速」或「加速」可改票。','help','lapDuration');
-    case 'voteHelp':
-      if(!g.host.poll)return reply('开跑后发「晴天」「下雨」或「下雪」，三人同选切换。','help','weather');
-      // Fall through to the active ballot.
-    case 'paceHelp':return reply('不用入队，投票时发「慢走」「常速」或「加速」。','help','lapDuration');
+    case 'paceRules':return reply(paceRules,'help','lapDuration');
+    case 'paceDuration':return reply(paceDuration,'help','lapDuration');
+    case 'paceNow':case 'paceWhen':case 'paceResult':
+      return reply(g.host.paceReply(action==='paceNow'),'help','lapDuration');
+    case 'paceChange':return reply(g.host.pollClosed?g.host.paceReply():'步速投票时，重发「慢走」「常速」或「加速」可改票。','help','lapDuration');
+    case 'paceHelp':return reply(g.host.pollClosed?g.host.paceReply():paceHelp,'help','lapDuration');
     case 'decline':return reply('本条未更改队伍，暂不支持中途退队。','help');
     case 'locate':return reply(locate(g,uid),'chat');
+    case 'callName':return reply('点到你啦，给你挥挥小熊掌！','chat');
     case 'drink': {
       if(g.photo)return reply('合影结束再一起喝水吧！');
       if(room)room.drinkUntil=room.time+4;
@@ -197,7 +226,6 @@ export function answer(g,cmd,action,intent,notify){
     case 'timeLeft':intent='time';break;
     case 'commands':return reply(commands(g));
     case 'seekHelp':return reply(g.photo?commands(g):'发「找找」，看图标跟着谁，答一二或布布。','help','freePlay');
-    case 'weatherHelp':return reply(g.photo?commands(g):'不用入队，跑操时三人选同种天气就切换。','help','weather');
     case 'course':return reply('这场是'+(g.trackShape==='oval'?'椭圆':'方形')+'跑道。');
     case 'outfit':return reply(g.photo?'小熊在跑道下雪时会换上冬装。':g.weather==='snow'?'下雪啦，一二穿粉衣，布布穿蓝衣。':
       g.weather==='rain'?'下雨啦，小熊会撑伞跑。':'晴天跑操，小熊穿日常装。');
@@ -205,8 +233,8 @@ export function answer(g,cmd,action,intent,notify){
     case 'musicRequest':return reply('跑操配乐自动播放，暂时不能点歌。');
     case 'kindWords':return reply('隔空抱抱，今天也辛苦啦！','chat');
     case 'talk':return reply('你喜欢晴天跑步，还是听小雨声？','chat');
-    case 'photoHelp':return reply(g.photo?commands(g):'本场已入队的小熊，跑完一起合影。','help','photoHelp');
-    case 'howTo':return reply(g.photo?commands(g):'发「跳」或「找找」就能玩，弹幕不能入队。','help','freePlay');
+    case 'photoHelp':return reply(g.photo?commands(g):photoEntry,'help','photoHelp');
+    case 'howTo':return reply(help(g,'freePlay',uid),'help','freePlay');
     case 'signup':intent='join';break;
     case 'freePlay':intent='freePlay';break;
     case 'giftHelp':return reply(giftAdvice(g,uid,action),'help','freePlay');
@@ -217,6 +245,5 @@ export function answer(g,cmd,action,intent,notify){
   if(intent==='missing')g.host.attention('check');
   const text=help(g,intent,uid);
   if(!text)return {ignored:'unsupported_command'};
-  const fact=['sun','rain','snow'].includes(intent)?'weather':intent;
-  return reply(text,'help',fact);
+  return reply(text,'help',intent);
 }

@@ -1,6 +1,7 @@
 // The original topic mode accepts only this fixed vocabulary. The separate
 // single-turn mode accepts one screened line, never an event or chat history.
 import {silentComment,singleMessage} from './intents.mjs';
+import {skies as sky} from './gameplay/game.mjs';
 import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -39,12 +40,9 @@ export const topics = Object.freeze({
   lead:['有小熊刚刚举旗领队，跟着它跑','小旗子一挥，咱们跟上！'],
   together:['有两只小熊刚刚牵手跑了起来','小手拉好，一起迈左脚！'],
   arrive:['一位新队员在操场上加入队伍','新队友来啦，跟上小脚印！'],
-  skySnow:['操场刚飘起雪花，形容跑步的趣事','雪花落在鼻尖上，凉丝丝！'],
-  skyRain:['操场刚下起小雨，形容跑步的趣事','小雨点在给咱们打鼓呢！'],
-  skySun:['阳光出来了，形容跑步的趣事','小影子也跟着跑起来啦！'],
   scene:['根据眼前的天气和跑步阶段解说一句，不虚构新事件','小脚丫跟着节拍，哒哒哒！'],
 });
-const sky={sun:'晴天',rain:'雨天',snow:'雪天'}, phase={start:'刚起跑',running:'正在跑圈',end:'即将合影',photo:'正在合影'};
+const phase={start:'刚起跑',running:'正在跑圈',end:'即将合影',photo:'正在合影'};
 export const model='deepseek-flash';
 export const speechText=t=>typeof t==='string' && t.length>=2 && t.length<=48 &&
   /^[\u3400-\u9fff0-9，。！？、…～「」“”]{2,48}$/u.test(t) &&

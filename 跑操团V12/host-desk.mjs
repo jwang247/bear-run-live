@@ -144,7 +144,7 @@ export function hostDesk(refresh){
     el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
     el('pollStats').hidden=!h.poll;
     if(h.poll)el('pollStats').textContent='慢走 '+h.poll.slow+' 票 · 常速 '+h.poll.normal+' 票 · 加速 '+h.poll.fast+' 票 · '+h.pollSeconds+' 秒后自动结算';
-    el('routeVote').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
+    el('raceSummary').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
       '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
     el('trialEntry').hidden=!simulated||closed;
     for(const b of el('trialEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
@@ -158,7 +158,7 @@ export function hostDesk(refresh){
     el('guideStatus').textContent=!live?'场次未运行':frame.phase==='photo'?'合影后自动开始下一轮':
       h.poll?'票数最高的步速生效，平票或无人投票时保持原速。':h.reviewGifts?'有礼物未读清，暂缓闲聊。':
       frame.activity?[frame.activity.title,frame.activity.hint].join('　'):
-      h.guide?'一二和布布会在安静时聊天。忙时跳过新口播，游戏动作照常。':'双熊闲聊已关，发「找找」仍可出题。';
+      h.guide?'双熊聊赛况，观众优先。同问合并回答，个人聊天不排队。':'双熊闲聊已关，发「找找」仍可出题。';
     if(simulated&&topic!==preset){
       topic=preset;
       const words=h.poll?['慢走','常速','加速','我在']:seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳','布布加油']:frame.phase==='race'?['我在','累了','跳','找找','一二加油','还有几圈']:['我在','我排第几','本轮口令'];
@@ -174,6 +174,7 @@ export function hostDesk(refresh){
       (c&&(chat||c.chatAccepted||c.chatSkipped)?'\n单句受理 '+c.chatAccepted+' · 本机发布 '+c.chats+' · 生成中 '+c.chatWaiting+' · 撤下 '+c.chatWithdrawn+
         ' · 未受理（含重复） '+c.chatSkipped+
         (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
+      (c?.groupReplies?'\n同问合并发布 '+c.groupReplies+' 条 · 共回应 '+c.groupViewers+' 人次':'')+
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
       (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请查看排队记录。':'')+
       (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+

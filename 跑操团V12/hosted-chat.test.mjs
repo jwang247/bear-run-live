@@ -191,7 +191,7 @@ test('统计只计业务事件，互动未开启、暂停、过期连接与重�
   assert.equal(g.players.length,1);
 });
 
-test('候跑直接显示操场；旧活动、点赞和选场不再改变状态，保留个人互动和天气',()=>{
+test('候跑直接显示操场；旧活动、点赞和选场不再改变状态，保留个人互动和场地天气',()=>{
   const {g,chat,gift,depart,latest,api,cues}=boot();
   const {venue,trackShape}=g.snapshot();
   assert.ok(venue&&trackShape);
@@ -221,10 +221,11 @@ test('候跑直接显示操场；旧活动、点赞和选场不再改变状态�
   assert.equal(g.venue,venue);assert.equal(g.trackShape,trackShape);
   assert.equal(chat('海边').intent,'venueHelp');
   assert.equal(chat('救布布').ignored,'retired_command');
-  chat('下雨');
-  assert.equal(chat('下雨').ignored,'already_voted');
-  chat('下雨','小青');assert.equal(api.votes().rain,2);
-  chat('下雨','小白');assert.equal(g.weather,'rain');assert.match(latest(),/已切换/);
+  for(const name of ['小雨','小青','小白']){
+    assert.equal(chat('下雨',name).intent,'weather');
+    assert.match(latest(),/天气跟着场地走/);
+    assert.equal(g.weather,venueFor(venue).sky);
+  }
   assert.equal(g.players.length,1);
   g.tick(10);chat('一二一');assert.equal(g.jumpsThisRound,1);
   chat('我累了');assert.ok(g.players[0].drinkUntil>g.now);
@@ -257,38 +258,41 @@ test('候跑问答显示实时热身倒计时，跑操的时间和圈数按现�
 });
 
 test('步速怎么投、何时开票和改票只解释规则，不代投或误答场地、天气和入队',()=>{
-  const {g,chat,depart,latest,api,cues}=boot(false);
+  const {g,chat,depart,latest,cues}=boot(false);
   g.host.open();
   const check=(query,intent,line)=>{
     assert.equal(chat(query).intent,intent,query);
     assert.match(latest(),line,query);
-    assert.doesNotMatch(latest(),/礼物|本场是|教练|主持|已选|改投/);
+    assert.doesNotMatch(latest(),/礼物|教练|主持|已选|改投/);
+    if(intent!=='weather')assert.doesNotMatch(latest(),/本场是|天气/);
     assert.equal(cues.at(-1).cue.roomAnswer,latest().split(' · ')[1],query);
     assert.ok(speechText(cues.at(-1).cue.roomAnswer),query);
   };
   check('步速投票什么时候开始？','paceWhen',/开跑60秒.*持续15秒/);
   check('平票怎么办','paceRules',/平票或无人投票维持原速/);
-  check('怎么投票','voteHelp',/晴天.*下雨.*下雪/);
+  for(const text of ['怎么投票','如何参与投票','投票怎么玩','投票发什么','投票怎么投','投票'])
+    check(text,'paceHelp',/慢走.*常速.*加速/);
+  check('投票时间','paceDuration',/开跑60秒.*持续15秒/);
+  check('投票规则','paceRules',/票数最多的步速生效/);
   assert.equal(g.host.poll,null);
   depart();g.tick(60);
   for(const query of ['步速投票怎么玩','速度怎么投票','我没进队能投步速吗','请问，怎么加速呀？']){
     check(query,'paceHelp',/不用入队.*慢走.*常速.*加速/);
   }
-  check('怎么投票？','voteHelp',/慢走.*常速.*加速/);
+  check('怎么投票？','paceHelp',/慢走.*常速.*加速/);
   assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:0});
   chat('加速');
   for(const query of ['怎么改票','能不能改票','还可以改投吗','步速投票怎么改票？']){
     check(query,'paceChange',/重发.*慢走.*常速.*加速.*改票/);
   }
   check('步速投票平票怎么办？','paceRules',/票数最多.*平票或无人投票维持原速/);
-  check('换天气要多少票','weatherHelp',/三人选同种天气/);
+  check('换天气要多少票','weather',/天气跟着场地走/);
   assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:1});
-  assert.deepEqual(api.votes(),{sun:0,rain:0,snow:0});
   assert.equal(g.players.length,0);
   chat('慢走');g.tick(15);
   assert.equal(g.host.pace,'slow');
   check('没人投票会怎样','paceRules',/维持原速/);
-  check('怎么投票','voteHelp',/晴天.*下雨.*下雪/);
+  check('怎么投票','paceHelp',/本场投票已结束/);
   assert.equal(chat('改投雪地').intent,'venueHelp');
 });
 

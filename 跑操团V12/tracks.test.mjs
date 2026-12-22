@@ -35,7 +35,7 @@ test('All eight courses stay fixed through warmup, running and the photo. Next r
   }
 });
 for(const shape of ['oval','square']){
-  test(shape+' · 4096 samples per lane stay continuous, centred on the lane, and clear of the menu',()=>{
+  test(shape+' · 4096 samples per lane stay continuous and centred on the lane',()=>{
     let min=Infinity,max=0;
     const steps=4096;
     for(const lane of [-.5,0,.3,1,1.7,2,2.5]){
@@ -44,14 +44,6 @@ for(const shape of ['oval','square']){
         const u=i/steps,p=track(u,0,lane,shape),opposite=track(u-.5,0,lane,shape);
         assert.ok(p.x>=14.999 && p.x<=525.001 && p.y>=154.49 && p.y<=877.51);
         assert.ok(Math.abs(opposite.x+p.x-540)<1e-6 && Math.abs(opposite.y+p.y-1032)<1e-6);
-        // Check both visible rounded cards, including their corner arcs.
-        // The transparent corners of the rectangular cache are not objects.
-        for(const [x,y,w,h,r] of [[156,328,228,50,24],[150,449,240,247,19]]){
-          const dx=Math.max(0,Math.abs(p.x-x-w/2)-(w/2-r));
-          const dy=Math.max(0,Math.abs(p.y-y-h/2)-(h/2-r));
-          const distance=Math.hypot(dx,dy)-r;
-          assert.ok(distance>(lane===2.5?3:17),'clear of infield cards');
-        }
         const d=Math.hypot(p.x-prev.x,p.y-prev.y);
         assert.ok(d>0 && d<1,'no teleports or stalls');
         if(lane===1){min=Math.min(d,min);max=Math.max(d,max);}

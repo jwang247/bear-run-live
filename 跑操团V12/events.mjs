@@ -4,11 +4,10 @@ import { createHash } from 'node:crypto';
 import {publicName} from './gift-lines.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {nextTalk,talkKey} from './track-talk.mjs';
-import { JUMP_TEXT, cleanChatText, cleanNickname, skies } from './gameplay/game.mjs';
+import { JUMP_TEXT, cleanChatText, cleanNickname } from './gameplay/game.mjs';
 import { chatCandidate, classify, hostedCommand, isConversationTopic, silentComment } from './intents.mjs';
 import {feedback,giftResult,actionReceipt,answer,viewerReply} from './hosted-chat.mjs';
 
-const skyTopics = {sun:'skySun',rain:'skyRain',snow:'skySnow'};
 const fields = new Set(['type', 'name', 'text', 'gift', 'count', 'id', 'uid', 'comboId']);
 const heartbeatMs = 10_000;
 const recentIds = 20_000;
@@ -49,60 +48,27 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   for(const k of Object.keys(hearts)) hearts[k]=metric(priorStats?.hearts?.[k]);
 
   const conversation=typeof onCue==='function';
-  const voters=new Set();
-  const ballot={sun:0,rain:0,snow:0};
-  let race=game.round, skyBeforeVote, chosenSky;
-  function clearBallot() {
-    voters.clear();
-    ballot.sun=ballot.rain=ballot.snow=0;
-  }
-  function resetVotes() {
-    clearBallot();
-    // A weather vote holds until the next result or the end of this race.
-    if (chosenSky && game.weatherMode===chosenSky) {
-      game.weatherMode=skyBeforeVote;
-      if (!game.photo) game.updateSky();
-    }
-    skyBeforeVote=chosenSky=undefined;
-    race=game.round;
-  }
-  function votes() {
-    source();
-    return {...ballot};
-  }
-  function notify(cue, localGift, addressee) {
+  function notify(cue, localGift, addressee, viewerKey) {
     if(!conversation || (game.lobby && !localGift && !cue.roomAnswer && !cue.trackLine))return;
     // Narration must not block, disconnect the reader, or replay a gift.
-    try { Promise.resolve(onCue(cue,localGift,addressee)).catch(()=>{}); } catch {}
+    try {
+      const accepted=onCue(cue,localGift,addressee,viewerKey);
+      Promise.resolve(accepted).catch(()=>{});
+      return accepted!==false;
+    } catch { return false; }
   }
-  function respond(intent,uid,name) {
-    if(intent==='greet'){
-      const tag=game.round+':'+game.phase+':'+uid;
-      if(game.paused||game.photo)return success({ignored:'greet_unavailable'});
-      if((greetings.get(tag)??-Infinity)>clock())return success({intent:'greet'});
+  function greet(uid,name) {
+    const tag=game.round+':'+game.phase+':'+uid;
+    if(game.paused||game.photo)return success({ignored:'greet_unavailable'});
+    if((greetings.get(tag)??-Infinity)<=clock() && notify({topic:'greet'},{greet:true,name,uid}))
       remember(greetings,tag,clock()+20000,1024);
-      notify({topic:'greet'},{greet:true,name,uid});
-    }else if (Object.hasOwn(skyTopics,intent)) {
-      if (game.photo || game.paused) return success({ignored:'vote_unavailable'});
-      if (voters.has(uid)) return success({ignored:'already_voted'});
-      voters.add(uid);
-      if (++ballot[intent]===3) {
-        if (!chosenSky || chosenSky!==game.weatherMode) skyBeforeVote=game.weatherMode;
-        chosenSky=intent;
-        game.dispatch({type:'weather',value:intent});
-        game.weatherPicks++;
-        clearBallot();
-        notify({topic:skyTopics[intent]});
-      }
-    }
-    return success({intent});
+    return success({intent:'greet'});
   }
 
   function source() {
     if (!heartbeat) return { connected: false, reason: 'waiting', ageMs: null };
     const ageMs = Math.round(clock() - heartbeat.at);
     const fresh = clock() - heartbeat.at < heartbeatMs;
-    if (race!==game.round || ((!fresh || !heartbeat.connected || game.photo) && (voters.size || chosenSky))) resetVotes();
     return {
       connected: heartbeat.connected && fresh,
       reason: fresh ? (heartbeat.connected ? 'connected' : 'reported-offline') : 'expired',
@@ -117,8 +83,6 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       return fail(400, 'invalid_heartbeat');
     }
     // The observer may attach diagnostic text. Keep names and arbitrary text out of status.
-    // A stale interval may have gone unobserved while the computer slept.
-    if (heartbeat && clock()-heartbeat.at>=heartbeatMs) resetVotes();
     heartbeat = { at: clock(), connected: value.connected };
     if(!value.connected)game.coach.reset();
     return success({ source: source() });
@@ -153,19 +117,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     }
     const intent=special?null:classify(text);
     if(intent==='greet'||special?.action==='sayHello'){
-      const response=respond('greet',uid,name);
+      const response=greet(uid,name);
       feedback(game,command,game.photo?'欢迎来看合影！':nextTalk(game,'greet'));
-      return response;
-    }
-    if(!game.lobby && Object.hasOwn(skyTopics,intent)){
-      const response=respond(intent,uid,name);
-      const reason=response.body.ignored;
-      const receipt=reason==='already_voted'?'这轮已投过天气票':
-        reason?'等下一场开跑再选天气':ballot[intent]?skies[intent]+'已有'+ballot[intent]+'票，三票切换':'已切换为'+skies[intent];
-      // The deciding vote already triggered one collective weather line.
-      if(!reason && ballot[intent])viewerReply(game,command,receipt,notify,
-        {fact:'weather',spoken:'已记下你的'+skies[intent]+'票啦！'});
-      else feedback(game,command,receipt,reason?'warn':'chat');
       return response;
     }
     let conversationKey=special?.action==='aside'?special.key:isConversationTopic(intent)?talkKey(intent,text):null;
@@ -197,7 +150,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
           cue.topic=intent;
           if(key!==intent)cue.focus=key;
         }
-        notify(cue,undefined,name);
+        notify(cue,undefined,name,uid);
       }
       return success({intent:intent||key});
     }
@@ -304,6 +257,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     // The game already owns the next-round reservation. Keep the counters
     // and duplicate protection, but never announce a place in the queue.
     if(queued)return success({action:lastAction});
+    const highlight=command.gift ? (returning ? giftRule(command.gift)?.icon : 'join') : 'jump';
+    if(highlight)game.activities.record(game,highlight);
     if(command.gift){
       feedback(game,command,giftResult(game,command,returning),'gift');
       if(game.host.gifts)game.coach.react(action==='小心心'?'heart':['墨镜','闪耀星辰'].includes(action)?'cheer':'gift');
@@ -346,5 +301,5 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   function markFrame(){
     if(game.phase==='race' && game.effects.some(e=>e.kind==='emperor' && e.at<=game.now && e.until>game.now))glasses.lastFrameAt=Date.now();
   }
-  return { game, heartbeatUpdate, event, summary, votes, resetVotes, restoreCounters, markFrame, setReaderHealth(value){readerHealth=value;} };
+  return { game, heartbeatUpdate, event, summary, restoreCounters, markFrame, setReaderHealth(value){readerHealth=value;} };
 }
