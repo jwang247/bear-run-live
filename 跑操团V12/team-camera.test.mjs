@@ -311,6 +311,26 @@ test('手机跟拍给两派队尾各留出一个普通跟跑位，直道、过�
   }
 });
 
+test('放大跑道后，直道和弯道上两位队长仍带着原大小的队伍通过',()=>{
+  for(const shape of ['square','oval']){
+    const s=snapshot(game(shape,0));
+    for(const phase of [.075,.325,.575,.825]){
+      const {group}=teamScene(s,s.now,phase,new Map());
+      const camera=teamCamera(group);
+      allInFrame(group,camera);
+      // A proportionately stretched team would zoom back out to ~0.85.
+      assert.ok(camera.scale>.94 && camera.scale<=1.04);
+      for(const camp of ['yi','bu']){
+        const runners=group.filter(a=>a.p.camp===camp).sort((a,b)=>a.p.row-b.p.row);
+        const [first,second]=runners.slice(1);
+        assert.ok(Math.abs(second.p.row-first.p.row-.6)<1e-8);
+        const separation=Math.hypot(first.x-second.x,first.y-second.y);
+        assert.ok(separation>36 && separation<88);
+      }
+    }
+  }
+});
+
 test('两侧直道都多露出一点内场，不挤占外侧队员和队尾的位置',()=>{
   const {left,right}=teamFrame;
   for(const shape of ['oval','square'])for(const front of [.25,.75]){

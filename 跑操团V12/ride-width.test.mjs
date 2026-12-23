@@ -35,7 +35,7 @@ for(const shape of ['oval','square']){
           checkBounds(a,shape);
           const width=2*a.half;
           assert.ok(width>60);
-          if(i===Math.round(frames*.25))assert.ok(width>80 && width<=82);
+          if(i===Math.round(frames*.25))assert.ok(width>98 && width<=100);
           if(i>0)assert.ok(Math.abs(width-previous.get(a.p.id))<1.2);
           previous.set(a.p.id,width);
         }

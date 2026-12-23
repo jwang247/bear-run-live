@@ -13,7 +13,7 @@ import {drawRaceLanes,drawNitro,drawPeels} from './race-effects.mjs';
 import {sprintRibbon,teamDisc,captainBadge} from './camp-effects.mjs';
 import {campStyle,drawBadges,drawName,fitName} from './nametags.mjs';
 import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules} from './game.mjs';
-import {trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {trackScale,trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const forest='#193f2b';
 const rand=seeded(8283);
@@ -212,7 +212,7 @@ function drawWelcome(c,a){
 }
 
 // One ordinary gap plus a little room for the trailing name tag.
-const tailRows=1;
+const tailRows=1/trackScale;
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -440,7 +440,7 @@ function course(v,shape,teams){
     c.save();
     c.beginPath();c.rect(0,140,W,745);c.clip();
     playSpace(c,camera);
-    c.drawImage(lanes,trackBounds.left,0,trackBounds.width,H);
+    c.drawImage(lanes,trackBounds.left,0,trackBounds.width,trackBounds.height);
     drawRaceLanes(c,state,t);
     c.restore();
     for(const [y,h] of [[140,62],[675,210]])c.drawImage(edges.canvas,0,y*2,W*2,h*2,0,y,W,h);

@@ -1,6 +1,6 @@
 import {drawBear} from './bears.mjs';
 import {drawRide,rideExtents} from './rides.mjs';
-import {trackBounds,clampTrackX,track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
+import {trackBounds,clampTrackX,track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W} from './field.mjs';
 
 function stroke(c,points,width,color){
   c.beginPath(); c.moveTo(...points[0]);
@@ -196,7 +196,7 @@ export function drawJets(c,jets,t){
     const oX=x+23*dx,oY=y+23*dy;
     for(const {q,start} of active)jet(c,oX,oY,q.x,q.y,elapsed-start,t,Math.min(1.14,spacing+.23));
     if(!active.length && elapsed>.08){
-      jet(c,oX,oY,focus?.x??clampTrackX(x+80*dx,24),focus?.y??clamp(y+80*dy,trackBounds.top+11,H-24),elapsed,t,duration);
+      jet(c,oX,oY,focus?.x??clampTrackX(x+80*dx,24),focus?.y??clamp(y+80*dy,trackBounds.top+11,trackBounds.height-24),elapsed,t,duration);
     }
     c.translate(x+dx*14,y+dy*14);c.rotate(angle);if(dx<0)c.scale(1,-1);
     box(c,-6,-2,8,15,3,'#ff9a41','#632c22',1.4);

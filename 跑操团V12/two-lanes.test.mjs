@@ -40,22 +40,23 @@ test('所有场地只铺两层跑道，共用中央一条分界线',t=>{
     fills.length=paths.length=translations.length=0;
     trackLayer(venue,shape,campStyle);
     assert.deepEqual(fills,[campStyle.yi.road,campStyle.bu.road]);
-    assert.deepEqual(paths,[[288,198],[198,108]]);
-    assert.deepEqual(translations[0],[24,0]);
+    assert.deepEqual(paths,[[346,238],[238,130]]);
+    assert.deepEqual(translations[0],[82,0]);
   }
 });
 
-test('内场横向净宽 216，四边扩大时直道、终点和两派宽度保持对齐',()=>{
+test('内场横向净宽 260，四边扩大时直道、终点和两派宽度保持对齐',()=>{
   assert.equal(trackBounds.width,trackBounds.right-trackBounds.left);
   for(const shape of shapes){
     const width=lane=>track(.25,0,lane,shape).x-track(.75,0,lane,shape).x;
     const height=lane=>track(.5,0,lane,shape).y-track(0,0,lane,shape).y;
-    assert.equal(width(2.5),216);
-    assert.equal(height(2.5),shape==='oval'?432:388);
-    assert.equal(width(-.5),576);
+    assert.equal(width(2.5),260);
+    assert.equal(height(2.5),shape==='oval'?518:466);
+    assert.equal(width(-.5),692);
+    assert.equal(height(-.5),shape==='oval'?950:898);
     for(const lane of [-.5,1]){
-      assert.equal(width(lane)-width(lane+1.5),180);
-      assert.equal(height(lane)-height(lane+1.5),180);
+      assert.equal(width(lane)-width(lane+1.5),216);
+      assert.equal(height(lane)-height(lane+1.5),216);
       assert.equal(track(0,0,lane,shape).x,270);
     }
   }
@@ -182,7 +183,7 @@ test('单列连同队长不超过四分之一圈，六名队员通过最紧的�
   }
 });
 
-test('直道每派宽 90 逻辑像素，两列中心相隔 45，切换时保留原本的熊身大小',()=>{
+test('直道每派宽 108 逻辑像素，两列中心相隔 54，切换时保留原本的熊身大小',()=>{
   for(const shape of shapes){
     const g=new LobbyGame({preview:true,runningOrder});
     g.trackShape=shape;
@@ -205,10 +206,10 @@ test('直道每派宽 90 逻辑像素，两列中心相隔 45，切换时保留�
     for(const [side,edge] of [['yi',-.5],['bu',1]]){
       const x=lane=>track(.25,0,lane,shape).x;
       const files=[...new Set(both.filter(a=>a.p.camp===side).map(a=>x(a.p.lane)))].sort((a,b)=>b-a);
-      assert.equal(x(edge)-x(edge+1.5),90);
-      assert.equal(files[0]-files[1],45);
-      assert.equal(x(edge)-files[0],22.5);
-      assert.equal(files[1]-x(edge+1.5),22.5);
+      assert.equal(x(edge)-x(edge+1.5),108);
+      assert.equal(files[0]-files[1],54);
+      assert.equal(x(edge)-files[0],27);
+      assert.equal(files[1]-x(edge+1.5),27);
     }
   }
 });

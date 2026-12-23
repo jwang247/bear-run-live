@@ -1,6 +1,6 @@
 // All lane artwork is painted in track space, underneath names and runners.
 // A lane owns the animation even when its original sender has switched sides.
-import {trackBounds,track,clipCampTrack,laneRail,box,oval,clamp,mix,TAU,H} from './field.mjs';
+import {trackBounds,track,clipCampTrack,laneRail,box,oval,clamp,mix,TAU} from './field.mjs';
 import {campLane,LAP_METERS,RACE_LAPS} from './game.mjs';
 
 function line(c,stroke,width){
@@ -89,7 +89,7 @@ export function drawRaceLanes(c,s,t){
     const royal=a.theme==='emperor',u=a.meters/LAP_METERS;
     if(a.ride){
       // Keep the pink/blue team colour visible through the gilding.
-      c.fillStyle=royal?'#ff901c88':'#4828ae98';c.fillRect(trackBounds.left,0,trackBounds.width,H);
+      c.fillStyle=royal?'#ff901c88':'#4828ae98';c.fillRect(trackBounds.left,0,trackBounds.width,trackBounds.height);
       for(const sign of [-1,1]){
         laneRail(c,lane+sign*.61,shape);
         line(c,royal?'#e79421':'#653be8',10);

@@ -6,9 +6,9 @@ export const mix=(a,b,u)=>a+(b-a)*u;
 export const ease=x=>(x=clamp(x),x*x*(3-2*x));
 export const TAU=Math.PI*2;
 
-export function layer(width=W) {
+export function layer(width=W,height=H) {
   const surface=document.createElement('canvas');
-  surface.width=width*2; surface.height=H*2;
+  surface.width=width*2; surface.height=height*2;
   const c=surface.getContext('2d');
   c.scale(2,2);
   return c;
@@ -49,18 +49,21 @@ export function seeded(seed) {
   return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0; return seed/4294967296;};
 }
 
-// The course extends beyond the fixed HUD. Enlarge the infield on all
-// four sides without stretching either lane, the runners or the camera.
-const expansion=24;
-const cx=W/2, top=364, bottom=668, straight=bottom-top;
-export const trackCenterY=(top+bottom)/2;
+// Track coordinates are independent of the portrait viewport. Scale
+// the course about its centre, keeping the finish line at the same x.
+export const trackScale=1.2,trackCenterY=516;
+const cx=W/2,straight=2*Math.round(152*trackScale);
+const top=trackCenterY-straight/2,bottom=trackCenterY+straight/2;
 // Each band is 1.5 lane units wide. Keep both files equally far from
 // the painted edges and keep the centre stripe between the teams clear.
-const laneUnit=60, fileOffset=.375;
-const rx=lane=>174+expansion+laneUnit*(1-lane);
-const ry=lane=>130+expansion+laneUnit*(1-lane);
+const laneUnit=60*trackScale, fileOffset=.375;
+const rx=lane=>Math.round(198*trackScale)+laneUnit*(1-lane);
+const ry=lane=>Math.round(154*trackScale)+laneUnit*(1-lane);
+// Leave six pixels for the outer stroke, including the bottom turn.
+const halfLayer=Math.ceil(rx(-.5)+6);
 export const trackBounds=Object.freeze({
-  left:-expansion,right:W+expansion,width:W+2*expansion,top:top-ry(-.5)
+  left:cx-halfLayer,right:cx+halfLayer,width:2*halfLayer,
+  top:top-ry(-.5),height:Math.ceil(bottom+ry(-.5)+6)
 });
 export const clampTrackX=(x,inset)=>clamp(x,trackBounds.left+inset,trackBounds.right-inset);
 
@@ -233,7 +236,7 @@ export function runningOrder(state,front=state.front??0) {
   const carried=new Set(active.filter(e=>e.kind==='hug').map(e=>e.partner));
   const roles=new Map(active.filter(e=>['emperor','tycoon','hug'].includes(e.kind)).map(e=>[e.id,e.kind]));
   const big=players.some(p=>p.id===leader && p.giant>now);
-  const duckGap=gap+.24+(big?.65:0);
+  const duckGap=(gap+.24+(big?.65:0))/trackScale;
   const escorts=source?companionRow(round,players,companionSeed):[];
   const runners=players.filter(p=>!carried.has(p.id)).map(p=>{
     const camp=p.id===yiMate?'yi':p.id===buMate?'bu':p.camp??(p.white?'yi':'bu');
@@ -270,10 +273,10 @@ export function runningOrder(state,front=state.front??0) {
     const step=wide?.5:1;
     const ruler=distanceRuler(trackShape,camp,wide);
     const unit=ruler.lap/20;
-    // A short single file should only use about a fifth of a lap, even
-    // with six followers. The first gap leaves space for the captain's badge.
-    const pitch=wide?1.04:.72;
-    const captainGap=1.08;
+    // A row is 1/20 of a lap. Keep physical gaps stable as the track
+    // grows so the camera need not zoom back out to fit the same team.
+    const pitch=(wide?1.04:.72)/trackScale;
+    const captainGap=1.08/trackScale;
     const span=head?17.8-duckGap:18.9;
     // Reserve room before and after each large prop. A pair of vehicles
     // needs more space than a vehicle alongside an ordinary runner.
@@ -286,9 +289,9 @@ export function runningOrder(state,front=state.front??0) {
     const headroom=firstFile.length?captainGap-pitch:0;
     const intervals=(firstFile.length?1+fileGaps(firstFile.length):0)+(trailing?fileGaps(normal.length):0);
     // Keep the last runner well behind the head of the previous lap.
-    const ratio=clamp((span-.57*intervals)/Math.max(1,reserve+headroom));
+    const ratio=clamp((span-.57*intervals/trackScale)/Math.max(1,reserve+headroom));
     const spacing=Math.min(pitch,(span-(reserve+headroom)*ratio)/Math.max(1,intervals));
-    const compact=clamp((pitch-spacing)/.29);
+    const compact=clamp((pitch-spacing)*trackScale/.29);
     // Vehicles and the inner file need uniform physical distances through bends.
     const correction=(special.length || (wide && camp==='bu'))?1:compact;
     const behind=correction?ruler.behind(front,first.row):null;
@@ -326,7 +329,8 @@ export function runningOrder(state,front=state.front??0) {
 // A portrait-sized square course. Border paths and positions share these
 // dimensions. A little more space above each straight keeps the scenery visible.
 function square(lane){
-  const radius=94+expansion+44*(1-lane),x=rx(lane),y=256-expansion+laneUnit*(lane-1);
+  const radius=Math.round(118*trackScale)+44*trackScale*(1-lane);
+  const x=rx(lane),y=trackCenterY-Math.round(284*trackScale)+laneUnit*(lane-1);
   return {x,y,radius,flat:x-radius,side:top+bottom-2*(y+radius)};
 }
 const middle=square(1);
@@ -413,7 +417,7 @@ export function clipCampTrack(c,camp,shape){
   c.clip('evenodd');
   const start=track(0,0,-.5,shape).y,end=track(0,0,2.5,shape).y;
   const tile=(end-start)/22;
-  c.beginPath();c.rect(trackBounds.left,0,trackBounds.width,H);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
+  c.beginPath();c.rect(trackBounds.left,0,trackBounds.width,trackBounds.height);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
 }
 
 export function laneRail(c,lane,shape){
@@ -423,7 +427,7 @@ export function laneRail(c,lane,shape){
 // A transparent track, drawn once at native resolution. Scenery stays
 // behind it, so pulling out past the edge never uncovers a blank canvas.
 export function trackLayer(venue,shape='oval',teams) {
-  const c=layer(trackBounds.width),rand=seeded(7239);
+  const c=layer(trackBounds.width,trackBounds.height),rand=seeded(7239);
   c.translate(-trackBounds.left,0);
   const [startColor,middle,outer,endColor]=venue?.lanes||['#eb906e','#ffa184','#fa9b7c','#ee876c'];
   const laneLine=venue?.key==='xmas'?'#ffefc4':'#fffdf3';
@@ -432,12 +436,12 @@ export function trackLayer(venue,shape='oval',teams) {
   c.strokeStyle=venue?.ink||'#ab5a47';c.globalAlpha=.38;c.lineWidth=9;c.stroke();c.globalAlpha=1;
   for(const [i,camp] of ['yi','bu'].entries()) {
     c.beginPath();edge(c,boundaries[i],shape);edge(c,boundaries[i+1],shape);
-    c.fillStyle=grad(c,160,860,...(teams?.[camp]?.road??[startColor,i===1?middle:outer,endColor]));
+    c.fillStyle=grad(c,trackBounds.top,trackBounds.height-6,...(teams?.[camp]?.road??[startColor,i===1?middle:outer,endColor]));
     c.fill('evenodd');
     c.save(); c.clip('evenodd');
-    for(let j=0;j<8300;j++) {
+    for(let j=0;j<8300*trackScale*trackScale;j++) {
       c.fillStyle=j%2?'#fffdf455':'#6b433024';
-      c.fillRect(trackBounds.left+rand()*trackBounds.width,rand()*H,1.4,.9);
+      c.fillRect(trackBounds.left+rand()*trackBounds.width,rand()*trackBounds.height,1.4,.9);
     }
     c.restore();
   }
