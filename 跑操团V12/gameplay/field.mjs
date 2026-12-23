@@ -6,9 +6,9 @@ export const mix=(a,b,u)=>a+(b-a)*u;
 export const ease=x=>(x=clamp(x),x*x*(3-2*x));
 export const TAU=Math.PI*2;
 
-export function layer() {
+export function layer(width=W) {
   const surface=document.createElement('canvas');
-  surface.width=W*2; surface.height=H*2;
+  surface.width=width*2; surface.height=H*2;
   const c=surface.getContext('2d');
   c.scale(2,2);
   return c;
@@ -49,13 +49,21 @@ export function seeded(seed) {
   return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0; return seed/4294967296;};
 }
 
+// The course extends beyond the fixed HUD. Enlarge the infield on all
+// four sides without stretching either lane, the runners or the camera.
+const expansion=24;
 const cx=W/2, top=364, bottom=668, straight=bottom-top;
 export const trackCenterY=(top+bottom)/2;
 // Each band is 1.5 lane units wide. Keep both files equally far from
 // the painted edges and keep the centre stripe between the teams clear.
 const laneUnit=60, fileOffset=.375;
-const rx=lane=>174+laneUnit*(1-lane);
-const ry=lane=>130+laneUnit*(1-lane);
+const rx=lane=>174+expansion+laneUnit*(1-lane);
+const ry=lane=>130+expansion+laneUnit*(1-lane);
+export const trackBounds=Object.freeze({
+  left:-expansion,right:W+expansion,width:W+2*expansion,top:top-ry(-.5)
+});
+export const clampTrackX=(x,inset)=>clamp(x,trackBounds.left+inset,trackBounds.right-inset);
+
 // Invert the divider's arc length so that the group stays aligned
 // and the reference path maintains a constant speed through both turns.
 const samples=160, quarter=TAU/4, lengths=new Float64Array(samples+1);
@@ -318,7 +326,7 @@ export function runningOrder(state,front=state.front??0) {
 // A portrait-sized square course. Border paths and positions share these
 // dimensions. A little more space above each straight keeps the scenery visible.
 function square(lane){
-  const radius=94+44*(1-lane),x=rx(lane),y=256+laneUnit*(lane-1);
+  const radius=94+expansion+44*(1-lane),x=rx(lane),y=256-expansion+laneUnit*(lane-1);
   return {x,y,radius,flat:x-radius,side:top+bottom-2*(y+radius)};
 }
 const middle=square(1);
@@ -405,7 +413,7 @@ export function clipCampTrack(c,camp,shape){
   c.clip('evenodd');
   const start=track(0,0,-.5,shape).y,end=track(0,0,2.5,shape).y;
   const tile=(end-start)/22;
-  c.beginPath();c.rect(0,0,W,H);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
+  c.beginPath();c.rect(trackBounds.left,0,trackBounds.width,H);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
 }
 
 export function laneRail(c,lane,shape){
@@ -415,7 +423,8 @@ export function laneRail(c,lane,shape){
 // A transparent track, drawn once at native resolution. Scenery stays
 // behind it, so pulling out past the edge never uncovers a blank canvas.
 export function trackLayer(venue,shape='oval',teams) {
-  const c=layer(),rand=seeded(7239);
+  const c=layer(trackBounds.width),rand=seeded(7239);
+  c.translate(-trackBounds.left,0);
   const [startColor,middle,outer,endColor]=venue?.lanes||['#eb906e','#ffa184','#fa9b7c','#ee876c'];
   const laneLine=venue?.key==='xmas'?'#ffefc4':'#fffdf3';
   // Follow the same curves as the runners, with a narrow raised border.
@@ -428,7 +437,7 @@ export function trackLayer(venue,shape='oval',teams) {
     c.save(); c.clip('evenodd');
     for(let j=0;j<8300;j++) {
       c.fillStyle=j%2?'#fffdf455':'#6b433024';
-      c.fillRect(rand()*W,rand()*H,1.4,.9);
+      c.fillRect(trackBounds.left+rand()*trackBounds.width,rand()*H,1.4,.9);
     }
     c.restore();
   }

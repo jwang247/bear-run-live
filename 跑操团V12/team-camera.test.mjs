@@ -311,6 +311,23 @@ test('手机跟拍给两派队尾各留出一个普通跟跑位，直道、过�
   }
 });
 
+test('两侧直道都多露出一点内场，不挤占外侧队员和队尾的位置',()=>{
+  const {left,right}=teamFrame;
+  for(const shape of ['oval','square'])for(const front of [.25,.75]){
+    const group=[.25,1.75].map((lane,id)=>({p:{id},...track(front,0,lane,shape),size:42,
+      trail:track(front,1,lane,shape)}));
+    const camera=teamCamera(group);
+    allInFrame(group,camera);
+    const centre=track(front,0,1,shape);
+    const shift=camera.x+centre.x*camera.scale-(left+right)/2;
+    assert.ok((front===.25?shift:-shift)>14 && Math.abs(shift)<26);
+    for(const {trail} of group){
+      const x=camera.x+trail.x*camera.scale;
+      assert.ok(Math.min(x-left,right-x)>33);
+    }
+  }
+});
+
 test('队尾新增留白时镜头逐帧后移，不瞬间拉远，也不改变小熊位置',()=>{
   const a={p:{id:1},x:240,y:310,size:32},b={p:{id:2},x:400,y:310,size:32};
   const start=teamCamera([a,b]);

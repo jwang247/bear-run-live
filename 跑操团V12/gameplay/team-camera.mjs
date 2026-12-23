@@ -1,4 +1,4 @@
-import {clamp,mix} from './field.mjs';
+import {clamp,mix,trackCenterY,W} from './field.mjs';
 
 // Screen coordinates. The narrowest supported centre crop is 432 × 960.
 // Leave room for the speech row above and the gift list below.
@@ -7,6 +7,14 @@ const {left,right,top,bottom}=teamFrame;
 const inset=28,maxZoom=1.04;
 const halfWidth=33,halfHeight=28,labelHeight=27;
 const midX=(left+right)/2,midY=(top+bottom)/2;
+
+// On a straight the far side of the infield is often off-screen. Use
+// spare space to show more of the inside, preserving the full tail inset.
+function aimAtInfield(lo,hi,centre,extent,scale){
+  const mid=(lo+hi)/2;
+  const spare=Math.max(0,((extent-2*inset)/scale-(hi-lo))/2);
+  return mid+clamp((centre-mid)*.1,-spare,spare);
+}
 
 // Work in world space until the final projection. In particular, never
 // average lap fractions: the front and tail frequently straddle the finish.
@@ -36,7 +44,9 @@ export function teamCamera(group,previous,dt=0) {
     aimB=Math.max(aimB,trail.y+halfHeight);
   }
   const target=Math.min(maxZoom,(right-left-2*inset)/(aimR-aimL),(bottom-top-2*inset)/(aimB-aimT));
-  let scale=target,x=(aimL+aimR)/2,y=(aimT+aimB)/2;
+  let scale=target;
+  let x=aimAtInfield(aimL,aimR,W/2,right-left,target);
+  let y=aimAtInfield(aimT,aimB,trackCenterY,bottom-top,target);
   if(previous && dt>=0 && dt<1){
     const pan=1-Math.exp(-dt/.18);
     x=mix((midX-previous.x)/previous.scale,x,pan);

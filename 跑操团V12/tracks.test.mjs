@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gifts,giftRule,giftImages,giftForQuestion} from './gameplay/gifts.mjs';
-import {track} from './gameplay/field.mjs';
+import {track,trackBounds} from './gameplay/field.mjs';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {ROUND,PHOTO,LAP} from './gameplay/game.mjs';
 import {venues} from './gameplay/venues.mjs';
@@ -42,13 +42,14 @@ for(const shape of ['oval','square']){
       let prev=track(0,0,lane,shape);
       for(let i=1;i<=steps;i++){
         const u=i/steps,p=track(u,0,lane,shape),opposite=track(u-.5,0,lane,shape);
-        assert.ok(p.x>=5.999 && p.x<=534.001 && p.y>=143.999 && p.y<=888.001);
+        assert.ok(p.x>=trackBounds.left+5.999 && p.x<=trackBounds.right-5.999);
+        assert.ok(p.y>=119.999 && p.y<=912.001);
         assert.ok(Math.abs(opposite.x+p.x-540)<1e-6 && Math.abs(opposite.y+p.y-1032)<1e-6);
         const d=Math.hypot(p.x-prev.x,p.y-prev.y);
         assert.ok(d>0 && d<1,'no teleports or stalls');
         if(lane===1){min=Math.min(d,min);max=Math.max(d,max);}
         if(shape==='square'){
-          const r=94+44*(1-lane),a=174+60*(1-lane),b=260+60*(1-lane);
+          const r=118+44*(1-lane),a=198+60*(1-lane),b=284+60*(1-lane);
           const dx=Math.max(0,Math.abs(p.x-270)-a+r),dy=Math.max(0,Math.abs(p.y-516)-b+r);
           assert.ok(Math.abs(Math.hypot(dx,dy)-r)<1e-6,'on the painted roundRect');
         }

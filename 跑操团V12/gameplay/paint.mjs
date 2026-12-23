@@ -13,7 +13,7 @@ import {drawRaceLanes,drawNitro,drawPeels} from './race-effects.mjs';
 import {sprintRibbon,teamDisc,captainBadge} from './camp-effects.mjs';
 import {campStyle,drawBadges,drawName,fitName} from './nametags.mjs';
 import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules} from './game.mjs';
-import {trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const forest='#193f2b';
 const rand=seeded(8283);
@@ -189,7 +189,7 @@ function heartArrival(a,age,front,slot,shape,busy){
   if(age<1.25){
     const {x,y}=track(front-(busy?.026:.046)*(1-u),slot.row,slot.lane,shape);
     const lift=busy?34:54;
-    a.x=clamp(x,a.size*.56,W-a.size*.56);
+    a.x=clampTrackX(x,a.size*.56);
     a.y=y-lift*arc-8*Math.sin(Math.PI*settle);
     a.shadow=[a.x,y];
     a.arrival=age;
@@ -356,9 +356,9 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
       paired:!!p.mate,weather:s.weather,warmup});
     if(a.arrival!=null)drawWelcome(c,a);
     if(a.tilt)c.restore();
-    if((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t))waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
+    if((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t))waterCup(c,clampTrackX(x+dir*.32*size,13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
-    if (x<=0 || x>=W) continue;
+    if (x<=trackBounds.left || x>=trackBounds.right) continue;
     const top=y-size*(s.weather!=='sun' ? .67 : .55);
     obstacles.push({x,y,w:size*.82,h:size*.90});
     obstacles.push({x,y:y-size*.12,w:size*.74,h:size*.57,weight:32});
@@ -440,7 +440,7 @@ function course(v,shape,teams){
     c.save();
     c.beginPath();c.rect(0,140,W,745);c.clip();
     playSpace(c,camera);
-    c.drawImage(lanes,0,0,W,H);
+    c.drawImage(lanes,trackBounds.left,0,trackBounds.width,H);
     drawRaceLanes(c,state,t);
     c.restore();
     for(const [y,h] of [[140,62],[675,210]])c.drawImage(edges.canvas,0,y*2,W*2,h*2,0,y,W,h);

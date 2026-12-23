@@ -1,6 +1,6 @@
 import {drawBear} from './bears.mjs';
 import {drawRide,rideExtents} from './rides.mjs';
-import {track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
+import {trackBounds,clampTrackX,track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
 
 function stroke(c,points,width,color){
   c.beginPath(); c.moveTo(...points[0]);
@@ -85,8 +85,8 @@ export function arrangeEffects(group,s,t,front){
         if(phase<=0||phase>=1||q.feature||q.p.pacer)continue;
         const ahead=track(front-.006*arc,q.p.row,q.p.lane,s.trackShape);
         q.shadow=[q.x,q.y];
-        q.x=clamp(q.x+ahead.x-track(front,q.p.row,q.p.lane,s.trackShape).x,26,W-26);
-        q.y=Math.max(166,q.y-(13+i%3*4)*arc);
+        q.x=clampTrackX(q.x+ahead.x-track(front,q.p.row,q.p.lane,s.trackShape).x,26);
+        q.y=Math.max(trackBounds.top+22,q.y-(13+i%3*4)*arc);
         q.tilt=(i%2?-1:1)*arc*.32;
       }
     }
@@ -104,7 +104,9 @@ export function arrangeEffects(group,s,t,front){
       const bend=Math.sin(Math.PI*clamp(u/.105))+Math.sin(Math.PI*clamp((u-.865)/.135));
       const start=a.y, x=a.x;
       const inset=ease((Math.abs(x-W/2)-136)/32);
-      const floor=132+(a.p.pacer?21:5)+a.size*.55;
+      // The outer bend moved up with the infield. Reserve room for the
+      // captain badge without pinning a jumper to the old finish line.
+      const floor=trackBounds.top-7+(a.p.pacer?16:0)+a.size*.55;
       const lower=ease((start-675)/56)*(1-inset);
       const maxRise=Math.min(70,Math.max(0,start-floor),70-lower*clamp(70-(start-719-a.size*.45),0,70));
       a.shadow=[x,start];a.hop={arc,bend,air};
@@ -185,7 +187,7 @@ function jet(c,x,y,X,Y,phase,t,life){
 
 export function drawJets(c,jets,t){
   for(const {a,shots,elapsed,tangent,duration,spacing} of jets){
-    const x=clamp(a.x,36,W-36),y=a.y+7;
+    const x=clampTrackX(a.x,36),y=a.y+7;
     const active=shots.filter(({start})=>start<=elapsed && elapsed-start<Math.min(1.14,spacing+.23));
     const focus=active.at(-1)?.q??shots.find(shot=>shot.start>elapsed)?.q??shots.at(-1)?.q;
     const angle=focus?Math.atan2(focus.y-y,focus.x-x):tangent+Math.sin(elapsed*5)*.32;
@@ -194,7 +196,7 @@ export function drawJets(c,jets,t){
     const oX=x+23*dx,oY=y+23*dy;
     for(const {q,start} of active)jet(c,oX,oY,q.x,q.y,elapsed-start,t,Math.min(1.14,spacing+.23));
     if(!active.length && elapsed>.08){
-      jet(c,oX,oY,focus?.x??clamp(x+80*dx,24,W-24),focus?.y??clamp(y+80*dy,155,H-24),elapsed,t,duration);
+      jet(c,oX,oY,focus?.x??clampTrackX(x+80*dx,24),focus?.y??clamp(y+80*dy,trackBounds.top+11,H-24),elapsed,t,duration);
     }
     c.translate(x+dx*14,y+dy*14);c.rotate(angle);if(dx<0)c.scale(1,-1);
     box(c,-6,-2,8,15,3,'#ff9a41','#632c22',1.4);
