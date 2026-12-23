@@ -49,15 +49,16 @@ export function seeded(seed) {
   return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0; return seed/4294967296;};
 }
 
-// Scale the centreline around the same world centre. The widths of
-// the two bands and their offsets on the bends are independent of it.
-export const trackScale=1.4,trackCenterY=516;
+// Specify the clear infield width directly. Each band occupies 1.5 lane
+// units, so the divider is exactly one band beyond the inside edge.
+const infieldWidth=440, laneUnit=72, cornerOffset=52.8, fileOffset=.375;
+const dividerRadius=infieldWidth/2+1.5*laneUnit;
+// Scale the course and formation from the original 198 px divider radius.
+// The stripe offsets and file separation stay fixed, including on bends.
+export const trackScale=dividerRadius/198,trackCenterY=516;
 const cx=W/2,straight=2*Math.round(152*trackScale);
 const top=trackCenterY-straight/2,bottom=trackCenterY+straight/2;
-// Each band is 1.5 lane units wide. Keep both files equally far from
-// the painted edges and keep the centre stripe between the teams clear.
-const laneUnit=72, cornerOffset=52.8, fileOffset=.375;
-const rx=lane=>Math.round(198*trackScale)+laneUnit*(1-lane);
+const rx=lane=>dividerRadius+laneUnit*(1-lane);
 const ry=lane=>Math.round(154*trackScale)+laneUnit*(1-lane);
 // The upper turn now extends above world y=0. The transparent layer
 // includes the finish arrow (14 px above the road) and outer stroke.

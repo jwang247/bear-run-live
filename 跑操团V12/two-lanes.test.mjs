@@ -40,12 +40,12 @@ test('所有场地只铺两层跑道，共用中央一条分界线',t=>{
     fills.length=paths.length=translations.length=0;
     trackLayer(venue,shape,campStyle);
     assert.deepEqual(fills,[campStyle.yi.road,campStyle.bu.road]);
-    assert.deepEqual(paths,[[385,277],[277,169]]);
-    assert.deepEqual(translations[0],[121,37]);
+    assert.deepEqual(paths,[[436,328],[328,220]]);
+    assert.deepEqual(translations[0],[172,115]);
   }
 });
 
-test('外圈扩大到 770，内场净宽 338，两派各宽 108，终点箭头和弯道不裁切',()=>{
+test('外圈扩大到 872，内场净宽 440，两派各宽 108，终点箭头和弯道不裁切',()=>{
   assert.equal(trackBounds.width,trackBounds.right-trackBounds.left);
   assert.equal(trackBounds.height,trackBounds.bottom-trackBounds.top);
   for(const shape of shapes){
@@ -53,10 +53,10 @@ test('外圈扩大到 770，内场净宽 338，两派各宽 108，终点箭头�
     const height=lane=>track(.5,0,lane,shape).y-track(0,0,lane,shape).y;
     assert.ok(track(0,0,-.5,shape).y-14>=trackBounds.top);
     assert.ok(track(.5,0,-.5,shape).y+5<=trackBounds.bottom);
-    assert.equal(width(2.5),338);
-    assert.equal(height(2.5),shape==='oval'?642:580);
-    assert.equal(width(-.5),770);
-    assert.equal(height(-.5),shape==='oval'?1074:1012);
+    assert.equal(width(2.5),440);
+    assert.equal(height(2.5),shape==='oval'?798:724);
+    assert.equal(width(-.5),872);
+    assert.equal(height(-.5),shape==='oval'?1230:1156);
     for(const lane of [-.5,1]){
       assert.equal(width(lane)-width(lane+1.5),216);
       assert.equal(height(lane)-height(lane+1.5),216);

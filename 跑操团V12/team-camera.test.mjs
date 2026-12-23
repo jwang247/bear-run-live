@@ -340,7 +340,7 @@ test('放大跑道后，直道和弯道上两位队长仍带着原大小的队�
       for(const camp of ['yi','bu']){
         const runners=group.filter(a=>a.p.camp===camp).sort((a,b)=>a.p.row-b.p.row);
         const [first,second]=runners.slice(1);
-        assert.ok(Math.abs(second.p.row-first.p.row-.72/1.4)<1e-8);
+        assert.ok(Math.abs(second.p.row-first.p.row-.72*198/328)<1e-8);
         const separation=Math.hypot(first.x-second.x,first.y-second.y);
         assert.ok(separation>36 && separation<88);
       }

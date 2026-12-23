@@ -49,7 +49,7 @@ for(const shape of ['oval','square']){
         assert.ok(d>0 && d<1,'no teleports or stalls');
         if(lane===1){min=Math.min(d,min);max=Math.max(d,max);}
         if(shape==='square'){
-          const r=165+52.8*(1-lane),a=277+72*(1-lane),b=398+72*(1-lane);
+          const r=195+52.8*(1-lane),a=328+72*(1-lane),b=470+72*(1-lane);
           const dx=Math.max(0,Math.abs(p.x-270)-a+r),dy=Math.max(0,Math.abs(p.y-516)-b+r);
           assert.ok(Math.abs(Math.hypot(dx,dy)-r)<1e-6,'on the painted roundRect');
         }
