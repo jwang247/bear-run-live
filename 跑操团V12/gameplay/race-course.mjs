@@ -1,7 +1,7 @@
 // Distances, not frame counts or vote totals, decide the result.
 // All clocks here use unpaused race seconds. Both the engine and the
 // renderer integrate exactly to every expiry and to the first finish.
-export const RACE_LAPS=20, LAP_METERS=400, LAP=30;
+export const RACE_LAPS=20, LAP_METERS=400, LAP=36;
 export const ROUND=RACE_LAPS*LAP, RACE_METERS=RACE_LAPS*LAP_METERS;
 export const CAMP_GOAL=10, CAMP_SECONDS=8, CAMP_EXTRA_METERS=16;
 const sharedRide=Object.freeze({seconds:60,rate:1.6});
@@ -34,20 +34,20 @@ export function teamGift(course,camp,kind,count=1){
   }
 }
 
-const base=LAP_METERS/LAP,bonusSpeed=CAMP_EXTRA_METERS/CAMP_SECONDS;
+const bonusSpeed=CAMP_EXTRA_METERS/CAMP_SECONDS;
 const nearLine=1e-7;
-export function laneSpeed(side){
+export function laneSpeed(side,lapSeconds=LAP){
   const slow=side.water>0?teamRules.water.rate:side.banana>0?teamRules.rose.rate:0;
-  return base+(side.boost>0?bonusSpeed:0)+(side.ride>0?sharedRide.rate:0)
+  return LAP_METERS/lapSeconds+(side.boost>0?bonusSpeed:0)+(side.ride>0?sharedRide.rate:0)
     +(side.nitro>0?teamRules.popper.rate:0)+slow*(side.resist>0?.5:1);
 }
 const clocks=['boost','ride','nitro','banana','water','resist'];
 // Input is a private copy, so projecting the next frame or estimating
 // arrival never consumes the live timers. No per-frame time stepping.
-function run(side,seconds){
+function run(side,seconds,lapSeconds){
   let spent=0;
   while(seconds>0 && side.meters<RACE_METERS){
-    const speed=laneSpeed(side);
+    const speed=laneSpeed(side,lapSeconds);
     const hit=side.water>0||side.banana>0;
     const exposed=hit && !(side.resist>0);
     const arrival=(RACE_METERS-side.meters)/speed;
@@ -70,16 +70,16 @@ function run(side,seconds){
 export function raceRemaining(s){
   if(s.photo||s.photoUntil>s.now)return 0;
   if(!s.course)return s.remaining??Math.max(0,ROUND-s.elapsed);
-  return Math.min(run({...s.course.yi},Infinity),run({...s.course.bu},Infinity));
+  return Math.min(run({...s.course.yi},Infinity,s.lapSeconds),run({...s.course.bu},Infinity,s.lapSeconds));
 }
-export function advanceCourse(course,seconds){
+export function advanceCourse(course,seconds,lapSeconds=LAP){
   let yi={...course.yi};
   const bu={...course.bu};
-  const tYi=run(yi,seconds),tBu=run(bu,tYi);
+  const tYi=run(yi,seconds,lapSeconds),tBu=run(bu,tYi,lapSeconds);
   // A late tick must not let the second finisher erase the winning gap.
   if(bu.meters===RACE_METERS && tBu<tYi){
     yi={...course.yi};
-    run(yi,tBu);
+    run(yi,tBu,lapSeconds);
   }
   return {yi,bu};
 }

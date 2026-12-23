@@ -303,7 +303,10 @@ export function cast(s,front,t,slots,order) {
 export function raceFrame(s,t){
   if(!ready(s)||atStart(s)||s.photoUntil>s.now||t<=s.now||s.camps?.yi.meters==null)return s;
   const left=raceRemaining(s),dt=Math.min(t-s.now,left);
-  const camps=standings(advanceCourse(s.camps,dt));
+  // A hosted game started before the lap change still sends 30-second
+  // laps without lapSeconds, even if its window loads the new client.
+  const lapSeconds=s.lapSeconds??(s.hosted?30:undefined);
+  const camps=standings(advanceCourse(s.camps,dt,lapSeconds));
   const distance=Math.max(camps.yi.meters,camps.bu.meters)/LAP_METERS;
   return {...s,now:s.now+dt,elapsed:s.elapsed+dt,remaining:left-dt,camps,distance,
     front:s.front+(distance-s.distance)};

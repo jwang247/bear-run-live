@@ -145,7 +145,7 @@ test('解说按实际进度报差距，冲刺结束后仍领先，追平和反�
   chat('现在差几米');assert.match(last(),/布布派领先约16米/);
   g.tick(g.remaining);
   chat('谁赢了');assert.match(last(),/布布派先冲线.*16米/);
-  chat('跑了多久');assert.match(last(),/约598秒/);
+  chat('跑了多久');assert.match(last(),/约717秒/);
   g.tick(PHOTO);
   chat('上场谁赢了');assert.match(last(),/上场布布派获胜.*20圈/);
 });

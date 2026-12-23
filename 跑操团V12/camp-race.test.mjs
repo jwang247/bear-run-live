@@ -101,7 +101,7 @@ test('加速一次，余下十九圈不回退，冲线时失败方不再前进�
     g.tick(WARMUP);
     cheer(g,key);
     assert.equal(g.camps.snapshot().lead,null);
-    assert.ok(Math.abs(raceRemaining(g.snapshot())-598.8)<1e-8);
+    assert.ok(Math.abs(raceRemaining(g.snapshot())-718.56)<1e-8);
     g.tick(CAMP_SECONDS);
     for(let lap=1;lap<RACE_LAPS;lap++){
       g.tick(LAP);
@@ -114,7 +114,7 @@ test('加速一次，余下十九圈不回退，冲线时失败方不再前进�
     g.tick(.51);
     assert.equal(g.phase,'photo');
     assert.equal(g.album.laps,RACE_LAPS);
-    assert.ok(Math.abs(g.album.at-598.8)<1e-8);
+    assert.ok(Math.abs(g.album.at-718.56)<1e-8);
     const result=g.album.camps;
     assert.equal(result.winner,key);
     assert.equal(result[key].meters,RACE_METERS);
@@ -151,10 +151,10 @@ test('最后一秒起冲按实际到达时间截断，礼物跨场与预计冲�
   g.tick(WARMUP);g.tick(ROUND-1);
   cheer(g,'yi');
   const eta=g.remaining;
-  assert.ok(Math.abs(eta-20/23)<1e-8);
+  assert.ok(Math.abs(eta-50/59)<1e-8);
   g.tick(1);
   assert.ok(Math.abs(g.album.camps.gap-2*eta)<1e-7);
-  assert.ok(Math.abs(g.elapsed-(599+eta))<1e-8);
+  assert.ok(Math.abs(g.elapsed-(ROUND-1+eta))<1e-8);
   g.tick(PHOTO);
   g.tick(WARMUP);g.tick(ROUND-4);
   cheer(g,'bu',10);

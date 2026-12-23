@@ -113,14 +113,14 @@ test('应援加速、暂停、追平和反超时，距终点取实际领先队�
     return labels[labels.indexOf('距终点')+1];
   };
   game.tick(WARMUP);cheer('yi',10);game.tick(8);
-  assert.equal(distance(),'7878');
+  assert.equal(distance(),'7896');
   game.host.pause('paused');game.tick(5);
-  assert.equal(distance(),'7878');
+  assert.equal(distance(),'7896');
   game.host.open();cheer('bu',20);game.tick(8);
-  assert.equal(distance(),'7771');
+  assert.equal(distance(),'7807');
   game.tick(8);
   assert.equal(game.camps.snapshot().lead,'bu');
-  assert.equal(distance(),'7648');
+  assert.equal(distance(),'7702');
 });
 
 test('双熊标题不随比赛切换或最长赛况移动，长屏满员时计时和应援也有独立空间',()=>{

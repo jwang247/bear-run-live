@@ -76,7 +76,7 @@ test('切场、断流后恢复、已开启、名额已满时不沿用旧确认',
 test('主持台按赛程预计冲线时间，即使票数和整秒不变也更新米差与完赛结果',()=>{
   const {el,frame,ui}=desk();
   assert.match(el('hostHint').textContent,/20 圈共 8000 米/);
-  assert.match(el('raceTitle').textContent,/预计剩余 10:00/);
+  assert.match(el('raceTitle').textContent,/预计剩余 12:00/);
   const camps={yi:{members:1,votes:10,meters:416,boost:0},bu:{members:1,votes:19,meters:400,boost:8},
     lead:'yi',gap:16};
   ui.frame({...frame,camps,remaining:309.2});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {ROUND} from './gameplay/game.mjs';
+import {ROUND,LAP} from './gameplay/game.mjs';
 import {seeded} from './gameplay/field.mjs';
 import {venues} from './gameplay/venues.mjs';
 import {speechText} from './companion.mjs';
@@ -59,7 +59,7 @@ test('主持人按真实赛程报领先距离，追赶后不复述旧差距',()=
   const {g}=scene();
   g.tick(WARMUP);
   for(let i=0;i<10;i++)g.camps.pick('viewer','yi');
-  g.tick(150);
+  g.tick(5*LAP);
   const card=presenterTalks(g,'track').find(item=>item.script[1].includes('一二领先约16米'));
   assert.ok(card?.valid(g));
   assert.ok(card.script.slice(1).every(speechText));
@@ -73,14 +73,14 @@ test('闲聊在第十六圈和决胜圈使用对应话题，旧阶段过期，�
   for(const share of [.5,.95]){
     const {g,a,pick}=scene(share);
     g.tick(WARMUP);
-    g.tick(449.9);
+    g.tick(15*LAP-.1);
     assert.doesNotMatch(pick('track').script.join(''),/冲刺|最后一圈/);
     g.tick(.1);
     const sprint=pick('track');
     assert.match(sprint.script.join(''),/冲刺/);
     assert.ok(sprint.valid(g));
     assert.doesNotMatch(pick('track').script.join(''),/冲刺/);
-    g.tick(120);
+    g.tick(4*LAP);
     assert.ok(!sprint.valid(g));
     assert.match(pick('track').script.join(''),/最后一圈/);
     a.heard();

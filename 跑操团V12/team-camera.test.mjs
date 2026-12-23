@@ -81,6 +81,23 @@ test('两派并排时分居内外道，冲刺后同一条弯道上的领跑熊�
   }
 });
 
+test('新画面跟随后台圈速，刷新运行中的旧场次也不会改变每帧位移',()=>{
+  const g=game('oval',0);
+  const fresh=snapshot(g);
+  assert.equal(fresh.lapSeconds,36);
+  const legacy={...fresh,remaining:600};
+  delete legacy.lapSeconds;
+  for(const [s,seconds] of [[fresh,36],[legacy,30],[{...legacy,lapSeconds:30},30]]){
+    const frame=raceFrame(s,s.now+.1);
+    assert.ok(Math.abs(frame.distance-.1/seconds)<1e-9);
+    for(const side of ['yi','bu']){
+      assert.ok(Math.abs(frame.camps[side].meters-40/seconds)<1e-9);
+      assert.equal(s.camps[side].meters,0);
+    }
+    assert.equal(frame.remaining,s.remaining-.1);
+  }
+});
+
 test('10 Hz 快照之间补齐阵营位移，应援反超时落后队伍也不会倒退',()=>{
   const g=game('oval',2),slots=new Map();
   for(let i=0;i<CAMP_GOAL;i++)g.camps.pick('v','yi');

@@ -1,8 +1,8 @@
 import {giftRule,receivedGift,positions} from './gifts.mjs';
 
-import {ROUND,RACE_LAPS,LAP_METERS,advanceCourse,raceRemaining,startCourse,teamGift,teamRules} from './race-course.mjs';
-export {ROUND,RACE_LAPS,LAP_METERS,advanceCourse,raceRemaining,teamRules};
-export {RACE_METERS,LAP,standings,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './race-course.mjs';
+import {ROUND,RACE_LAPS,LAP_METERS,LAP,advanceCourse,raceRemaining,startCourse,teamGift,teamRules} from './race-course.mjs';
+export {ROUND,RACE_LAPS,LAP_METERS,LAP,advanceCourse,raceRemaining,teamRules};
+export {RACE_METERS,standings,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './race-course.mjs';
 export const WARMUP=30, PHOTO=8, LIMIT=51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const PACER_ROW = 1.46;
@@ -461,7 +461,7 @@ export class Game {
   snapshot() {
     const {now,elapsed,round,paused,weather,players,leader,leadUntil,yiMate,buMate,
       effects,feed,photoUntil,album,front,distance,jump,jumpsThisRound,previousRace}=this;
-    return {...this.nextInfo(),remaining:this.remaining,jump,jumpsThisRound,previousRace,
+    return {...this.nextInfo(),remaining:this.remaining,lapSeconds:LAP,jump,jumpsThisRound,previousRace,
       now,elapsed,round,paused,auto:false,demo:false,weather,players,leader,leadUntil,yiMate,buMate,
       effects,feed,photoUntil,album,front,distance};
   }

@@ -44,7 +44,7 @@ test('应援带来提前冲线时，主持人按实时剩余时间安排冲刺�
   const {game,step}=scene(t);
   for(let i=0;i<50;i++)game.camps.pick('tea','yi');
   step(WARMUP);
-  assert.ok(Math.abs(game.remaining-(ROUND-6))<1e-8);
+  assert.ok(Math.abs(game.remaining-(ROUND-7.2))<1e-8);
   assert.equal(step(game.remaining-12)?.text,bank.finish[0].text);
 });
 

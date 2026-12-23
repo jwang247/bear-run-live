@@ -94,7 +94,7 @@ export class TrackActivity {
     if(!pool?.length)pool=kind==='event'?events.map(script=>({script,valid:moment.valid})):bearTopics(g,kind);
     const unused=({script})=>!this.history.has(key(script));
     let fresh=pool.filter(unused);
-    // A ten-minute race can exhaust the course anecdotes. Keep the same
+    // Long races can exhaust the course anecdotes. Keep the same
     // cast and use unseen stories before falling back to a repeat.
     if(!fresh.length&&kind!=='event'&&!pool[0]?.speakers){
       const alternate=kind==='track'?'life':'track';

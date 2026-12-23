@@ -193,7 +193,7 @@ test('闲聊库按场地和阶段选用，完整对话由两只熊轮流讲，�
   const {placeDuets}=await import('./duet-places.mjs');
   const all=[...lifeDuets,...Object.values(placeDuets).flat()];
   const text=new Set();
-  assert.equal(all.length,120);
+  assert.equal(all.length,144);
   for(const [who,...lines] of all){
     assert.ok(['布布','一二'].includes(who));
     assert.ok(lines.length===3||lines.length===4);

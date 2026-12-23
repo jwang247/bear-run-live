@@ -28,9 +28,9 @@ test('精确热身三十秒，未启动或暂停不走秒，恢复后只走剩�
   assert.equal(g.feed.filter(e=>e.sound==='whistle').length,1);
 });
 
-test('无人加速每轮跑满十分钟，合影满八秒后开始下一轮热身',()=>{
+test('无人加速每轮跑满十二分钟，合影满八秒后开始下一轮热身',()=>{
   const g=new LobbyGame({preview:true});
-  assert.equal(ROUND,600);assert.equal(PHOTO,8);
+  assert.equal(ROUND,720);assert.equal(PHOTO,8);
   g.tick(WARMUP-1);
   assert.equal(g.host.control('depart').ok,false);
   g.tick(1);

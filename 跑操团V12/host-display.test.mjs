@@ -98,7 +98,7 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
     inFrame(capture(c=>header(c,frame,0,frame.lobby.time)));
   }
   assert.doesNotMatch(board(s).text,/距离开跑|热身中/);
-  assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|等待发令|马上出发|10:00|第 1 圈/);
+  assert.doesNotMatch(lines,/客厅|集满|点赞|气球|捉迷藏|枕头|等待发令|马上出发|10:00|12:00|第 1 圈/);
   checkHeading(meter({...s,host:{...s.host,gifts:true}}),hints[0]);
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));

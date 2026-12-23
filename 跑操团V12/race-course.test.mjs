@@ -5,7 +5,7 @@ import {WARMUP,ROUND,PHOTO} from './gameplay/game.mjs';
 import {advanceCourse,laneSpeed,raceRemaining,standings,startCourse,teamGift} from './gameplay/race-course.mjs';
 
 // These expectations come from the race rules, independently of the engine's rate table.
-const base=400/30;
+const base=400/36;
 const powers=[
   // gift, timer, seconds, change in the affected lane's speed, visual theme
   ['鲜花','nitro',6,4,null],
@@ -27,17 +27,17 @@ function send(g,uid,gift,count=1){
   assert.equal(result.queued,false,gift);
 }
 
-test('没有观众和礼物时两派跑满二十圈，十分钟同时冲线，合影后清空赛程',()=>{
+test('没有观众和礼物时两派跑满二十圈，十二分钟同时冲线，合影后清空赛程',()=>{
   const g=race();
   assert.equal(g.players.length,0);
-  assert.equal(g.remaining,600);
-  g.tick(599.5);
+  assert.equal(g.remaining,720);
+  g.tick(719.5);
   assert.equal(g.phase,'race');
   assert.equal(g.camps.snapshot().gap,0);
   g.tick(.5);
   assert.equal(g.phase,'photo');
   assert.equal(g.album.laps,20);
-  assert.equal(g.album.at,600);
+  assert.equal(g.album.at,720);
   assert.equal(g.album.camps.finished,true);
   assert.equal(g.album.camps.winner,null);
   for(const camp of ['yi','bu'])assert.equal(g.album.camps[camp].meters,8000);
@@ -163,7 +163,7 @@ test('两边互攻，应援和队伍增益可同时生效，中途追平后由�
   send(g,'乙','墨镜');
   send(g,'乙','玫瑰');
   // 一二净增 16 + 24 - 6，布布净增 96 - 20。
-  close(g.remaining,600-76/base);
+  close(g.remaining,720-76/base);
   g.tick(8);
   assert.equal(g.camps.snapshot().lead,'yi');
   close(g.course.yi.meters,base*8+34);
@@ -180,10 +180,10 @@ test('两边互攻，应援和队伍增益可同时生效，中途追平后由�
   close(result.gap,42);
   close(result.yi.meters,7958);
   assert.equal(result.bu.meters,8000);
-  close(g.album.at,594.3);
+  close(g.album.at,713.16);
 });
 
-test('终点前两派同时被水枪减速，十分钟到了仍等真正冲线，合影后不续减速',()=>{
+test('终点前两派同时被水枪减速，十二分钟到了仍等真正冲线，合影后不续减速',()=>{
   const g=race();
   g.tick(ROUND-2.5);
   send(g,'甲','抖音');
@@ -211,7 +211,7 @@ test('预估时间和画面外推不改原始状态，混合效果跨多个到�
   // 水枪前六秒全额、四秒半额、最后五秒全额，共少跑 52 米。
   // 一二净增 96 + 16 - 52 = 60，布布净增 48。
   const eta=raceRemaining({course});
-  close(eta,595.5);
+  close(eta,714.6);
   let frames=course,elapsed=0;
   for(const seconds of [6,4,5,45]){
     for(let i=0;i<seconds*60;i++)frames=advanceCourse(frames,1/60);
@@ -232,7 +232,7 @@ test('底层外推越过终点时双方在第一派到达的同一时刻停下�
   for(const camp of ['yi','bu']){
     const course=startCourse();
     teamGift(course,camp,'popper',1);
-    const result=advanceCourse(course,620);
+    const result=advanceCourse(course,ROUND+20);
     assert.equal(standings(result).winner,camp);
     assert.equal(result[camp].meters,8000);
     close(result[other(camp)].meters,7976);

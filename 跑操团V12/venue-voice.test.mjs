@@ -60,7 +60,7 @@ test('Four sets of scene and chat lines stay distinct and omit the retired weath
 test('Every course stays silent through idle time, even after reconnect or a late start',async t=>{
   for(const {key} of venues){
     const f=setup(t,{key,mode:'ai'});
-    for(const second of [0,9,60,75,122,153,179,180,300,450,570,ROUND-1]){
+    for(const second of [0,9,60,75,122,153,179,180,360,540,684,ROUND-1]){
       f.at(second);assert.equal(await f.line(),null);
       f.online(false);f.online(true);
       assert.equal(await f.line(),null);
@@ -119,7 +119,8 @@ test('Run answers retain all locally grounded gift rules and avoid stale race-on
     assert.ok(f.narrator.cue({fact}),fact);
     const line=await f.line();
     assert.equal(line?.kind,'local',fact);assert.ok(speechText(line.text),line.text);
-    if(fact==='duration')assert.match(line.text,/10分钟.*8秒.*起跑线/);
+    if(fact==='duration')assert.match(line.text,/12分钟.*8秒.*起跑线/);
+    if(fact==='lapDuration')assert.match(line.text,/36秒/);
     if(fact==='like')assert.match(line.text,/点赞/);
     assert.doesNotMatch(line.text,/客厅|两千赞|点赞达标|三人同选|三票|天气票/);
     if(fact==='weather')assert.match(line.text,/本场是晴天/);

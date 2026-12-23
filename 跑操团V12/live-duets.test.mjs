@@ -85,7 +85,7 @@ test('一分钟后继续正常闲聊，实际赛况和前排职位随游戏变�
   assert.match(text,/跑了111秒/);
   assert.ok(text.includes('离合影')&&text.includes(Math.ceil(g.remaining-1e-8)+'秒'));
   assert.ok(text.includes('第'+(Math.floor(g.distance)+1)+'圈'));
-  assert.match(text,/离终点还有6520米/);
+  assert.match(text,/离终点还有6767米/);
   assert.match(text,/20圈/);
   assert.match(text,/16米/);
   assert.doesNotMatch(text,/步速|倒计时|投票|领跑|带队的小熊|队友跟我牵/);

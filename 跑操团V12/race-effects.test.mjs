@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
+import {LAP,RACE_LAPS} from './gameplay/game.mjs';
 import {runningOrder} from './gameplay/field.mjs';
 import {teamScene,raceFrame} from './gameplay/paint.mjs';
 import {drawRaceLanes,drawNitro,drawPeels} from './gameplay/race-effects.mjs';
@@ -61,7 +62,7 @@ for(const shape of ['oval','square']){
     const after=pen();
     drawRaceLanes(after,frame(),g.now);
     assert.equal(after.calls.length,0);
-    g.tick(393);
+    g.tick((RACE_LAPS-5)*LAP-g.elapsed);
     drawRaceLanes(after,frame(),g.now);
     assert.ok(after.calls.length>0);
     assert.equal(after.depth,0);

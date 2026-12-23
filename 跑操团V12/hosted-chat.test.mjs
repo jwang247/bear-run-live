@@ -243,13 +243,13 @@ test('候跑问答显示实时热身倒计时，跑操的时间和圈数按现�
   assert.ok(Math.abs(g.distance-1)<1e-9);
   chat('还剩几圈');assert.match(latest(),/第2圈.*剩19圈/);
   chat('一共跑几圈');assert.match(latest(),/每圈400米.*先跑完20圈/);
-  chat('时间');assert.match(latest(),/预计还剩570秒/);
-  g.tick(60-LAP);
+  chat('时间');assert.match(latest(),/预计还剩684秒/);
+  g.tick(LAP);
   assert.equal('poll' in g.snapshot().host,false);
   chat('加速');g.tick(LAP);
   assert.ok(Math.abs(g.distance-3)<1e-9);
   chat('第几圈了');assert.match(latest(),/第4圈/);
-  chat('时间');assert.match(latest(),/预计还剩510秒/);
+  chat('时间');assert.match(latest(),/预计还剩612秒/);
   g.tick(g.remaining);assert.equal(g.phase,'photo');
   chat('时间');assert.match(latest(),/合影/);
   g.tick(PHOTO);assert.equal(g.phase,'lobby');
