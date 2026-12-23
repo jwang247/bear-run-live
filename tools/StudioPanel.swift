@@ -31,7 +31,31 @@ struct Piece {
     let box: CGRect
     let text: String
     let image: Bool
+    var node: CFTypeRef? = nil
 }
+
+// An untimed chat pane may expose just three identical comments. A body
+// node that moves up the list anchors the next line even if its text and
+// sender are unchanged. Hold only the last visible nodes in this process.
+// If the entire pane is rebuilt, keep the old positions: there is no
+// evidence of another vote in a repaint of the same three lines.
+struct ChatWindow {
+    let prefix = "mac-cheer-" + UUID().uuidString + "-"
+    private var previous: [(node: CFTypeRef, position: Int)] = []
+    mutating func positions(_ nodes: [CFTypeRef]) -> [Int] {
+        guard !nodes.isEmpty else { return [] }
+        let known = nodes.map { node in previous.first { CFEqual($0.node,node) }?.position }
+        var start = previous.first?.position ?? 0
+        if let last = known.lastIndex(where: { $0 != nil }), let position = known[last] {
+            start = position - last
+        }
+        let result = nodes.indices.map { known[$0] ?? (start + $0) }
+        previous = Array(zip(nodes,result))
+        return result
+    }
+}
+var chatWindow = ChatWindow()
+
 // In Webcast Mate 10 on macOS, a structured gift is a linked sender,
 // a complete text label, a decorative AXImage and an explicit count.
 // Never treat the image as a gift name or remove comment text.
@@ -52,7 +76,9 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
             lines[lines.count-1].append(p)
         } else { lines.append([p]) }
     }
-    return lines.compactMap { line -> JSON? in
+    var bodies: [(index: Int, node: CFTypeRef, cheer: Bool)] = []
+    var result: [JSON] = []
+    for line in lines {
         var items = line.sorted { $0.box.minX < $1.box.minX }
         if area == "gift" && hasReceipt(items) { items.remove(at:items.count-2) }
         // Webcast Mate may put an AXImage labelled "badge" before the author.
@@ -64,10 +90,23 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
            items.allSatisfy({ $0.box.height >= 6 }) {
             items.removeFirst()
         }
-        guard items.count <= 45, items.first?.image == false else { return nil }
-        return ["area": area, "structured": true, "parts": items.map { $0.text },
-                "images": items.indices.filter { items[$0].image }]
+        guard items.count <= 45, items.first?.image == false else { continue }
+        if area == "chat", items.count == 3, ["：", ":"].contains(items[1].text),
+           !items[1].image, !items[2].image, let node = items[2].node {
+            let cheer = items[2].text.range(of: #"^(?:一二|布布)加油[！!]*$"#,options:.regularExpression) != nil
+            bodies.append((result.count,node,cheer))
+        }
+        result.append(["area": area, "structured": true, "parts": items.map { $0.text },
+                       "images": items.indices.filter { items[$0].image }])
     }
+    // Keep existing handling for timed rows, jump commands and gifts.
+    let positions = chatWindow.positions(bodies.map { $0.node })
+    for (body,position) in zip(bodies,positions).reversed() where body.cheer {
+        // A row revealed above the first scan predates this reader.
+        if position < 0 { result.remove(at:body.index) }
+        else { result[body.index]["key"] = chatWindow.prefix + String(position) }
+    }
+    return result
 }
 func validZones(_ gift: CGRect, _ chat: CGRect, _ win: CGRect) -> Bool {
     let width = max(chat.width, gift.width)
@@ -104,7 +143,7 @@ final class Scan {
             let key = role == "AXStaticText" ? "AXValue" : "AXDescription"
             let value = (attr(a, key) as? String ?? attr(a, "AXTitle") as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !value.isEmpty, value.utf8.count <= 768, let box = bounds(a) {
-                pieces.append(Piece(box: box, text: value, image: role == "AXImage"))
+                pieces.append(Piece(box: box, text: value, image: role == "AXImage", node: a))
                 return
             }
         } else if ["AXGroup","AXList","AXScrollArea","AXTable"].contains(role), let box = bounds(a), box.height >= 38 {
@@ -365,7 +404,7 @@ var merger = GiftMerger()
 var visionAvailable: Bool?
 func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
     let frame = feeds(scan,rect,pid)
-    guard frame["connected"] as? Bool == true, let (_,_,_,g,c) = learned else {
+    guard frame["connected"] as? Bool == true, let (_,_,_,g,_) = learned else {
         return frame
     }
     let start = ProcessInfo.processInfo.systemUptime
@@ -384,8 +423,9 @@ func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
     let exact = accessibleGifts(scan.pieces,g)
     let visual = visionGifts(lines)
     let merged = merger.combine(exact,visual)
+    let chat = (frame["rows"] as? [JSON] ?? []).filter { $0["area"] as? String == "chat" }
     let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
-    return ["connected":true, "giftMs":ms, "rows":merged.map { $0.row } + rows(scan.pieces,c,"chat"),
+    return ["connected":true, "giftMs":ms, "rows":merged.map { $0.row } + chat,
             "axGifts":exact.count, "visualGifts":visual.count, "emptyGiftPane":lines.contains { $0.text.contains("礼物消息") }]
 }
 
@@ -576,6 +616,31 @@ if args.contains("--self-test") {
     attempts(false,[lost,empty],1)
     attempts(true,[["connected":false,"reason":"layout"],empty],1)
     print("Mac 消息分区与礼物解析自检通过（离线样例）。")
+} else if args.contains("--cheer-fixture") {
+    // Synthetic body identities, never a live panel or real comments.
+    let zone = CGRect(x:0,y:0,width:260,height:134)
+    func sample(_ ids: [Int], _ message: String) -> [JSON] {
+        var pieces: [Piece] = []
+        for (row,id) in ids.enumerated() {
+            for (column,text) in ["队员","：",message].enumerated() {
+                let box = CGRect(x:8+column*65,y:8+row*41,width:60,height:18)
+                pieces.append(Piece(box:box,text:text,image:false,node:NSNumber(value:id*3+column)))
+            }
+        }
+        return rows(pieces,zone,"chat")
+    }
+    let baseline = sample([4,5,6],"一二加油")
+    let history = sample([3,4,5],"一二加油")
+    var frames: [[JSON]] = []
+    for text in ["一二加油","布布加油！"] {
+        chatWindow = ChatWindow()
+        for n in 1...12 { frames.append(sample(Array(max(1,n-2)...n),text)) }
+        frames.append(sample([9,10,11],text)) // scroll back
+        frames.append(sample([10,11,12],text))
+        frames.append(sample([30,31,32],text)) // rebuild
+        frames.append(sample([32,33,34],text)) // two new lines
+    }
+    emit(["frames":frames,"baseline":baseline,"history":history,"jump":sample([50],"小熊跳一下"),"other":sample([51],"一二加油怎么算")])
 } else if args.contains("--vision-fixture") {
     _ = NSScreen.main
     let tokens = try recognizeGiftText(fixture())

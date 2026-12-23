@@ -73,6 +73,39 @@ test('Reader drops old gifts, chat imitations, permissions loss and reconnect re
   }finally{finish()}
 });
 
+test('Mac 三行无时间评论窗连续同名加油可过第十票，重扫、回滚、重建和重连不补票',{skip:!mac},async t=>{
+  const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
+  const {stdout}=await promisify(execFile)(program,['--cheer-fixture'],{timeout:5000});
+  const {frames,baseline,history,jump,other}=JSON.parse(stdout);
+  assert.deepEqual(history,baseline.slice(0,2));
+  assert.equal(frames.length,32);
+  for(const row of [...jump,...other])assert.equal(row.key,undefined);
+  const {stage}=await setup(t);
+  const io=stage.interactions;
+  io.game.host.open();
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(io,()=>fake);
+  const send=(rows,connected=true)=>fake.stdout.write(JSON.stringify({connected,rows})+'\n');
+  try{
+    send([]);
+    for(const [offset,side] of [[0,'yi'],[16,'bu']]){
+      for(let i=0;i<16;i++){
+        const rows=frames[offset+i];
+        assert.equal(rows.length,Math.min(3,i+1));
+        send(rows);
+        send(rows);
+        const tally=io.game.snapshot().camps[side];
+        assert.equal(tally.votes,i===15?14:Math.min(12,i+1));
+        assert.equal(tally.boost>0,i>=9);
+      }
+    }
+    send([],false);
+    send(frames[15]);send(frames[15]);
+    assert.equal(io.summary().interaction.comments,28);
+    assert.equal(io.summary().interaction.gifts,0);
+  }finally{finish()}
+});
+
 test('Mac 起跑线在连接和本机场次都就绪后才播放伴奏，断线不会播放互动音效',()=>{
   const calls=[];
   const audio=Object.assign(Object.create(RunAudio.prototype),{
