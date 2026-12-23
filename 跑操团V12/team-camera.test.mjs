@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {LAP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS,LAP_METERS} from './gameplay/game.mjs';
 import {runningOrder,track} from './gameplay/field.mjs';
+import {drawBadges} from './gameplay/nametags.mjs';
 import {teamCamera,teamFrame,visibleTeamArea} from './gameplay/team-camera.mjs';
 import {drawTeam,teamScene,raceFrame} from './gameplay/paint.mjs';
 
@@ -279,4 +280,57 @@ test('全员长昵称沿弯道和直道移动，名牌不进入提示区、礼�
     assert.equal(count,LIMIT+6);
     assert.equal(stack.length,0);
   }
+});
+
+test('手机跟拍给两派队尾各留出一个普通跟跑位，直道、过弯和跨线时都能看见',()=>{
+  const {left,right,top,bottom}=teamFrame;
+  for(const shape of ['oval','square'])for(const n of [0,3,8,10,LIMIT]){
+    const g=game(shape,n);
+    g.tick(8);
+    const s=snapshot(g);
+    for(const lead of [0,32,-96]){
+      setLead(s,lead);
+      const slots=new Map();
+      let camera;
+      for(let i=0;i<180;i++){
+        const front=i/180;
+        const {group}=teamScene(s,s.now+i*LAP/180,front,slots);
+        camera=teamCamera(group,camera,LAP/180);
+        assert.equal(group.length,n+6);
+        if(!n&&!lead)assert.ok(camera.scale<=1.05);
+        for(const camp of ['yi','bu']){
+          const tail=group.filter(a=>a.p.camp===camp).reduce((a,b)=>a.p.row>b.p.row?a:b);
+          // Project a full single-file stride along the track, including
+          // the far side of the finish line and the inside of tight turns.
+          const pt=track(front,tail.p.row+.72,tail.p.lane,shape);
+          const x=camera.x+pt.x*camera.scale,y=camera.y+pt.y*camera.scale;
+          assert.ok(Math.min(x-left,right-x,y-top,bottom-y)>=24);
+        }
+      }
+    }
+  }
+});
+
+test('队尾新增留白时镜头逐帧后移，不瞬间拉远，也不改变小熊位置',()=>{
+  const a={p:{id:1},x:240,y:310,size:32},b={p:{id:2},x:400,y:310,size:32};
+  const start=teamCamera([a,b]);
+  const group=[{...a,trail:{x:100,y:310}},b];
+  const first=teamCamera(group,start,1/45),end=teamCamera(group);
+  assert.ok(start.scale>first.scale && first.scale>end.scale);
+  const screenX=cam=>cam.x+cam.scale*a.x;
+  assert.ok(screenX(first)>screenX(start) && screenX(first)<screenX(end));
+  allInFrame(group,first);
+});
+
+test('近景中两个相邻队员的名牌之间看得见跑道',()=>{
+  const badges=[];
+  const c=new Proxy({
+    measureText(value){return {width:value.length*12};},
+    roundRect(x,y,w,h){badges.push({x,y,w,h});}
+  },{get:(o,k)=>o[k]??(()=>{})});
+  const tags=['晴天','小云'].map((name,i)=>({name,id:i+1,x:220+i*32,top:300,bottom:340,camp:'yi'}));
+  drawBadges(c,tags,[],teamFrame,1.3);
+  assert.equal(badges.length,2);
+  const [a,b]=badges.sort((a,b)=>a.x-b.x);
+  assert.ok(b.x-a.x-a.w>=5 || Math.abs(b.y-a.y)>=a.h+5);
 });

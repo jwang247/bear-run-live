@@ -58,9 +58,9 @@ export function virtualStar(c,x,y,size=6) {
   c.fill();
 }
 
-function overlap(a,b) {
-  const w=(a.w+b.w)/2+1-Math.abs(a.x-b.x);
-  const h=(a.h+b.h)/2+1-Math.abs(a.y-b.y);
+function overlap(a,b,pad=1) {
+  const w=(a.w+b.w)/2+pad-Math.abs(a.x-b.x);
+  const h=(a.h+b.h)/2+pad-Math.abs(a.y-b.y);
   return w>0 && h>0 ? Math.min(w,a.w,b.w)*Math.min(h,a.h,b.h) : 0;
 }
 
@@ -74,6 +74,9 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
   for(const a of tags){a.x/=scale;a.top/=scale;a.bottom/=scale;}
   for(const o of obstacles){o.x/=scale;o.y/=scale;o.w/=scale;o.h/=scale;}
   const left=view.left/scale,right=view.right/scale,minY=view.top/scale,maxY=view.bottom/scale;
+  // Keep adjacent outlines apart at close range. On a full track, give
+  // the names priority over extra padding.
+  const gutter=clamp((zoom-.6)*8,1,5);
   const placed=[];
   tags.sort((a,b)=>Number(b.high)-Number(a.high) || Number(b.leader)-Number(a.leader) ||
     Number(!!a.companion)-Number(!!b.companion) || a.id-b.id);
@@ -112,7 +115,7 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
       for (const [dx,dy,cost] of choices) {
         const candidate={x:clamp(x+dx,left+w/2+2,right-w/2-2),y:clamp(top-h/2+dy,minY+h/2,maxY-h/2),w,h,layout,tag};
         let score=cost+(limit===max?0:9);
-        for (const other of placed) score+=overlap(candidate,other)*24;
+        for (const other of placed) score+=overlap(candidate,other,gutter)*24;
         for (const other of obstacles) score+=overlap(candidate,other)*(other.weight??2);
         if (score<penalty) {penalty=score;best=candidate;}
         if (!penalty) break;
@@ -121,20 +124,20 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
     }
     // At tight bends, clear a neighbouring label by just enough pixels to
     // keep both names legible instead of masking the end of one name.
-    if (placed.some(other=>overlap(best,other)>0)) {
+    if (placed.some(other=>overlap(best,other,gutter)>0)) {
       const anchor=best;
       const {w,h}=anchor;
       for (const other of placed) {
-        if (Math.abs(other.x-anchor.x)>(w+other.w)/2+2) continue;
+        if (Math.abs(other.x-anchor.x)>(w+other.w)/2+gutter+1) continue;
         for (const sign of [-1,1]) {
-          const positions=[[anchor.x,other.y+sign*((h+other.h)/2+2)],
-            [other.x+sign*((w+other.w)/2+2),anchor.y]];
+          const positions=[[anchor.x,other.y+sign*((h+other.h)/2+gutter+1)],
+            [other.x+sign*((w+other.w)/2+gutter+1),anchor.y]];
           for (const [cx,cy] of positions) {
             if (cx-w/2<left+2 || cx+w/2>right-2 || Math.abs(cx-x)>w/2+8) continue;
             if (cy-h/2<minY || cy+h/2>maxY || cy>bottom+h+18 || cy<top-h-36 || (cy>top && cy<bottom)) continue;
             const candidate={...anchor,x:cx,y:cy};
             let score=20+Math.abs(cy-top+h/2)+Math.abs(cx-x);
-            for (const peer of placed) score+=overlap(candidate,peer)*24;
+            for (const peer of placed) score+=overlap(candidate,peer,gutter)*24;
             for (const body of obstacles) score+=overlap(candidate,body)*(body.weight??.42);
             if (score<penalty) {penalty=score;best=candidate;}
           }

@@ -86,7 +86,8 @@ export function captainBadge(c,a,top,view,obstacles){
     const shifted=o.x+(o.x<x?gap:-gap);
     x=clamp(shifted,Math.max(view.left+34,centre-24),Math.min(view.right-34,centre+24));
   }
-  obstacles.push({x,y,w:66,h:25,weight:28});
+  // Keep moving name tags clear of the white rim and pointer.
+  obstacles.push({x,y,w:72,h:29,weight:28});
   box(c,x-32,y-11,64,22,8,active?side.ink:side.rim,active?'#ffe65b':'#fffdfa',2,2);
   c.save();c.translate(x,y);
   const tip=clamp(a.x-x,-23,23);

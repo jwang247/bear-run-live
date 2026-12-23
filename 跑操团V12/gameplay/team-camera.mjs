@@ -4,6 +4,8 @@ import {clamp,mix} from './field.mjs';
 // Leave room for the speech row above and the gift list below.
 export const teamFrame=Object.freeze({left:62,right:478,top:190,bottom:590});
 const {left,right,top,bottom}=teamFrame;
+const inset=28,maxZoom=1.04;
+const halfWidth=33,halfHeight=28,labelHeight=27;
 const midX=(left+right)/2,midY=(top+bottom)/2;
 
 // Work in world space until the final projection. In particular, never
@@ -13,18 +15,28 @@ export function teamCamera(group,previous,dt=0) {
   for(const a of group){
     // Include both visible pose and take-off point during jumps and sprays.
     const {x,y}=a;
-    const half=Math.max(33,a.half??a.size*.64),h=Math.max(28,a.h??a.size*.69);
+    const half=Math.max(halfWidth,a.half??a.size*.64),h=Math.max(halfHeight,a.h??a.size*.69);
     const feetX=a.shadow?.[0]??x,feetY=a.shadow?.[1]??y;
     l=Math.min(l,x-half,feetX-19);
     r=Math.max(r,x+half,feetX+19);
-    u=Math.min(u,y-h-27);
+    u=Math.min(u,y-h-labelHeight);
     b=Math.max(b,y+h,feetY+20);
   }
   // There are always two pacers in a real race. A partial preview snapshot
   // can still arrive before its first roster.
   if(!group.length)return previous??{x:135,y:142.5,scale:.5};
-  const target=Math.min(1.58,(right-left-20)/(r-l),(bottom-top-20)/(b-u));
-  let scale=target,x=(l+r)/2,y=(u+b)/2;
+  // A new tail should ease the camera out, never yank it sideways. Only
+  // real bodies and props constrain the current frame during that move.
+  let aimL=l,aimR=r,aimT=u,aimB=b;
+  for(const {trail} of group){
+    if(!trail)continue;
+    aimL=Math.min(aimL,trail.x-halfWidth);
+    aimR=Math.max(aimR,trail.x+halfWidth);
+    aimT=Math.min(aimT,trail.y-halfHeight-labelHeight);
+    aimB=Math.max(aimB,trail.y+halfHeight);
+  }
+  const target=Math.min(maxZoom,(right-left-2*inset)/(aimR-aimL),(bottom-top-2*inset)/(aimB-aimT));
+  let scale=target,x=(aimL+aimR)/2,y=(aimT+aimB)/2;
   if(previous && dt>=0 && dt<1){
     const pan=1-Math.exp(-dt/.18);
     x=mix((midX-previous.x)/previous.scale,x,pan);

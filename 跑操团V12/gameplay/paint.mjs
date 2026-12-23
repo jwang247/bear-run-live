@@ -211,6 +211,8 @@ function drawWelcome(c,a){
   c.restore();
 }
 
+// One ordinary gap plus a little room for the trailing name tag.
+const tailRows=1;
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -218,7 +220,7 @@ export function cast(s,front,t,slots,order) {
   const entering=props.some(e=>slots.get(e.id)?.prop!==e.kind);
   if(entering) for(const e of props)slots.delete(e.id);
   const leader=s.leader;
-  const result=[];
+  const result=[],tails=new Map();
   const waiting=atStart(s);
   const racing=!!s.camps && !waiting && !s.photo && ready(s);
   const arrivalClock=waiting?s.now-(WARMUP-Math.min(t,WARMUP)):t;
@@ -226,6 +228,10 @@ export function cast(s,front,t,slots,order) {
   for (const p of order.team) {
     const isLeader=leader===p.id;
     const slot=formation(slots,p,t);
+    // Use the visible row during a change of formation. Each team may be
+    // rounding a different bend, even when the two tails share a lap.
+    const tail=tails.get(p.camp);
+    if(!tail||slot.row>tail.slot.row)tails.set(p.camp,{slot,index:result.length});
     const prop=props.find(e=>e.id===p.id);
     slots.get(p.id).prop=prop?.kind;
     const position=track(front,slot.row,slot.lane,s.trackShape);
@@ -285,6 +291,9 @@ export function cast(s,front,t,slots,order) {
        !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon','hug'].includes(e.kind)))
       heartArrival(runner,age,front,slot,s.trackShape,busy);
     result.push(runner);
+  }
+  for(const {slot,index} of tails.values()){
+    result[index].trail=track(front,slot.row+tailRows,slot.lane,s.trackShape);
   }
   return result;
 }
