@@ -340,6 +340,49 @@ test('Mac receipts after image removal skip history, count new hearts once and o
   }finally{finish()}
 });
 
+test('Mac 礼物区跨轮回滚、快速翻页和缺行恢复不重放，随后同款新行和连送能正常触发',{skip:!mac},async t=>{
+  const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
+  const {stdout}=await promisify(execFile)(program,['--gift-window-fixture'],{timeout:10000});
+  const {normal,jump,back}=JSON.parse(stdout);
+  const {tracker}=await import('../跑操团V12/panel-events.mjs');
+  function read(frames){
+    const scan=tracker({seed:'offline-pane',conversation:true,singleChat:true});
+    return frames.map((rows,i)=>{
+      for(const row of rows)assert.match(row.ref,/^\d+\.\d+$/);
+      return scan.tick(rows,i*850+(i>=7?600000:0)).map(e=>e.gift+'×'+e.count);
+    });
+  }
+  const one='小心心×1', extra='小心心×2';
+  assert.deepEqual(read(normal),[
+    [],[one,'大啤酒×1',one],['抖音×1'],[one,one],['玫瑰×1'],[extra],['鲜花×2'],
+    [],[],[],[],[],[],[one],[],[extra],[]
+  ]);
+  assert.deepEqual(read(jump),[[],[],[],[],[],[],[one],[extra]]);
+  assert.deepEqual(read(back),[[],[],[],[],[],[],[one],[]]);
+
+  // Switching an existing, unnumbered reader to numbered receipts: no
+  // catch-up on reconnect, even when the first screen is scrolled twice.
+  const {stage}=await setup(t);
+  const io=stage.interactions,game=io.game;
+  game.host.open();game.host.gifts=true;
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(io,()=>fake);
+  const send=rows=>fake.stdout.write(JSON.stringify({connected:true,rows})+'\n');
+  try{
+    send(jump[0].map(({ref,...row})=>row));
+    fake.stdout.write('{"connected":false,"reason":"read_error"}\n');
+    for(const rows of jump.slice(0,6))send(rows);
+    assert.equal(io.summary().reader.dispatched,0);
+    assert.equal(game.players.length,0);
+    assert.equal(game.course.yi.water+game.course.bu.water,0);
+    send(jump[6]);send(jump[6]);send(jump[7]);send(jump[7]);
+    assert.equal(io.summary().hearts.received,3);
+    assert.equal(io.summary().reader.dispatched,2);
+    assert.equal(game.players.length,1);
+    assert.equal(game.course.yi.water+game.course.bu.water,0);
+  }finally{finish()}
+});
+
 test('Mac Vision reads a wrapped heart count, skips history and never replays a reconnect', {skip:!mac}, async t=>{
   const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
   const {stdout}=await promisify(execFile)(program,['--vision-fixture'],{timeout:15000});

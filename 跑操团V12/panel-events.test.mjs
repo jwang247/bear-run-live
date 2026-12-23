@@ -109,3 +109,53 @@ for(const identified of [false,true])test((identified?'带节点标识':'无节�
   assert.equal(next.uid,increment.uid);
   assert.equal(scan.health.dispatched,2);
 });
+
+const macGift=(who,gift,count=1)=>row([who,'送出',gift,'×'+count]);
+test('未编号的礼物离屏超过九十秒，回看两屏旧记录再回到底部都不重发',()=>{
+  const scan=tracker({seed:'gift-history',...chat});
+  const h=macGift('测试甲','小心心'),d=macGift('测试甲','大啤酒'),w=macGift('测试甲','抖音');
+  const latest=['玫瑰','小心心','鲜花'].map(name=>macGift('测试乙',name,2));
+  scan.tick([],0);
+  assert.deepEqual(scan.tick([h,d,h],1000).map(a=>a.gift),['小心心','大啤酒','小心心']);
+  assert.deepEqual(scan.tick([d,h,w],1800).map(a=>a.gift),['抖音']);
+  assert.deepEqual(scan.tick([w,h,h],2600).map(a=>a.gift),['小心心','小心心']);
+  assert.equal(scan.tick(latest,3500).length,3);
+  assert.deepEqual(scan.tick(latest,96000),[]);
+  assert.deepEqual(scan.tick([d,h,w],590000),[]);
+  assert.deepEqual(scan.tick([w,h,h],590860),[]);
+  assert.deepEqual(scan.tick(latest,591700),[]);
+  assert.equal(scan.health.dispatched,9);
+  const added=[...latest,h];
+  assert.deepEqual(scan.tick(added,592500).map(a=>a.gift),['小心心']);
+  assert.deepEqual(scan.tick(added,593400),[]);
+  assert.deepEqual(scan.tick([...latest,macGift('测试甲','小心心',3)],594200).map(a=>a.count),[2]);
+});
+
+test('无编号旧行重新露出不能触发道具，回到最新位置后仍能收到相同的新礼物',()=>{
+  const scan=tracker({seed:'history-edge',...chat});
+  const water=macGift('甲','抖音'),beer=macGift('乙','大啤酒'),heart=macGift('丙','小心心');
+  scan.tick([water,beer,heart],0);
+  assert.deepEqual(scan.tick([beer,heart],1000),[]);
+  assert.deepEqual(scan.tick([beer,heart],120000),[]);
+  assert.deepEqual(scan.tick([water,beer,heart],121000),[]);
+  assert.deepEqual(scan.tick([],122000),[]);
+  assert.deepEqual(scan.tick([beer,heart],123000),[]);
+  assert.deepEqual(scan.tick([heart,water],124000).map(a=>a.gift),['抖音']);
+  scan.reset();
+  assert.deepEqual(scan.tick([water,beer,heart],125000),[]);
+  assert.deepEqual(scan.tick([heart,water],126000),[]);
+  assert.deepEqual(scan.tick([heart,macGift('甲','抖音',2)],127000).map(a=>a.count),[1]);
+});
+
+test('礼物区短暂缺行再恢复不重播，独立评论和带新节点的礼物不受影响',()=>{
+  const scan=tracker({seed:'history-partial',...chat});
+  const a=macGift('甲','小心心'),b=macGift('乙','抖音'),c=macGift('丙','小心心');
+  const chatRow={area:'chat',structured:true,parts:['测试','：','一二加油']};
+  scan.tick([a,b,c],0);
+  assert.deepEqual(scan.tick([a,b],500),[]);
+  assert.deepEqual(scan.tick([a,b,c],1500),[]);
+  assert.deepEqual(scan.tick([b,c],2000),[]);
+  assert.deepEqual(scan.tick([b,c],95000),[]);
+  assert.deepEqual(scan.tick([a,b,c,chatRow],96000).map(e=>e.type),['chat']);
+  assert.deepEqual(scan.tick([{...b,ref:'1007.2'}],97000).map(e=>e.gift),['抖音']);
+});

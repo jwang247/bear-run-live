@@ -184,6 +184,10 @@ function overlap(oldRows,newRows) {
 }
 export function tracker({seed=randomUUID(),conversation=false,singleChat=false}={}) {
   const previous=new Map();
+  // Mac rows have no transaction ID. Keep only bounded, in-memory hashes
+  // of ordered gift views. Scrolling back and then forward can look exactly
+  // like appending to a suffix, even when the visible row numbers changed.
+  const giftViews=new Set();
   let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null,hadGiftRows=false;
   const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
   const glasses=health.glasses={passed:0,baseline:0,unreadable:0,recovered:0,lastPassedAt:null,lastUnreadableAt:null};
@@ -252,6 +256,13 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           gifts.push(item);
         }
       }
+      let replay=false;
+      if(gifts.length && gifts.every(g=>g.fallback)){
+        const view=hash(gifts.map(g=>g.fingerprint+':'+g.action.count).join('|'));
+        replay=giftViews.delete(view);
+        giftViews.add(view);
+        if(giftViews.size>1024)giftViews.delete(giftViews.values().next().value);
+      }
       // On a momentary disconnect, an unchanged old node anchors the list.
       // Only rows appended below it can be new. A recreated panel containing
       // the same history is a baseline, not a second series of transactions.
@@ -267,17 +278,12 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         (shift>=2 && gifts.every(g=>g.ref) && shift===gifts.length && shift===lastGifts.length));
       if(rebuilt||fallbackScroll){
         for(let i=0;i<shift;i++)gifts[i].mapped=lastGifts[lastGifts.length-shift+i].record;
-        if(fallbackScroll)for(const g of gifts.slice(shift))g.appended=true;
-      }else if(fallback && hadGiftRows && !initial && shift===lastGifts.length && shift<gifts.length &&
+        if(fallbackScroll && !replay)for(const g of gifts.slice(shift))g.appended=true;
+      }else if(fallback && !replay && hadGiftRows && !initial && shift===lastGifts.length && shift<gifts.length &&
           lastGifts.every((g,i)=>g.record.count===gifts[i].action.count)){
-        // After a shrink the surviving row may still own two ordinal keys.
-        // Only an unchanged leading block establishes an actual new tail.
-        // Keep old keys for the converse case (scrolling back into history).
-        const live=new Set(lastGifts.map(g=>g.record.token));
-        for(const g of gifts.slice(shift)){
-          const old=previous.get(g.key);
-          if(old && live.has(old.token) && g.action.count!==old.count)g.appended=true;
-        }
+        // An unchanged leading block plus a new tail is positive evidence
+        // of a new row, even if this person sent the same gift earlier.
+        for(const g of gifts.slice(shift))g.appended=true;
       }
       let index=-1;
       for(const item of items){
@@ -290,9 +296,11 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           old.seen=now; item.record=old; previous.set(key,old); continue;
         }
         const token=old?.token||hash(seed+'|'+(++serial)+'|'+key);
-        item.record={count,token,seen:now,identified:!!ref};
+        // Untimed gifts can return many rounds later. Keep their hashes
+        // under the same size cap as node IDs, beyond the chat timeout.
+        item.record={count,token,seen:now,retain:!!ref||(gift&&item.fallback)};
         previous.set(key,item.record);
-        const uncertain=(initial && !(gift && ref && (anchor>=0 || rebuilt))) ||
+        const uncertain=(gift && replay) || (initial && !(gift && ref && (anchor>=0 || rebuilt))) ||
           (gift && ref && !old && index<anchor) ||
           (gift && ref && reattaching && anchor<0 && !rebuilt);
         if(uncertain){
@@ -324,7 +332,7 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
       }
       hadGiftRows=gifts.length>0;
       initial=false;previousScan=now;
-      for(const [k,v] of previous) if(!v.identified && now-v.seen>90000)previous.delete(k);
+      for(const [k,v] of previous) if(!v.retain && now-v.seen>90000)previous.delete(k);
       while(previous.size>4096)previous.delete(previous.keys().next().value);
       return events;
     },

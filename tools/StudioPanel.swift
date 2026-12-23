@@ -396,6 +396,106 @@ struct GiftMerger {
     }
 }
 
+// The Mac gift pane has no receipt IDs. Keep an in-memory position for
+// each anchored row so the host can keep it across rounds. A position is
+// local to this reader process, never a platform transaction identifier.
+struct GiftWindow {
+    private struct Mark: Equatable {
+        let key: Int
+        let count: Int
+        init(_ gift: Gift) {
+            var h = Hasher()
+            h.combine(gift.sender)
+            h.combine(gift.name)
+            key = h.finalize()
+            count = gift.count
+        }
+    }
+    private struct Slot {
+        var mark: Mark
+        let number: Int
+        // A disjoint page is history. Only later combo increments may fire.
+        let baseline: Int
+    }
+    private var serial = 0
+    private var live: [Slot] = []
+    private var confirmed: [Slot] = []
+    private var pages: [Int] = []
+    private var pending: [Mark] = []
+    private var repeats = 0
+
+    private mutating func slot(_ mark: Mark, history: Bool = false) -> Slot {
+        serial += 1
+        return Slot(mark:mark,number:serial,baseline:history ? mark.count : 0)
+    }
+    private func rows(_ gifts: [Gift]) -> [JSON] {
+        zip(gifts.suffix(live.count),live).compactMap { gift, saved in
+            guard gift.count > saved.baseline else { return nil }
+            var row = gift.row
+            row["ref"] = "\(getpid()).\(saved.number)"
+            if saved.baseline > 0 {
+                row["parts"] = [gift.sender,"送出",gift.name,"x\(gift.count-saved.baseline)"]
+            }
+            return row
+        }
+    }
+    mutating func observe(_ gifts: [Gift]) -> [JSON] {
+        guard !gifts.isEmpty else { pending=[]; repeats=0; return [] }
+        let marks = gifts.map(Mark.init)
+        // Looking at another page must not erase the last confirmed tail.
+        // Restore it when the operator scrolls down to the live feed.
+        if marks == confirmed.map({ $0.mark }) { live=confirmed }
+        if marks == live.map({ $0.mark }) {
+            pending=[]; repeats=0
+            return rows(gifts)
+        }
+
+        // A redraw can expose the same page minutes later. Remember only
+        // hashes, not nicknames, images or chat. Chat never enters this path.
+        var hash = Hasher()
+        for mark in marks { hash.combine(mark.key); hash.combine(mark.count) }
+        let page = hash.finalize()
+        if pages.contains(page) { pending=[]; repeats=0; return [] }
+
+        // Match the longest surviving end of the list. A counter can grow
+        // in place. A smaller counter cannot prove a new combo.
+        func surviving(_ slots:[Slot]) -> (start:Int,length:Int) {
+            for n in stride(from:min(slots.count,marks.count),through:1,by:-1) {
+                for i in 0...(marks.count-n) {
+                    if zip(slots.suffix(n),marks[i...]).allSatisfy({ old,new in
+                        old.mark.key == new.key && old.mark.count <= new.count
+                    }) { return (i,n) }
+                }
+            }
+            return (0,0)
+        }
+        let trusted = surviving(confirmed)
+        if trusted.length > 0 { live=confirmed }
+        let match = trusted.length > 0 ? trusted : surviving(live)
+        if live.isEmpty || match.length > 0 {
+            // Ignore anything exposed *above* the surviving rows. It was
+            // previously clipped, even if it has never been read before.
+            var next = Array(live.suffix(match.length))
+            for i in 0..<match.length { next[i].mark = marks[match.start+i] }
+            for mark in marks.dropFirst(match.start+match.length) { next.append(slot(mark)) }
+            live=next
+            confirmed=next
+        } else {
+            // No anchor: wait out rapid scrolling and transient OCR gaps.
+            // Once stable, resume at this page without replaying its rows.
+            if pending == marks { repeats += 1 }
+            else { pending=marks; repeats=1 }
+            guard repeats >= 3 else { return [] }
+            live = marks.map { slot($0,history:true) }
+        }
+        pending=[]; repeats=0
+        pages.append(page)
+        if pages.count > 1024 { pages.removeFirst() }
+        return rows(gifts)
+    }
+}
+var giftWindow = GiftWindow()
+
 // Opt-in is local to this installation. Checking permissions never opens
 // a system prompt. A restored capture starts with a new history baseline.
 let visionOptIn = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
@@ -419,13 +519,16 @@ func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
         return ["connected":false, "reason":"read_error"]
     }
     visionAvailable = tokens != nil
-    guard let lines = tokens else { return frame }
     let exact = accessibleGifts(scan.pieces,g)
+    let chat = (frame["rows"] as? [JSON] ?? []).filter { $0["area"] as? String == "chat" }
+    guard let lines = tokens else {
+        // Only complete, visible receipt rows are safe without Vision.
+        return ["connected":true,"rows":giftWindow.observe(exact) + chat,"axGifts":exact.count]
+    }
     let visual = visionGifts(lines)
     let merged = merger.combine(exact,visual)
-    let chat = (frame["rows"] as? [JSON] ?? []).filter { $0["area"] as? String == "chat" }
     let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
-    return ["connected":true, "giftMs":ms, "rows":merged.map { $0.row } + chat,
+    return ["connected":true, "giftMs":ms, "rows":giftWindow.observe(merged) + chat,
             "axGifts":exact.count, "visualGifts":visual.count, "emptyGiftPane":lines.contains { $0.text.contains("礼物消息") }]
 }
 
@@ -641,6 +744,24 @@ if args.contains("--self-test") {
         frames.append(sample([32,33,34],text)) // two new lines
     }
     emit(["frames":frames,"baseline":baseline,"history":history,"jump":sample([50],"小熊跳一下"),"other":sample([51],"一二加油怎么算")])
+} else if args.contains("--gift-window-fixture") {
+    // Synthetic fixture only. No AX, screenshot or network access.
+    func make(_ sender:String,_ name:String,_ count:Int=1) -> Gift {
+        Gift(sender:sender,name:name,count:count,y:0)
+    }
+    let h=make("测试甲","小心心"), d=make("测试甲","大啤酒"), w=make("测试甲","抖音")
+    let r=make("测试乙","玫瑰"), x=make("测试乙","小心心",2), f=make("测试乙","鲜花",2)
+    let combo=make("测试甲","小心心",3)
+    func frames(_ samples:[[Gift]]) -> [[[String:Any]]] {
+        var window=GiftWindow()
+        return samples.map { window.observe($0) }
+    }
+    let history=[[d,h,w],[w,h,h],[h,h,r],[h,r,x],[r,x,f]]
+    let first:[[Gift]]=[[],[h,d,h]] + history + [[r,x,f]]
+    let again=history + [[x,f,h],[x,f,h],[x,f,combo],[x,f,combo]]
+    let jump=[[r,x,f],[d,h,w],[w,h,h],[w,h,h],[w,h,h],[r,x,f],[x,f,h],[x,f,combo]]
+    let back=[[r,x,f],[r,x],[],[r,x,f],[x,f],[r,x,f],[r,x,f,h],[r,x,f,h]]
+    emit(["normal":frames(first+again),"jump":frames(jump),"back":frames(back)])
 } else if args.contains("--vision-fixture") {
     _ = NSScreen.main
     let tokens = try recognizeGiftText(fixture())
