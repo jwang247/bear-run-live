@@ -13,7 +13,9 @@ const midX=(left+right)/2,midY=(top+bottom)/2;
 function aimAtInfield(lo,hi,centre,extent,scale){
   const mid=(lo+hi)/2;
   const spare=Math.max(0,((extent-2*inset)/scale-(hi-lo))/2);
-  return mid+clamp((centre-mid)*.1,-spare,spare);
+  // Limit the shift in screen pixels, independently of the track radius.
+  const bias=Math.min(spare,25/scale);
+  return mid+clamp((centre-mid)*.1,-bias,bias);
 }
 
 // Work in world space until the final projection. In particular, never

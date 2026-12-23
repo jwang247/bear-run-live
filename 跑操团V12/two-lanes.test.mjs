@@ -40,25 +40,45 @@ test('所有场地只铺两层跑道，共用中央一条分界线',t=>{
     fills.length=paths.length=translations.length=0;
     trackLayer(venue,shape,campStyle);
     assert.deepEqual(fills,[campStyle.yi.road,campStyle.bu.road]);
-    assert.deepEqual(paths,[[346,238],[238,130]]);
-    assert.deepEqual(translations[0],[82,0]);
+    assert.deepEqual(paths,[[385,277],[277,169]]);
+    assert.deepEqual(translations[0],[121,37]);
   }
 });
 
-test('内场横向净宽 260，四边扩大时直道、终点和两派宽度保持对齐',()=>{
+test('外圈扩大到 770，内场净宽 338，两派各宽 108，终点箭头和弯道不裁切',()=>{
   assert.equal(trackBounds.width,trackBounds.right-trackBounds.left);
+  assert.equal(trackBounds.height,trackBounds.bottom-trackBounds.top);
   for(const shape of shapes){
     const width=lane=>track(.25,0,lane,shape).x-track(.75,0,lane,shape).x;
     const height=lane=>track(.5,0,lane,shape).y-track(0,0,lane,shape).y;
-    assert.equal(width(2.5),260);
-    assert.equal(height(2.5),shape==='oval'?518:466);
-    assert.equal(width(-.5),692);
-    assert.equal(height(-.5),shape==='oval'?950:898);
+    assert.ok(track(0,0,-.5,shape).y-14>=trackBounds.top);
+    assert.ok(track(.5,0,-.5,shape).y+5<=trackBounds.bottom);
+    assert.equal(width(2.5),338);
+    assert.equal(height(2.5),shape==='oval'?642:580);
+    assert.equal(width(-.5),770);
+    assert.equal(height(-.5),shape==='oval'?1074:1012);
     for(const lane of [-.5,1]){
       assert.equal(width(lane)-width(lane+1.5),216);
       assert.equal(height(lane)-height(lane+1.5),216);
       assert.equal(track(0,0,lane,shape).x,270);
     }
+  }
+});
+
+test('扩大中线半径不加宽弯道，两条道在同一进度的边界间距一致',()=>{
+  for(const shape of shapes){
+    let min=Infinity,max=0;
+    for(let i=0;i<4096;i++){
+      const [outer,divider,inner]=[-.5,1,2.5].map(lane=>track(i/4096,0,lane,shape));
+      const gap=p=>Math.hypot(p.x-divider.x,p.y-divider.y);
+      assert.ok(Math.abs(gap(outer)-gap(inner))<1e-6);
+      min=Math.min(min,gap(outer));
+      max=Math.max(max,gap(outer));
+    }
+    assert.ok(Math.abs(min-108)<1e-6);
+    // The pre-expansion rounded corners use a 79.2 px radius offset.
+    const corner=79.2+Math.SQRT2*(108-79.2);
+    assert.ok(Math.abs(max-(shape==='square'?corner:108))<.001);
   }
 });
 

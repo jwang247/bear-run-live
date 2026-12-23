@@ -89,7 +89,7 @@ export function drawRaceLanes(c,s,t){
     const royal=a.theme==='emperor',u=a.meters/LAP_METERS;
     if(a.ride){
       // Keep the pink/blue team colour visible through the gilding.
-      c.fillStyle=royal?'#ff901c88':'#4828ae98';c.fillRect(trackBounds.left,0,trackBounds.width,trackBounds.height);
+      c.fillStyle=royal?'#ff901c88':'#4828ae98';c.fillRect(trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
       for(const sign of [-1,1]){
         laneRail(c,lane+sign*.61,shape);
         line(c,royal?'#e79421':'#653be8',10);

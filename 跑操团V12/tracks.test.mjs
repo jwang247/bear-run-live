@@ -43,13 +43,13 @@ for(const shape of ['oval','square']){
       for(let i=1;i<=steps;i++){
         const u=i/steps,p=track(u,0,lane,shape),opposite=track(u-.5,0,lane,shape);
         assert.ok(p.x>=trackBounds.left+5.999 && p.x<=trackBounds.right-5.999);
-        assert.ok(p.y>=40.999 && p.y<=trackBounds.height-5.999);
+        assert.ok(p.y>=trackBounds.roadTop-.001 && p.y<=trackBounds.roadBottom+.001);
         assert.ok(Math.abs(opposite.x+p.x-540)<1e-6 && Math.abs(opposite.y+p.y-1032)<1e-6);
         const d=Math.hypot(p.x-prev.x,p.y-prev.y);
         assert.ok(d>0 && d<1,'no teleports or stalls');
         if(lane===1){min=Math.min(d,min);max=Math.max(d,max);}
         if(shape==='square'){
-          const r=142+52.8*(1-lane),a=238+72*(1-lane),b=341+72*(1-lane);
+          const r=165+52.8*(1-lane),a=277+72*(1-lane),b=398+72*(1-lane);
           const dx=Math.max(0,Math.abs(p.x-270)-a+r),dy=Math.max(0,Math.abs(p.y-516)-b+r);
           assert.ok(Math.abs(Math.hypot(dx,dy)-r)<1e-6,'on the painted roundRect');
         }

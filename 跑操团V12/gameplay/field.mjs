@@ -49,21 +49,24 @@ export function seeded(seed) {
   return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0; return seed/4294967296;};
 }
 
-// Track coordinates are independent of the portrait viewport. Scale
-// the course about its centre, keeping the finish line at the same x.
-export const trackScale=1.2,trackCenterY=516;
+// Scale the centreline around the same world centre. The widths of
+// the two bands and their offsets on the bends are independent of it.
+export const trackScale=1.4,trackCenterY=516;
 const cx=W/2,straight=2*Math.round(152*trackScale);
 const top=trackCenterY-straight/2,bottom=trackCenterY+straight/2;
 // Each band is 1.5 lane units wide. Keep both files equally far from
 // the painted edges and keep the centre stripe between the teams clear.
-const laneUnit=60*trackScale, fileOffset=.375;
+const laneUnit=72, cornerOffset=52.8, fileOffset=.375;
 const rx=lane=>Math.round(198*trackScale)+laneUnit*(1-lane);
 const ry=lane=>Math.round(154*trackScale)+laneUnit*(1-lane);
-// Leave six pixels for the outer stroke, including the bottom turn.
+// The upper turn now extends above world y=0. The transparent layer
+// includes the finish arrow (14 px above the road) and outer stroke.
+const roadTop=top-ry(-.5),roadBottom=bottom+ry(-.5);
 const halfLayer=Math.ceil(rx(-.5)+6);
+const layerTop=Math.floor(roadTop-16),layerBottom=Math.ceil(roadBottom+6);
 export const trackBounds=Object.freeze({
   left:cx-halfLayer,right:cx+halfLayer,width:2*halfLayer,
-  top:top-ry(-.5),height:Math.ceil(bottom+ry(-.5)+6)
+  top:layerTop,bottom:layerBottom,height:layerBottom-layerTop,roadTop,roadBottom
 });
 export const clampTrackX=(x,inset)=>clamp(x,trackBounds.left+inset,trackBounds.right-inset);
 
@@ -329,7 +332,7 @@ export function runningOrder(state,front=state.front??0) {
 // A portrait-sized square course. Border paths and positions share these
 // dimensions. A little more space above each straight keeps the scenery visible.
 function square(lane){
-  const radius=Math.round(118*trackScale)+44*trackScale*(1-lane);
+  const radius=Math.round(118*trackScale)+cornerOffset*(1-lane);
   const x=rx(lane),y=trackCenterY-Math.round(284*trackScale)+laneUnit*(lane-1);
   return {x,y,radius,flat:x-radius,side:top+bottom-2*(y+radius)};
 }
@@ -417,7 +420,7 @@ export function clipCampTrack(c,camp,shape){
   c.clip('evenodd');
   const start=track(0,0,-.5,shape).y,end=track(0,0,2.5,shape).y;
   const tile=(end-start)/22;
-  c.beginPath();c.rect(trackBounds.left,0,trackBounds.width,trackBounds.height);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
+  c.beginPath();c.rect(trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);c.rect(cx-tile,start,2*tile,end-start);c.clip('evenodd');
 }
 
 export function laneRail(c,lane,shape){
@@ -428,7 +431,7 @@ export function laneRail(c,lane,shape){
 // behind it, so pulling out past the edge never uncovers a blank canvas.
 export function trackLayer(venue,shape='oval',teams) {
   const c=layer(trackBounds.width,trackBounds.height),rand=seeded(7239);
-  c.translate(-trackBounds.left,0);
+  c.translate(-trackBounds.left,-trackBounds.top);
   const [startColor,middle,outer,endColor]=venue?.lanes||['#eb906e','#ffa184','#fa9b7c','#ee876c'];
   const laneLine=venue?.key==='xmas'?'#ffefc4':'#fffdf3';
   // Follow the same curves as the runners, with a narrow raised border.
@@ -436,12 +439,12 @@ export function trackLayer(venue,shape='oval',teams) {
   c.strokeStyle=venue?.ink||'#ab5a47';c.globalAlpha=.38;c.lineWidth=9;c.stroke();c.globalAlpha=1;
   for(const [i,camp] of ['yi','bu'].entries()) {
     c.beginPath();edge(c,boundaries[i],shape);edge(c,boundaries[i+1],shape);
-    c.fillStyle=grad(c,trackBounds.top,trackBounds.height-6,...(teams?.[camp]?.road??[startColor,i===1?middle:outer,endColor]));
+    c.fillStyle=grad(c,roadTop,roadBottom,...(teams?.[camp]?.road??[startColor,i===1?middle:outer,endColor]));
     c.fill('evenodd');
     c.save(); c.clip('evenodd');
     for(let j=0;j<8300*trackScale*trackScale;j++) {
       c.fillStyle=j%2?'#fffdf455':'#6b433024';
-      c.fillRect(trackBounds.left+rand()*trackBounds.width,rand()*trackBounds.height,1.4,.9);
+      c.fillRect(trackBounds.left+rand()*trackBounds.width,trackBounds.top+rand()*trackBounds.height,1.4,.9);
     }
     c.restore();
   }

@@ -443,7 +443,7 @@ function course(v,shape,teams){
     c.save();
     c.beginPath();c.rect(0,140,W,745);c.clip();
     playSpace(c,camera);
-    c.drawImage(lanes,trackBounds.left,0,trackBounds.width,trackBounds.height);
+    c.drawImage(lanes,trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
     drawRaceLanes(c,state,t);
     c.restore();
     for(const [y,h] of [[140,62],[675,210]])c.drawImage(edges.canvas,0,y*2,W*2,h*2,0,y,W,h);
