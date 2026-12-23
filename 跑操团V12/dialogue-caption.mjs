@@ -36,7 +36,7 @@ export function captionParts(text) {
 }
 
 export function captionLabel(caption) {
-  if (caption.presenter && caption.speaker === '主持人') return 'AI';
+  if (caption.speaker === '主持人') return '';
   if (caption.duet) return '';
   if (caption.kind === 'ai') return 'AI';
   if (caption.kind === 'local') return caption.thanks ? '致谢' : caption.welcome ? '欢迎' : '问答';

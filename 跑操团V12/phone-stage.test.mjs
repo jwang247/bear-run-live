@@ -76,9 +76,12 @@ test('满员时双熊标题、冲刺提醒、距离与字幕在所有手机裁�
         continue;
       }
       for(const crop of screens)assert.ok(inside(bubble,crop));
-      assert.equal(lines.length,2);
-      assert.equal(lines[1].label,caption.text);
-      assert.ok(disjoint(lines[0],lines[1]));
+      if(caption.speaker==='主持人')assert.deepEqual(lines.map(l=>l.label),[caption.text]);
+      else {
+        assert.equal(lines.length,2);
+        assert.equal(lines[1].label,caption.text);
+        assert.ok(disjoint(lines[0],lines[1]));
+      }
       for(const line of lines)assert.ok(inside(line,bubble));
     }
   }

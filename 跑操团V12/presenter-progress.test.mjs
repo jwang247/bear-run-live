@@ -43,7 +43,7 @@ test('动态主持能回答、致谢和接话，旧版仍只接受固定串场',
     assert.equal(d.offerLive({...item,buffer:clip}),true);
     ctx.currentTime+=.1;
     assert.equal(d.caption().speaker,'主持人');
-    assert.equal(captionLabel(d.caption()),'AI');
+    assert.equal(captionLabel(d.caption()),'');
     assert.equal(d.offerLive({...bear,buffer:clip}),false);
     ctx.currentTime+=clip.duration;
     update();
@@ -132,15 +132,14 @@ test('试听页仅回传实际播出的序号和累计秒数，断线立即结�
   assert.deepEqual(reports,[{mode:'same-origin',method:'POST',body:{seq:2,seconds:.5}}]);
 });
 
-test('跨过一分钟仍显示 AI 主持，控制台依主持、一二、布布排序',()=>{
-  for(const elapsed of [0,60,75,301,570]){
+test('主持字幕只显示台词，控制台依主持、一二、布布排序',()=>{
+  for(const elapsed of [0,60,75,301,570])for(const clip of [fixed,dynamic,{...dynamic,kind:'ai'}]){
     const output=[];
     const ctx=new Proxy({fillText(text){output.push(text)}},{get:(obj,k)=>obj[k]??(()=>{})});
     const s={...scene,elapsed};
-    menu(ctx,s,elapsed,{speaker:dynamic.speaker,label:captionLabel(dynamic),text:dynamic.text},
+    menu(ctx,s,elapsed,{speaker:clip.speaker,label:captionLabel(clip),text:clip.text},
       {gifts(){},heading(){}});
-    assert.deepEqual(output.slice(0,2),['AI 主持',dynamic.text]);
-    assert.ok(!output.includes('弹幕投步速'));
+    assert.deepEqual(output,[clip.text]);
   }
   assert.deepEqual(formatShares(null),['—','—','—']);
   assert.deepEqual(formatShares({'布布':.26,'主持人':.49,'一二':.25}),['49.0%','25.0%','26.0%']);

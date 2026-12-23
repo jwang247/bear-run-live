@@ -227,13 +227,13 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
 <div id="localLine" hidden></div>
 <table id="voiceBalance" hidden>
   <caption>近 10 分钟发言时长占比</caption>
-  <thead><tr><th></th><th scope="col">AI 主持</th><th scope="col">一二</th><th scope="col">布布</th></tr></thead>
+  <thead><tr><th></th><th scope="col">主持</th><th scope="col">一二</th><th scope="col">布布</th></tr></thead>
   <tbody>
     <tr id="voiceActual"><th scope="row">实测</th><td>—</td><td>—</td><td>—</td></tr>
     <tr><th scope="row">目标</th><td>50%</td><td>25%</td><td>25%</td></tr>
   </tbody>
 </table>
-<small id="voiceAlert" hidden>AI 主持配音尚未就绪，正在预热或等待重试。</small>
+<small id="voiceAlert" hidden>主持配音尚未就绪，正在预热或等待重试。</small>
 <button id="start" disabled hidden>启动本机视频源</button><button id="standby" hidden>预备接替视频源</button><output id="status">正在连接游戏</output>
 <div id="macDesk" class="music" hidden>
   <div class="bar"><b>直播伴侣素材</b><button id="copySource">复制视频地址</button></div>
@@ -425,7 +425,7 @@ function roomDesk(){
     else if(demoCue?.seq!==state.commentary.seq){
       const line=state.commentary;
       demoCue={...line,at:performance.now(),parts:captionParts(line.text)};
-      el('localLine').textContent=(line.presenter?'AI 主持':line.speaker)+' · '+line.text;
+      el('localLine').textContent=line.presenter?line.text:line.speaker+' · '+line.text;
     }
   }
   el('roomValue').textContent='第 '+state.round+' 场';
@@ -602,7 +602,7 @@ async function updateRelay(){
       start.hidden=true;
       for(const item of document.querySelectorAll('.desk>.music'))item.hidden=item.id!=='replyPanel';
       for(const option of reply.options)option.hidden=option.disabled=option.value==='ai';
-      const presenterInfo=Number.isInteger(data.commentary?.presenterCues)?'本机 AI 主持已播 '+(data.presenterSpoken||0)+' 条。':'';
+      const presenterInfo=Number.isInteger(data.commentary?.presenterCues)?'本机主持已播 '+(data.presenterSpoken||0)+' 条。':'';
       el('onAirInfo').textContent='直播伴侣采集「跑操团竖屏」窗口与系统声音。'+presenterInfo+'解说模式在控制台选择。已播 '+(data.spoken||0)+' 条，跳过口播 '+(data.commentary?.discarded||0)+' 条。';
       status.value=data.windowReady?'竖屏输出中 · '+data.fps+' 帧/秒 · 音频峰值 '+data.peak.toFixed(2):'等待竖屏窗口';
     }
@@ -626,7 +626,7 @@ async function updateRelay(){
       document.title=heading+' · 自动跑操';
       document.querySelector('.desk h2').textContent=heading;
       if(data.preview && data.commentary?.dynamicPresenter)
-        el('listenTip').textContent='开启试听后，在模拟弹幕区选一句话，点「执行」听 AI 主持、一二或布布回应。';
+        el('listenTip').textContent='开启试听后，在模拟弹幕区选一句话，点「执行」听主持、一二或布布回应。';
       replyConfigured=!!version&&document.querySelector('.deskVersion').textContent.endsWith('V'+version);
       replyHelp.textContent=mirrored?'只读同步原控制台的解说。切换模式请在原控制台操作。':
         replyConfigured?defaultHelp:'请先停播，重启本机服务以加载当前版本。';

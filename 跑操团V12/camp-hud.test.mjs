@@ -53,7 +53,7 @@ function checkSlots(board){
 test('应援显示口令、总票和本轮进度，双派加速与解说可同时展示',()=>{
   for(const [yi,bu,a,b] of [[0,0,0,0],[9,1,0,0],[10,13,7.8,3.01],[12345,87654,16,.1]]){
     const lines=capture({...frame,camps:tally(yi,bu,a,b)});
-    for(const value of ['6只小熊一起跑','AI 主持','这场大家跑得真快。','未开启礼物，暂勿送礼']){
+    for(const value of ['6只小熊一起跑','这场大家跑得真快。','未开启礼物，暂勿送礼']){
       assert.ok(lines.some(l=>l.value===value),value);
     }
     const board=lines.filter(l=>l.top>teamFrame.bottom&&l.bottom<giftPanel.y);

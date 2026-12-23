@@ -138,14 +138,14 @@ function drawGifts(c){
 }
 
 function speakerTag(speaker,label){
-  if(speaker==='主持人')return 'AI 主持';
+  if(speaker==='主持人')return '';
   return speaker?(label?label+' · '+speaker:speaker):'';
 }
 
 function drawBubble(c,line,speaker,label){
   const white=speaker==='一二',host=speaker==='主持人';
   const tag=speakerTag(speaker,label);
-  const tagSize=host?57:tag?(label?75:42):0;
+  const tagSize=tag?(label?75:42):0;
   const lineSize=speaker?16:15;
   const lineWidth=Math.min(344-tagSize,Array.from(line).length*lineSize);
   const width=51+tagSize+lineWidth,x=270-width/2;
@@ -159,7 +159,7 @@ function drawBubble(c,line,speaker,label){
     drawBear(c,x+17,173,36,{white,pose:'stand'});
     c.restore();
   }
-  if(tag)text(c,tag,x+39,166,14,tagSize-4,host?green:white?campStyle.yi.ink:campStyle.bu.ink,900,'left');
+  if(tag)text(c,tag,x+39,166,14,tagSize-4,white?campStyle.yi.ink:campStyle.bu.ink,900,'left');
   text(c,line,x+39+tagSize,166,lineSize,lineWidth,'#573624',800,'left');
 }
 
