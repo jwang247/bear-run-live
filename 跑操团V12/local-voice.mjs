@@ -75,14 +75,18 @@ export class LocalVoice {
       try{this.#launch();}catch{}
     }
   }
-  async render(speaker,text) {
+  async render(speaker,text,{timeoutMs=this.#timeout,signal}={}) {
     if (this.#closed || this.busy || (!mac && !process.env.LOCALAPPDATA) ||
-        !['一二','布布'].includes(speaker) || !speechText(text) ||
+        signal?.aborted || !Number.isFinite(timeoutMs) || timeoutMs<=0 ||
+        !['一二','布布','主持人'].includes(speaker) || !speechText(text) ||
         !/[\u3400-\u9fff]/u.test(text) || /\d{5}/.test(text)) return null;
     try {
       const proc = this.#proc ?? this.#launch();
       return await new Promise(resolve => {
-        this.#pending = {resolve,timer:setTimeout(() => this.#drop(proc), this.#timeout)};
+        // Drain an in-flight preview job before the next bear uses the same
+        // pipe. An expired request can never deliver audio to a later job.
+        this.#pending = {resolve:wav=>resolve(signal?.aborted?null:wav),
+          timer:setTimeout(() => this.#drop(proc), Math.min(timeoutMs,this.#timeout))};
         proc.stdin.write(JSON.stringify({speaker,text})+'\n','utf8');
       });
     } catch {

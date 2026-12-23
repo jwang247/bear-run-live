@@ -19,8 +19,7 @@ function fixture(){
 }
 
 for(const [gift,seconds,kind] of [
-  ['闪耀星辰',60,'tycoon'],['墨镜',60,'emperor'],['爱你呦',20,'hug'],['抖音',5,'water'],
-  ['鲜花',6,'flightUntil'],['棒棒糖',12,'giant'],['玫瑰',4,'peel'],
+  ['爱你呦',20,'hug'],['棒棒糖',12,'giant'],
 ]){
   test(gift+' · 刚好够时长立即执行，少 0.1 秒排到下场，起跑前等待不消耗时长',()=>{
     for(const deficit of [0,.1]){
@@ -94,18 +93,34 @@ test('最后两秒所有礼物均排到下场，包含已有队员，合影仍�
   }
 });
 
-test('连送与已有时长相加，整段放不下时只顺延新增动作，当前队员仍可被定位',()=>{
+test('五种竞速效果临近终点立即生效，冲线后不得把加减速带到下一场',()=>{
+  for(const [gift,field] of [['鲜花','nitro'],['抖音','water'],['玫瑰','banana'],['墨镜','ride'],['闪耀星辰','ride']]){
+    const {g,give}=fixture();
+    g.tick(ROUND-2.5);
+    assert.equal(give(gift).action.queued,false);
+    const camp=['water','banana'].includes(field)?'bu':'yi';
+    assert.ok(g.course[camp][field]>0);
+    g.tick(3);
+    assert.equal(g.album.camps.winner,'yi');
+    assert.ok(g.album.camps.gap>0);
+    assert.equal(g.album.camps[camp][field],0);
+    g.tick(PHOTO);
+    assert.equal(g.course[camp][field],0);
+    assert.equal(g.remaining,ROUND);
+  }
+});
+
+test('个人动作连送时长放不下，仍仅顺延新增动作',()=>{
   const {g,give,chat,last}=fixture();
-  g.tick(ROUND-90);
-  assert.equal(give('闪耀星辰').action.queued,false);
-  assert.equal(give('闪耀星辰').action.queued,true);
-  assert.equal(g.effects.filter(e=>e.kind==='tycoon').length,1);
-  assert.equal(give('墨镜','新队员',2).action.queued,true);
+  g.tick(ROUND-18);
+  assert.equal(give('棒棒糖').action.queued,false);
+  assert.equal(give('棒棒糖').action.queued,true);
+  assert.equal(give('爱你呦','新队员',2).action.queued,true);
   chat('我在');assert.match(last(),/点亮.*下一场/);
   assert.equal(g.snapshot().nextSeats,2);
-  g.tick(90+PHOTO);
-  assert.equal(g.effects.find(e=>e.kind==='tycoon').until-g.now,60);
-  assert.equal(g.effects.find(e=>e.kind==='emperor').until-g.now,120);
+  g.tick(18+PHOTO);
+  assert.equal(g.players[0].giant-g.now,12);
+  assert.equal(g.effects.find(e=>e.kind==='hug').until-g.now,40);
 });
 
 test('提前合影留下的轿子和排队占用同一名额表，席位已满便停止引导',()=>{

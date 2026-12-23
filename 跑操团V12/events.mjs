@@ -2,6 +2,7 @@ import {giftRule,receivedGift} from './gameplay/gifts.mjs';
 import { runningOrder } from './gameplay/field.mjs';
 import { createHash } from 'node:crypto';
 import {publicName} from './gift-lines.mjs';
+import {addressedRole} from './speech-balance.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {nextTalk,talkKey} from './track-talk.mjs';
 import { JUMP_TEXT, cleanChatText, cleanNickname } from './gameplay/game.mjs';
@@ -57,10 +58,10 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       return accepted!==false;
     } catch { return false; }
   }
-  function greet(uid,name) {
+  function greet(uid,name,preferred) {
     const tag=game.round+':'+game.phase+':'+uid;
     if(game.paused||game.photo)return success({ignored:'greet_unavailable'});
-    if((greetings.get(tag)??-Infinity)<=clock() && notify({topic:'greet'},{greet:true,name,uid}))
+    if((greetings.get(tag)??-Infinity)<=clock() && notify({topic:'greet',...(preferred?{preferred}:{})},{greet:true,name,uid}))
       remember(greetings,tag,clock()+20000,1024);
     return success({intent:'greet'});
   }
@@ -97,17 +98,23 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       lastHandledAt=clock();
       if(value.type==='chat')game.coach.react('chat');
     }else if(!['duplicate','unchanged_combo','silent'].includes(ignored))interaction.ignored++;
-    if(ok&&!result.body.action?.queued&&!['duplicate','unchanged_combo','silent'].includes(ignored) && result.body.intent!=='play')game.activities.heard();
+    // These actions already called TrackActivity.respond. A second heard()
+    // here would immediately erase the heart over the cheering bear.
+    if(ok&&!result.body.action?.queued&&!['duplicate','unchanged_combo','silent'].includes(ignored) &&
+        !['play','campYi','campBu'].includes(result.body.intent))game.activities.heard();
     return result;
   }
 
   function hostedReply(command,text,special) {
     const {uid,name}=command;
+    // A camp name or a cheer identifies the side, not the narrator.
+    const preferred=/^(一二|布布)(?:派|加油(?!鸭))/u.test(text)?undefined:addressedRole(text);
+    const respond=preferred?(input,...args)=>notify({...input,preferred},...args):notify;
     if(special?.action==='play'||text==='一二'||text==='布布'){
       const message=game.activities.respond(game,special?.cheer?special.cheer+'加油':text);
       if(message){
         if(game.host.notices.unclear)feedback(game,command,message);
-        else viewerReply(game,command,message,notify,{fact:'freePlay',short:true});
+        else viewerReply(game,command,message,respond,{fact:'freePlay',short:true});
         return success({intent:'play'});
       }
     }
@@ -117,7 +124,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     }
     const intent=special?null:classify(text);
     if(intent==='greet'||special?.action==='sayHello'){
-      const response=greet(uid,name);
+      const response=greet(uid,name,preferred);
       feedback(game,command,game.photo?'欢迎来看合影！':nextTalk(game,'greet'));
       return response;
     }
@@ -150,11 +157,11 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
           cue.topic=intent;
           if(key!==intent)cue.focus=key;
         }
-        notify(cue,undefined,name,uid);
+        respond(cue,undefined,name,uid);
       }
       return success({intent:intent||key});
     }
-    return success(answer(game,command,special?.action,intent,notify));
+    return success(answer(game,command,special?.action,intent,respond));
   }
 
   function handle(value) {
@@ -190,8 +197,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         return success({ignored:'silent'});
       }
       const special=hostedCommand(text);
-      // Only jumps reach the simulation. Sign-ups and locations stay
-      // on the local rules path and cannot add or reserve a runner.
+      // Jumps reach the runner simulation. Camp choices, sign-ups and
+      // locations use local rules and cannot add or reserve a runner.
       if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
       else{
         if(id!==null)remember(seen,id,true,recentIds);

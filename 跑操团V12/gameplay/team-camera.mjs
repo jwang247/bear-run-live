@@ -1,8 +1,8 @@
 import {clamp,mix} from './field.mjs';
 
 // Screen coordinates. The narrowest supported centre crop is 432 × 960.
-// Leave room for the speech / pace row above and the gift list below.
-export const teamFrame=Object.freeze({left:62,right:478,top:194,bottom:607});
+// Leave room for the speech row above and the gift list below.
+export const teamFrame=Object.freeze({left:62,right:478,top:190,bottom:590});
 const {left,right,top,bottom}=teamFrame;
 const midX=(left+right)/2,midY=(top+bottom)/2;
 
@@ -11,13 +11,10 @@ const midX=(left+right)/2,midY=(top+bottom)/2;
 export function teamCamera(group,previous,dt=0) {
   let l=Infinity,r=-Infinity,u=Infinity,b=-Infinity;
   for(const a of group){
-    // Follow the centre of a spiral rather than chasing each petal.
-    // Retain the foot position on jumps so the ground doesn't jump too.
-    const x=a.vortex?.cx??a.x, y=a.vortex?.cy??a.y;
-    const half=a.vortex?61:Math.max(33,a.half??a.size*.64);
-    const h=a.vortex?54:Math.max(28,a.h??a.size*.69);
-    const feetX=a.vortex?.x??a.shadow?.[0]??x;
-    const feetY=a.vortex?.y??a.shadow?.[1]??y;
+    // Include both visible pose and take-off point during jumps and sprays.
+    const {x,y}=a;
+    const half=Math.max(33,a.half??a.size*.64),h=Math.max(28,a.h??a.size*.69);
+    const feetX=a.shadow?.[0]??x,feetY=a.shadow?.[1]??y;
     l=Math.min(l,x-half,feetX-19);
     r=Math.max(r,x+half,feetX+19);
     u=Math.min(u,y-h-27);

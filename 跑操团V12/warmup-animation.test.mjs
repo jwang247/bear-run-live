@@ -108,3 +108,30 @@ test('同帧同款队员复用热身画布，开跑后不会沿用旧姿势',t=>
   assert.equal(tiles.length,2);
   assert.equal(tiles[1].paws.length,0);
 });
+
+test('同一只熊换派时发带和冬装跟队换色，反复使用动作缓存不会串色',async t=>{
+  const {campStyle}=await import('./gameplay/nametags.mjs');
+  const previous=globalThis.document;
+  const tiles=[];
+  globalThis.document={createElement(){
+    const {ctx}=brush(),colors=new Set();
+    ctx.fill=()=>colors.add(ctx.fillStyle);
+    const tile={getContext:()=>ctx,colors};
+    tiles.push(tile);return tile;
+  }};
+  t.after(()=>{if(previous)globalThis.document=previous;else delete globalThis.document;});
+  const draw=teamPainter();
+  for(const weather of ['sun','snow']){
+    for(const white of [true,false]){
+      for(const camp of ['yi','bu','yi']){
+        const c={drawImage({colors}){
+          assert.ok(colors.has(campStyle[camp].rim));
+          assert.ok(!colors.has(campStyle[camp==='yi'?'bu':'yi'].rim));
+          if(weather==='snow')assert.ok(colors.has(campStyle[camp].bright));
+        }};
+        draw(c,40,40,35,{white,camp,weather,time:1,strideTime:1,pose:'run'});
+      }
+    }
+  }
+  assert.equal(tiles.length,4);
+});

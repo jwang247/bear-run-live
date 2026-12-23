@@ -1,4 +1,4 @@
-import {cleanNickname,LIMIT} from './gameplay/game.mjs';
+import {cleanNickname,LIMIT,CAMP_GOAL} from './gameplay/game.mjs';
 import {heartbeatMs} from './events.mjs';
 import {randomUUID} from 'node:crypto';
 
@@ -136,12 +136,24 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       // acknowledge members, rejected arrivals and next-round reservations.
       if(g.players.length>=LIMIT||nextFull||giftWindow==='next')return fail('capacity');
     }
-    if(action==='record'){
+    if(action==='record'||action==='trialHeart'||action==='trialCheer'){
       if(!preview)return fail('preview_only');
       if(typeof cmd.name!=='string')return fail('input');
       const name=cleanNickname(cmd.name);
-      if(!name || name!==cmd.name.trim() || typeof value!=='string' || !value.trim() || value.length>48)
-        return fail('input');
+      if(!name || name!==cmd.name.trim())return fail('input');
+      if(action==='trialHeart')
+        return event({type:'gift',name,gift:'小心心',id:randomUUID()}).body;
+      if(action==='trialCheer'){
+        if(g.photo || !['一二加油','布布加油'].includes(value))return fail('input');
+        // Same sender, distinct messages. Exercise the normal chat path,
+        // including deduplication and busy speech, without editing scores.
+        for(let i=0;i<CAMP_GOAL;i++){
+          const result=event({type:'chat',name,text:value,id:randomUUID()}).body;
+          if(!result.ok || result.ignored)return result;
+        }
+        return ok;
+      }
+      if(typeof value!=='string' || !value.trim() || value.length>48)return fail('input');
       const result=interactions.event({type:'chat',name,text:value.trim(),id:randomUUID()});
       if(!result.body.ok)return fail(result.body.error||'unsupported');
       return result.body;
@@ -154,7 +166,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
-      gifts:h.gifts,pace:h.pace,seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
+      gifts:h.gifts,seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
       rejectedWhilePaused,unopenedGifts,disconnects,breaks,reconnecting:!!recovery,reconnects};
   }
   return {event,heartbeatUpdate,refresh,guard,command,status,close,

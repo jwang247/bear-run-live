@@ -26,6 +26,16 @@ for(const [topic,[,line]] of Object.entries(topics)){
 const approved=new Set([...cards.values()].flat().filter(speechText));
 export const approvedTalk=line=>approved.has(line);
 
+// For a direct host response, keep the same topic and avoid questions or
+// accidentally giving the presenter a bear's first-person line.
+const bearOrQuestion=/？|我的?(?:小|两只|这双)?(?:熊掌|小熊|耳朵|爪子)|我是(?:一二|布布|小熊)/u;
+export function presenterAnswer(line){
+  if(!bearOrQuestion.test(line))return line;
+  for(const options of cards.values()){
+    if(options.includes(line))return options.find(t=>speechText(t)&&!bearOrQuestion.test(t));
+  }
+}
+
 export function talkKey(topic,text){
   if(topic==='running' && /刚跑完|刚跑了/.test(text))return 'finishedRun';
   if(topic==='windingDown'){

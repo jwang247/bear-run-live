@@ -68,7 +68,7 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
       if(gift!=='小心心'){
         safe(start);
         assert.ok(start.spoken.includes(gift));
-        assert.match(start.spoken,/已登记.*(?:接替|冲突)/);
+        assert.match(start.spoken,/已登记.*(?:接替|冲突|本队加速|对方减速)/);
         assert.doesNotMatch(start.spoken,/出发时生效/);
       }
       for(const line of [giftLine(message,variant),...(gift==='小心心'?[start]:[])]){
@@ -112,7 +112,7 @@ test('Race effect, queued action and delayed thanks remain distinct for every wo
     assert.doesNotMatch(past.spoken,/下一场|打卡|入队|领队|起飞|水枪|驾到|跑车|公主抱|牵手/);
   }
   assert.match(giftLine({name,gift:'大啤酒',count:2}).spoken,/变回来/);
-  assert.match(giftLine({name,gift:'大啤酒',count:3}).spoken,/换性别/);
+  assert.match(giftLine({name,gift:'大啤酒',count:3}).spoken,/换熊换道/);
 });
 test('Longest accepted names and expanded pronunciations stay inside both 48-unit limits without cutting the name',()=>{
   for(const value of ['栗'.repeat(MAX_NICKNAME_LENGTH),'X'.repeat(MAX_NICKNAME_LENGTH),'🍓'.repeat(18)+'小南瓜','🍀Xx_小花']){

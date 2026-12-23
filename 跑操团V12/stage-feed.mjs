@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import {giftImages} from './gameplay/gifts.mjs';
+import {LIMIT} from './gameplay/game.mjs';
 import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
@@ -30,8 +31,8 @@ expose(root,['host-desk.mjs','smooth-clock.mjs','stage-stream.mjs','dialogue.mjs
 expose(audioAssets,['audio/running.mp3']);
 expose(game,[
   ...['host-display','coach','coach-cues','phone-stage','preview-audio','venues','summer-art','winter-art',
-    'background','bears','effects','field','game','gifts','nametags','paint','rides','score',
-    'sound','spiral','team-camera','track-hud'].map(name=>name+'.mjs'),
+    'background','bears','camp-effects','effects','field','game','gifts','nametags','paint','rides','score',
+    'race-course','race-effects','sound','team-camera','track-hud'].map(name=>name+'.mjs'),
   ...Object.values(giftImages),
 ]);
 const search = ['../', '../试播工具/'].map(path => new URL(path, root));
@@ -53,6 +54,15 @@ const mime = {
   mjs: 'text/javascript; charset=utf-8', html: 'text/html; charset=utf-8', svg: 'image/svg+xml', png: 'image/png',
   wav: 'audio/wav', mp3: 'audio/mpeg',
 };
+// One returning preview viewer per gift. The regular join logic balances
+// both lanes, and these names also work with the desk's cheer commands.
+const trialGifts=new Map([
+  ['glasses',{name:'小金',gift:'墨镜'}],
+  ['tycoon',{name:'星星',gift:'闪耀星辰'}],
+  ['rose',{name:'莓莓',gift:'玫瑰'}],
+  ['water',{name:'阿浪',gift:'抖音'}],
+  ['popper',{name:'小芽',gift:'鲜花'}],
+]);
 const mediaId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 const optionsForEncoder = [
@@ -168,7 +178,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   let local;
   const trialVoice={
     get enabled(){return !!local;},
-    async render(speaker,text){return local?.render(speaker,text)??null;},
+    async render(speaker,text,options){return local?.render(speaker,text,options)??null;},
     close(){listening.clear();local?.close();local=undefined;}
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
@@ -304,6 +314,18 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       const url = requestUrl(req);
       if(windowMode && ['/stage.flv','/stop','/frame','/scene'].includes(url.pathname))
         throw reject(403,'window_only');
+      if(url.pathname==='/speech-progress'){
+        requireRenderer(req);
+        if(mirror || upstream?.()?.frame || url.search)throw reject(403,'no_local_playback');
+        if(windowMode && !req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'player_required');
+        const record=await readJson(req);
+        if(!Number.isSafeInteger(record?.seq)||record.seq<1||
+           !Number.isFinite(record.seconds)||record.seconds<=0||record.seconds>16.05||
+           Object.keys(record).length!==2)throw reject(400,'invalid_playback');
+        narrator.progress(record.seq,record.seconds);
+        res.writeHead(204).end();
+        return;
+      }
       if(windowMode && url.pathname==='/window-reply'){
         requireRenderer(req);
         if(!desks.size || req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'desk_required');
@@ -345,10 +367,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
           if(cmd.value){
             if(!viewers.size || (listening.size>=8 && !listening.has(cmd.tab)))return send(res,409,{ok:false});
             listening.add(cmd.tab);
-            if(!local){local=new LocalVoice({timeoutMs:18000});local.warm();}
+            if(!local){narrator.clear();local=new LocalVoice({timeoutMs:18000});narrator.warm();}
           }else{
             listening.delete(cmd.tab);
-            if(!listening.size)trialVoice.close();
+            if(!listening.size){narrator.clear();trialVoice.close();}
           }
           return send(res,200,{ok:true});
         }
@@ -358,6 +380,18 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         if(!team.host.ready)return send(res,409,{ok:false,reason:'paused',room:team.roomInfo()});
         let result={ok:false};
         if(preview && cmd.kind==='photo' && team.phase==='race')result=team.dispatch({type:'event',value:'photo'});
+        else if(preview && cmd.kind==='campPair' && !team.photo && team.host.gifts &&
+            team.players.length<=LIMIT-2 && team.nextInfo().giftWindow!=='next'){
+          // Each supporter and their gift share an identity. Use the same
+          // event path as the panel, never inject scores into the renderer.
+          for(const [prefix,text] of [['甜桃','一二加油'],['栗子','布布加油']]){
+            const name=prefix+(++testId);
+            result=director.event({type:'chat',name,text,id:testId}).body;
+            if(!result.ok)break;
+            result=director.event({type:'gift',name,gift:'小心心',id:++testId}).body;
+            if(!result.ok)break;
+          }
+        }
         else if(preview && cmd.kind==='sameQuestion' && !team.photo){
           // Send three independent comments through the ordinary rules.
           // The preview never injects a prewritten combined answer.
@@ -366,9 +400,17 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
             if(!result.ok)break;
           }
         }
-        else if(preview && ['jump','heart','hello','glasses','generic'].includes(cmd.kind)){
+        else if(preview && !team.photo && trialGifts.has(cmd.kind)){
+          const {name,gift}=trialGifts.get(cmd.kind);
+          result=director.event({type:'gift',name,gift,id:++testId}).body;
+          if(result.ok && !result.action?.queued){
+            const runner=team.players.find(p=>p.name===name);
+            if(runner)result.trialRunner={name,camp:runner.camp};
+          }
+        }
+        else if(preview && ['jump','heart','hello','generic'].includes(cmd.kind)){
           const id=++testId;
-          const gift={heart:'小心心',glasses:'墨镜',generic:'纸飞机'}[cmd.kind];
+          const gift={heart:'小心心',generic:'纸飞机'}[cmd.kind];
           const item=gift?{type:'gift',gift}:
             {type:'chat',text:{jump:'小熊跳一下',hello:'你好'}[cmd.kind]};
           result=director.event({...item,id,name:'试玩队员'+id}).body;
@@ -422,14 +464,14 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
           // Load only the offline worker while the host sets up the panel.
           // Speech and model requests remain gated on a live, connected desk.
           if(localPanel && desks.size===1 && !muted && replyPreference!=='off')
-            narrator.voice.warm?.();
+            narrator.warm();
         }
       res.once('close', () => {
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
         if(player&&desks.size===viewers.size)lastPacket=null;
         director?.guard();
-        if(preview && !viewers.size)trialVoice.close();
+        if(preview && !viewers.size){narrator.clear();trialVoice.close();}
       });
         frame(res);
         return;

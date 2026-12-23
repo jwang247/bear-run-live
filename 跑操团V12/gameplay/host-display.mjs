@@ -1,15 +1,16 @@
 // Audience UI uses only public game state. Never echo incoming comment text
 // or infer successful delivery from the reader's connection badge.
 import {box,text,oval} from './field.mjs';
-import {LIMIT,ROUND} from './game.mjs';
-import {drawName,fitName} from './nametags.mjs';
+import {drawBear} from './bears.mjs';
+import {CAMP_GOAL,LIMIT,raceRemaining} from './game.mjs';
+import {drawName,fitName,campStyle as teams} from './nametags.mjs';
 
 const green='#155743',paper='#fffdf3',red='#9f3046';
 const paused={waiting:'互动准备中',paused:'互动暂停中',closed:'本场互动已结束',
   output:'画面同步暂停',offline:'互动连接中断'};
 export const atStart=s=>!!s.lobby;
 export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
-const nextOnly=s=>s.giftWindow==='next'||s.elapsed>=ROUND-2;
+const nextOnly=s=>s.giftWindow==='next'||raceRemaining(s)<=2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
 const spectating='仅观赛 · 未开放入队';
 const acceptsGifts=s=>ready(s)&&s.host.gifts===true&&!s.host.reviewGifts;
@@ -21,7 +22,7 @@ function reminder(s){
   if(!acceptsGifts(s))return '未开启礼物，暂勿送礼';
   if(nextOnly(s))return '';
   if(s.players.length>=LIMIT)return '本场已满，暂勿送礼';
-  if(s.giftWindow==='mixed')return '时长不足的特效排下场';
+  if(s.giftWindow==='mixed')return '全队效果最晚到冲线';
   return '';
 }
 export function hostStatus(s){
@@ -34,24 +35,23 @@ export function hostMast(c,s,clock){
   if(!s.source)return;
   const live=ready(s),photo=!!s.album && s.photoUntil>s.now;
   const notice=live && !s.source.preview && !s.demo;
-  // The course name is part of the scoreboard. Keep the connection state
-  // and wall clock on a separate line even when the race clock is frozen.
   const width=141+(photo?64:0)+(notice?110:0)+(live?75:101);
+  const y=photo?74:61;
   let x=270-width/2;
-  box(c,x,63,width,22,11,'#173e32dc');
-  text(c,s.source.preview?'离线试玩':'北京时间',x+34,74,11.5,49,'#ffe9a8');
-  text(c,clock,x+96,74,13.5,65,paper,900);
+  box(c,x,y-11,width,22,11,'#173e32dc');
+  text(c,s.source.preview?'离线试玩':'北京时间',x+34,y,11.5,49,'#ffe9a8');
+  text(c,clock,x+96,y,13.5,65,paper,900);
   x+=141;
   if(photo){
-    text(c,'毕业合影',x+26,74,12,52,paper);
+    text(c,'毕业合影',x+26,y,12,52,paper);
     x+=64;
   }
   if(notice){
-    text(c,'正常直播无不良引导',x+49,74,11.5,98,paper);
+    text(c,'正常直播无不良引导',x+49,y,11.5,98,paper);
     x+=110;
   }
-  if(live)oval(c,x+4,74,3.2,3.2,'#9ceda5');
-  text(c,hostStatus(s),x+(live?39:45),74,12,live?54:88,live?paper:'#ffd6ca',900);
+  if(live)oval(c,x+4,y,3.2,3.2,'#9ceda5');
+  text(c,hostStatus(s),x+(live?39:45),y,12,live?54:88,live?paper:'#ffd6ca',900);
 }
 
 function receipt(c,item,x,y,width,height,size){
@@ -83,9 +83,8 @@ export function signUp(s){
   return hints[0];
 }
 
-export const activityCue=s=>ready(s)&&!s.host.poll&&!s.host.reviewGifts?s.activity:null;
-export const speeds={slow:'慢走',normal:'常速',fast:'加速'};
-// Use the same five-second slots through speech, pauses in narration and polls.
+export const activityCue=s=>ready(s)&&!s.host.reviewGifts?s.activity:null;
+// Use the same five-second slots whether or not anyone is speaking.
 // Late in a race replace only the join prompt with the next-round notice.
 export function giftHeading(s,t=0){
   if(!ready(s))return '礼物玩法 · 暂勿送礼';
@@ -96,8 +95,123 @@ export function giftHeading(s,t=0){
   return reminder(s)||(s.source.preview?'礼物玩法 · 离线试玩':'礼物玩法');
 }
 
+// Two mirrored score ribbons. The outer portraits and the lane colours
+// identify the teams, even when a gift changes a runner's costume.
+export const campPanel={x:62,y:594,w:416,h:54};
+function teamPortrait(c,x,y,r,white){
+  c.save();
+  oval(c,x,y,r,r,'#fffaf0');
+  c.clip();
+  drawBear(c,x,y+r*.37,r*2.38,{white,pose:'stand'});
+  c.restore();
+  c.beginPath();c.arc(x,y,r,0,Math.PI*2);
+  c.strokeStyle='#fffef7';c.lineWidth=1.8;c.stroke();
+}
+function crown(c,x,y,turn){
+  c.save();c.translate(x,y);c.rotate(turn);
+  c.beginPath();
+  c.moveTo(-8,4);c.lineTo(-11,-6);c.lineTo(-4,-2);
+  c.lineTo(0,-9);c.lineTo(4,-2);c.lineTo(11,-6);c.lineTo(8,4);c.closePath();
+  c.lineJoin='round';c.strokeStyle='#884011';c.lineWidth=2.5;c.stroke();
+  c.fillStyle='#ffdc4f';c.fill();
+  c.strokeStyle='#fff5a9';c.lineWidth=1;c.stroke();
+  oval(c,0,0,1.8,2.3,'#e45138');
+  c.restore();
+}
+export function lanePowers(a){
+  const left=seconds=>Math.ceil(seconds)+'秒';
+  const slow=a.water>0?'水枪↓'+left(a.water):a.banana>0?'香蕉↓'+left(a.banana):'';
+  const quick=a.nitro>0?'氮气↑'+left(a.nitro):'';
+  const ride=a.ride>0?(a.theme==='emperor'?'龙轿↑':'跑车↑')+left(a.ride):'';
+  return {slow,quick,ride};
+}
+
+function campSide(c,key,votes,seconds,mode,ahead,power){
+  const {label,ink,rim,cheer}=teams[key],yi=key==='yi';
+  const x=yi?64:312,face=yi?85:455;
+  const open=mode==='open'||mode==='warm';
+  const active=open && (seconds>0 || !!power);
+  const slowed=power?.includes('↓');
+  const y=campPanel.y+2;
+  box(c,x,y,164,50,15,rim,active?slowed?'#b8ffff':'#ffdc43':'',2.5);
+  teamPortrait(c,face,y+25,17.5,yi);
+  if(ahead)crown(c,face+(yi?-8:8),y+10,yi?-.36:.36);
+  const start=yi?106:318;
+  if(!open){
+    text(c,label,start+28,y+25,18,56,'white',900);
+    text(c,votes+'票',start+91,y+25,19,53,'white',900);
+    return;
+  }
+  // The command and the accumulated score never disappear during a sprint.
+  const part=votes%CAMP_GOAL,score=start+96;
+  text(c,cheer,start+37,y+14,19,75,'white',900);
+  text(c,votes+'票',score,y+14,16,41,'white',900);
+  if(active){
+    box(c,start,y+26,75,20,8,slowed?'#d0fcff':'#ffed8a');
+    text(c,power||(mode==='warm'?'蓄力':'加速')+seconds+'秒',start+37.5,y+36,15,69,slowed?'#16437c':'#73360b',900);
+  }else{
+    box(c,start,y+29,75,13,6,ink);
+    for(let i=0;i<CAMP_GOAL;i++)
+      box(c,start+3+i*7,y+31,5.8,9,2,i<part?'#ffdf45':'#ffffff59');
+  }
+  text(c,part+'/'+CAMP_GOAL,score,y+35,14,40,'white',850);
+}
+
+// Never round a runner still short of the line up to the full course.
+export const wholeMeters=value=>Math.floor(value+1e-7);
+export function raceStanding(camps,photo=false){
+  const name=key=>teams[key].label.slice(0,-1);
+  if(photo){
+    if(!camps.finished)return '提前合影';
+    return camps.winner?name(camps.winner)+'率先冲线':'两派同时冲线';
+  }
+  if(!camps.lead)return '两派并跑';
+  const gap=wholeMeters(camps.gap);
+  return name(camps.lead)+'领先'+(gap||'不足1')+'米';
+}
+
+// Keep the compressed photo score inside the gap above the graduation card.
+function finalScore(c,tally){
+  box(c,62,-18,416,36,18,paper,'',1,2);
+  for(const [key,face,center] of [['yi',80,145],['bu',460,395]]){
+    const team=teams[key],won=tally.winner===key;
+    const ink=won?'white':team.ink;
+    box(c,key==='yi'?64:338,-16,138,32,16,won?team.rim:team.tint);
+    teamPortrait(c,face,0,13,key==='yi');
+    if(won)crown(c,face,-10,key==='yi'?-.25:.25);
+    text(c,team.label,center-28,0,15,45,ink,850);
+    text(c,wholeMeters(tally[key].meters)+'米',center+23,0,16,55,ink,900);
+  }
+  text(c,raceStanding(tally,true),270,0,18,126,teams[tally.winner]?.ink??green,900);
+}
+
+export function campBoard(c,yi,bu,mode,yiSeconds,buSeconds,lead,yiPower,buPower){
+  const {x,y,w,h}=campPanel;
+  box(c,x,y,w,h,17,paper,'',1,3);
+  campSide(c,'yi',yi,yiSeconds,mode,lead==='yi',yiPower);
+  campSide(c,'bu',bu,buSeconds,mode,lead==='bu',buPower);
+  if(mode==='paused'){
+    text(c,'应援暂停',270,y+27,16,76,green,900);
+  }else{
+    text(c,'免费发弹幕',270,y+10,13,76,green,800);
+    text(c,CAMP_GOAL+'票加速',270,y+27,17,76,'#442c1c',900);
+    text(c,'可重复投',270,y+44,13,76,green,800);
+  }
+}
+
 export function photoResult(c,s,t){
   const live=ready(s),item=s.host?.feedback;
+  const tally=s.album?.camps;
+  if(tally?.yi.meters!=null && tally.bu.meters!=null){
+    // In portrait coordinates this unused strip falls between the Beijing
+    // clock above the photo and the top of the album at y=52.
+    c.save();
+    c.translate(270,4);
+    c.scale(1.2,1.2);
+    c.translate(-270,0);
+    finalScore(c,tally);
+    c.restore();
+  }
   // A voiced reply owns rows 749–791. Keep the queue receipt visible
   // directly below it rather than covering either message.
   const y=s.photoCaption?825:771;
@@ -106,7 +220,8 @@ export function photoResult(c,s,t){
     text(c,hostStatus(s)+' · 暂勿送礼',270,y,18,418,red);
     return;
   }
-  const finish=s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！';
+  const finish=tally?.winner?raceStanding(tally)+'，赢得比赛！':tally?.finished===false?'一起看镜头，茄子！':
+    s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！';
   const warning=s.host.reviewGifts||noSeats(s);
   const status=warning?reminder(s):!acceptsGifts(s)?spectating:'';
   if(item?.text)receipt(c,item,270,y,414,46,19);

@@ -5,7 +5,7 @@ import {Dialogue} from '../dialogue.mjs';
 // Only fetch a spoken line while its exact scene and sequence are still visible.
 const scene=s=>s.round+':'+(s.lobby?'start':
   s.photoUntil>s.now?'photo':s.phase??'race');
-export function previewAudio(button,onListening=()=>{},meter=null) {
+export function previewAudio(button,onListening=()=>{},meter=null,onProgress) {
   let latest=null,session=null;
   function label(text,pressed=false,title=''){
     button.textContent=text;
@@ -149,7 +149,7 @@ export function previewAudio(button,onListening=()=>{},meter=null) {
       await audio.load({recording,signal:trial.abort.signal});
       if(session!==trial)return;
       if(!latest?.source?.preview||button.hidden){stop();return}
-      audio.dialogue=new Dialogue(audio);
+      audio.dialogue=new Dialogue(audio,onProgress);
       audio.onMusicError=()=>{if(session===trial&&!trial.interrupted)label('关闭试听',true,'原曲未能播放，跑操暂用合成伴奏')};
       trial.ready=true;
       trial.venue=latest.venue;

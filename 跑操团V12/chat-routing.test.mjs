@@ -59,7 +59,7 @@ test('包含细节的聊天优先交给单句，不会因为撞到宽泛关键�
   assert.equal(g.host.seq,0);
   assert.deepEqual(cues,[]);
   assert.equal(g.players.length,0);
-  assert.equal(g.host.poll,null);
+  assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
   offers.at(-1).publish('小熊也想捡一片枫叶。');
   assert.equal(g.host.seq,1);
 });
@@ -74,7 +74,7 @@ test('纯表情、水词、装饰过的动作、隐私和控制话术不能从�
     assert.notEqual(send({type:'chat',name:'阿梨',text}).intent,'singleChat',text);
   }
   assert.deepEqual(offers,[]);
-  assert.equal(g.host.poll,null);
+  assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
   assert.equal(g.players.length,0);
   assert.equal(g.host.seq,0);
   assert.equal(row('今晚月亮很圆',false),undefined);

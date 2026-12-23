@@ -41,6 +41,14 @@ export function march(step,play) {
   if (bar%8===7 && pos>=6) play('clap',.093,1.17,.145);
 }
 
+// Keep the original eight-step bar. Fill in the offbeats on the final lap.
+const chase=[.15,0,.095,0,.14,0,.095,.07];
+const finish=[.17,.08,.11,.074,.16,.08,.12,.10];
+export function sprintPulse(step,finalLap,play){
+  const pos=step%8,level=(finalLap?finish:chase)[pos];
+  if(level)play('tom',level,pos%2?1.28:pos%4?1.13:1);
+}
+
 // Short reusable samples. Noise and harmonics are generated locally once per audio context.
 export function instruments(ctx) {
   const rate=24000, tau=2*Math.PI, {sin,exp}=Math;
@@ -79,6 +87,9 @@ export function instruments(ctx) {
     return (.68*sin(p)+.27*sin(2*p)+.09*sin(3*p)*exp(-9*t))*exp(-5.2*t);
   },.009);
   make('kick',.24,(t,x)=>sin(69*x+10*(1-exp(-60*t)))*exp(-18*t));
+  make('tom',.25,(t,x,n,m,l)=>(
+    .77*sin(x*116+4*(1-exp(-56*t)))+.115*sin(x*182)+.15*(m-l)*exp(-85*t)
+  )*exp(-15*t));
   make('shaker',.106,(t,x,n,m)=>(n-m)*exp(-34*t),.009);
   make('clap',.18,(t,x,n,m,l)=>{
     const flutter=t<.028 ? .4+.4*sin(x*83) : exp(-26*(t-.028));
@@ -90,6 +101,9 @@ export function instruments(ctx) {
     return .53*sin(141*x+3*(1-exp(-70*t)))*exp(-34*t)+(1.6*l+.56*(m-l)+.08*n)*scuff;
   });
   make('whistle',.27,(t,x,n)=>(sin(x*1480+2*sin(14*x)-.92*exp(-62*t))+.09*n)*(.68+.22*sin(27*x)),.015);
+  make('nitro',.53,(t,x,n,m,l)=>(
+    .68*(m-l)+.16*(n-m)+.19*sin(x*(155+430*t))
+  )*exp(-4.8*t),.028);
   make('skid',.35,(t,x,n,m)=>.72*sin(x*(510-540*t)+4*sin(5*x))*(1-t/.35)+.22*m*exp(-8*t));
   make('bonk',.31,(t,x,n,m,l)=>(.83*sin(92*x+8*(1-exp(-33*t)))+1.6*l)*exp(-15*t));
   make('shutter',.23,(t,x,n,m,l)=>(n*.34+m*.62+sin(520*x)*.1)*(exp(-63*t)+.82*exp(-86*Math.abs(t-.114))));

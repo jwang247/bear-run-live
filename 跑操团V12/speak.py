@@ -9,7 +9,10 @@ import sys
 import wave
 
 ROOT = Path(__file__).resolve().parent.parent / '互动直播V8' / 'voice-runtime'
-VOICES = {'一二': (11, 1.087, 1.0), '布布': (8, 1.16, .986)}
+# The preview host uses the stock Mandarin zm_010. Its speed is applied here
+# once. The personal MLX engine lives in a separate process on the home Mac.
+VOICES = {'一二': (11, 1.087, 1.0), '布布': (8, 1.16, .986),
+          '主持人': (59, 1., 1.25)}
 NUM = '零一二三四五六七八九'
 
 

@@ -11,7 +11,9 @@ test('北京时间按真实秒切换，跨分钟、跨午夜、校时反跳都�
     [1000,'00:00:01'],[59999,'00:00:59'],[60000,'00:01:00'],[0,'00:00:00']])
     assert.equal(clockInBeijing(midnight+offset),expected);
 });
-test('热身、跑操、合影共用角标，暂停或断连保留时间、隐藏连接标识',()=>{
+test('热身、跑操、合影共用角标，暂停或断连保留时间、隐藏连接标识',t=>{
+  globalThis.Path2D=class {};
+  t.after(()=>delete globalThis.Path2D);
   const draw=(s,ms=midnight)=>{
     const lines=[],frames=[];
     const c=new Proxy({

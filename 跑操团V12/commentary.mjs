@@ -1,3 +1,4 @@
+import {SpeechBalance,addressedRole} from './speech-balance.mjs';
 import {giftRule} from './gameplay/gifts.mjs';
 import {createHash} from 'node:crypto';
 import {Companion,topics,speechText,validFocus,oneSentence,validChatLine} from './companion.mjs';
@@ -6,9 +7,9 @@ import {localLine,isFactIntent,isConversationTopic,singleMessage} from './intent
 import {addressed,giftLine,lobbyLine,publicName,GIFT_VARIANTS,GREET_VARIANTS} from './gift-lines.mjs';
 import {replyOptions} from './reply-options.mjs';
 import {Variety} from './variety.mjs';
-import {approvedTalk,nextTalk} from './track-talk.mjs';
+import {approvedTalk,nextTalk,presenterAnswer} from './track-talk.mjs';
 import {VenueMemory,isVenue,venueFacts,venueOptions} from './venue-voice.mjs';
-import {ROUND} from './gameplay/game.mjs';
+import {raceRemaining} from './gameplay/game.mjs';
 import {sharedAnswer} from './hosted-chat.mjs';
 
 // Keep one viewer reply in flight. It can be prepared during the current
@@ -16,9 +17,10 @@ import {sharedAnswer} from './hosted-chat.mjs';
 const playbackMargin=.85;
 const smallTalk=new Set(['cheer','cute','slow','greet','thanks']);
 const counters=new Set(['time','count','lapCount','jumpCount']);
+const featuredGifts=new Set(['玫瑰','鲜花','抖音','加油鸭','爱你呦','墨镜','闪耀星辰']);
 const durableGifts=new Set(['小心心','墨镜','闪耀星辰']);
-const phase=g=>g.elapsed<12?'start':g.elapsed>=ROUND-14?'end':'running';
-const secondsLeft=g=>Math.max(0,g.lobby?.remaining??(ROUND-g.elapsed));
+const phase=g=>g.elapsed<12?'start':raceRemaining(g)<=14?'end':'running';
+const secondsLeft=g=>Math.max(0,g.lobby?.remaining??raceRemaining(g));
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 const mergeMs=900, maxWaitMs=4500, maxViewers=64;
 
@@ -65,6 +67,13 @@ function addressGroup(members,body){
 export class Commentary {
   constructor({game,connected,now=Date.now,api=new Companion(),voice=new LocalVoice(),presenter=null}){
     Object.assign(this,{game,connected,now,api,voice,presenter});
+    this.balance=new SpeechBalance(now);
+    this.retryPresenterAt=0;
+    this.lastRunCue=0;
+    if(presenter?.dynamic && game.activities){
+      game.activities.roleShares=()=>this.balance.share();
+      game.activities.presenterShare=()=>this.canHost()?(this.balance.share()?.主持人 ?? .5):null;
+    }
     this.mode='off';
     this.seq=0;
     this.stats={ai:0,local:0,voiced:0,discarded:0,reason:null,
@@ -74,11 +83,38 @@ export class Commentary {
     this.variety=new Variety(now);
     this.memory=new VenueMemory();
   }
+  warm(){
+    this.voice.warm?.();
+    if(this.voice.enabled!==false)this.presenter?.warm?.();
+  }
+  canHost(){
+    return !!this.presenter?.dynamic && this.voice.enabled!==false &&
+      this.presenter.ready!==false && this.now()>=this.retryPresenterAt;
+  }
+  progress(seq,seconds){
+    if(!this.balance.progress(seq,seconds))return;
+    // A follow-up needs an audible first turn, not just a scheduled subtitle.
+    const current=this.current;
+    if(current?.line.seq===seq && current.turn)current.turn.published=true;
+  }
+  speaker(job){
+    if(job.duet)return job.duet.speaker;
+    if(!this.presenter?.dynamic){
+      return job.single && /^(一二|布布)/.test(job.message)?job.message.slice(0,2):this.seq%2?'布布':'一二';
+    }
+    const gift=job.gift?.gift;
+    const preferred=gift==='天鹅之梦'?'一二':gift==='送你花花'?'布布':
+      job.single?addressedRole(job.message):job.members?.size>1?null:job.preferred;
+    const bias=featuredGifts.has(gift)||job.members?.size>1?3:job.single?1:0;
+    // Very short action acknowledgements leave no recovery time for MLX.
+    const urgent=job.short && !preferred;
+    return this.balance.pick({preferred,bias,host:!urgent&&this.canHost()});
+  }
   setMode(mode){
     if(mode===this.mode)return;
     this.mode=mode;
     this.clear();
-    if(mode!=='off')this.voice.warm?.();
+    if(mode!=='off')this.warm();
   }
   clear(){
     if(this.game.activities?.duet)this.game.activities.resetDuet();
@@ -94,15 +130,20 @@ export class Commentary {
       this.job=null;
     }
   }
-  close(){this.setMode('off');this.voice.close();}
+  close(){this.setMode('off');this.voice.close();this.presenter?.close?.();}
   blocked(){
     const g=this.game;
     return g.paused || !this.connected();
   }
   valid(token){
     const g=this.game;
+    if(token.gift && !token.gift.greet && this.presenter?.dynamic){
+      const position=giftRule(token.gift.gift)?.position;
+      if(!g.host.gifts || g.host.notices.unclear ||
+        (position && g[position]!==g.ids.get(token.gift.uid)?.id))return false;
+    }
     if(token.duet && (token.duet!==g.activities.duet || !g.activities.isCurrent(g,token.duet) || !g.activities.enabled ||
-       g.host.notices.unclear || g.host.poll?.byViewer.size))return false;
+       g.host.notices.unclear))return false;
     return !token.expired && this.mode!=='off' && !this.blocked() &&
       !g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
       g.round===token.round &&
@@ -174,7 +215,7 @@ export class Commentary {
     }
     for(const {tag} of members.values())this.recent.set(tag,now+6500);
     // Allow synthesis and the end of a playing duet after collection.
-    group.until=now+6500;
+    group.until=now+(this.presenter?.dynamic?9000:6500);
     this.start(group);
   }
   info(){
@@ -185,7 +226,8 @@ export class Commentary {
       lastChatMs:this.lastChatAt==null?null:Math.max(0,this.now()-this.lastChatAt)};
     return {mode:this.mode,used:this.api.used,limit:null,
       busy:this.busy,pending:Number(!!this.group||!!this.job && (!this.current||this.current.line.duet)),...this.stats,...chat,
-      ...(this.presenter?{presenterCues:this.presenter.count}:{})};
+      ...(this.presenter?{presenterCues:this.presenter.count,dynamicPresenter:!!this.presenter.dynamic,
+        presenterReady:this.canHost()||!!this.job?.renderingHost,share:this.balance.share()}:{})};
   }
   frame(){
     this.tick();
@@ -220,12 +262,21 @@ export class Commentary {
     if(!turn){
       if(!this.presenter||this.voice.enabled===false)return;
       const now=this.now();
+      if(this.presenter.dynamic){
+        if(this.presenter.ready===false)this.presenter.warm?.();
+        const running=!g.lobby && g.elapsed>=28 && raceRemaining(g)>24;
+        // Reserve the common speech channel for conversation during a long race.
+        if(running && (this.lastRunCue===g.round || (this.balance.share()?.主持人??0)>=.44))return;
+        if(!running && (this.balance.share()?.主持人??0)>.55)return;
+      }
       const clip=this.presenter.take(g,this.voiceGap,now);
       if(!clip)return;
       const {text,seconds,bytes}=clip,room=!!g.lobby;
+      if(!room && g.elapsed>=28 && raceRemaining(g)>24)this.lastRunCue=g.round;
       // Reuse the ambient speech slot so a viewer can take the next turn.
       const line={speaker:'主持人',presenter:true,text,seconds,seq:++this.seq,kind:'local',duet:true,
         hasAudio:true,...(room?{room:true}:{})};
+      this.balance.offer(line);
       this.current={round:g.round,room,line,bytes,prepareMs:0,until:now+(seconds+playbackMargin)*1000};
       this.stats.local++;
       this.stats.voiced++;
@@ -233,7 +284,8 @@ export class Commentary {
       return;
     }
     turn.offered=true;
-    this.start({duet:turn,round:g.round,room:!!g.lobby,venue:g.venue,until:this.now()+4300});
+    const patience=turn.speaker==='主持人'?6800:4300;
+    this.start({duet:turn,round:g.round,room:!!g.lobby,venue:g.venue,until:this.now()+patience});
   }
   cue(input,gift,addressee,viewerKey){
     const {topic,fact}=input??{},g=this.game;
@@ -260,7 +312,7 @@ export class Commentary {
     const tag=gift ? [round,g.lobby?'room':'race',gift.uid??gift.name,gift.greet?'hello':gift.gift].join(':')
       : round+(g.lobby?':room:':':cue:')+target+(roomAnswer||fact||topic||trackLine);
     const lifetime=roomAnswer&&input.short?4000:gift?.greet?8500:(gift || useful)?22000:10500;
-    const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:(topic==='scene'||fact==='weather'?g.weather:null),
+    const job={round,room:!!g.lobby,tag,topic,fact,roomAnswer,preferred:input.preferred,short:!!input.short,venue:g.lobby?undefined:g.venue,gift:gift?{...gift}:null,sky:(topic==='scene'||fact==='weather'?g.weather:null),
       trackLine,focus,addressee:gift?undefined:addressee,until:now+lifetime};
     for(const [key,end] of this.recent)if(end<=now)this.recent.delete(key);
     // Gift deduplication and game effects belong to events.mjs. A fresh
@@ -278,7 +330,11 @@ export class Commentary {
     // The local synthesizer is single-flight. Suppress an unfinished duet
     // and release its worker before giving it the viewer's sentence.
     const previous=this.job;
-    if(previous)previous.expired=true;
+    if(previous){
+      previous.expired=true;
+      previous.cancel?.abort();
+      previous.afterPlayback?.();
+    }
     this.job=job;
     job.done=this.prepare(job,previous?.done).catch(()=>{this.stats.reason='unavailable';}).finally(()=>{
       if(this.job===job)this.job=null;
@@ -292,9 +348,9 @@ export class Commentary {
     }
     const {topic,fact,gift,roomAnswer}=job;
     const g=this.game;
-    const speaker=job.duet?.speaker ?? (job.single && /^(一二|布布)/.test(job.message)?job.message.slice(0,2):this.seq%2?'布布':'一二');
+    let speaker=this.speaker(job);
     const context=()=>({round:g.round,count:g.players.length,jumps:g.jumpsThisRound,previous:g.previousRace,
-      seconds:secondsLeft(g),distance:g.distance,photo:g.photo,paused:g.paused,weather:g.weather});
+      seconds:secondsLeft(g),elapsed:g.elapsed,distance:g.distance,photo:g.photo,paused:g.paused,weather:g.weather});
     const personalized=isVenue(g.venue);
     const rules=personalized && fact ? venueFacts(fact) : [];
     const factsNow=()=>roomAnswer || (rules[0] ?? localLine(fact,context()));
@@ -324,14 +380,18 @@ export class Commentary {
         answer={text:local,source:'local'};
       }
     }else if(gift?.ordinary){
-      const line=gift.returning?'跑操打卡成功！':
+      const line=speaker==='主持人'?(gift.returning?'谢谢你，打卡成功！':'谢谢你，欢迎入队！'):
+        gift.returning?'跑操打卡成功！':
         ['欢迎加入跑操！','小熊已经入队啦！','找到你的小熊了吗？'][this.variety.index('ordinary',3)];
       answer={...addressed(publicName(gift.name),line),source:'local'};
     }else if(gift?.greet){
       answer=lobbyLine(gift,this.variety.index('race/hello',GREET_VARIANTS));
     }else if(gift && job.room){
       const variant=gift.variant??(gift.gift==='小心心'?this.variety.index('lobby/小心心',GIFT_VARIANTS):0);
-      answer=lobbyLine(gift,variant);
+      if(speaker==='主持人' && gift.gift!=='小心心'){
+        const body='谢谢你的'+gift.gift+'，已经登记啦！';
+        answer=addressed(fitName(gift.name,47-body.length),body);
+      }else answer=lobbyLine(gift,variant);
     }else if(gift){
       const past=!durableGifts.has(gift.gift) && this.voiceGap<4;
       const effectKey=gift.gift==='小心心' && gift.returning ? '打卡' : gift.gift;
@@ -369,6 +429,12 @@ export class Commentary {
       else {this.stats.discarded++;return;}
     }
     if(!this.valid(job)||!answer){this.stats.discarded++;return;}
+    // Don't turn a two-way question in the bears' local deck into a host prompt.
+    if(speaker==='主持人' && !job.duet){
+      const body=presenterAnswer(answer.text);
+      if(body)answer={...answer,text:body};
+      else speaker=this.balance.pick({host:false});
+    }
     const kind=answer.source==='deepseek'?'ai':'local';
     const reply=job.members ? addressGroup(job.members,answer.text)
       : job.addressee ? addressReply(job.addressee,answer.text) : answer;
@@ -383,7 +449,28 @@ export class Commentary {
     let audio;
     const renderAt=this.now();
     const synthesize=!immediate && !captionOnly && this.voice.enabled!==false;
-    if(synthesize){
+    if(!synthesize && speaker==='主持人')speaker=this.balance.pick({host:false});
+    if(synthesize && speaker==='主持人'){
+      const remaining=()=>Math.min(job.until-this.now(),(secondsLeft(g)-playbackMargin)*1000);
+      const timeoutMs=Math.floor(Math.min(job.duet?6500:9000,remaining()-100));
+      job.cancel=new AbortController();
+      job.renderingHost=true;
+      try{
+        if(timeoutMs>0 && this.canHost())
+          audio=await this.presenter.render(spoken,this.voice,{timeoutMs,signal:job.cancel.signal});
+      }catch{}finally{delete job.cancel;delete job.renderingHost;}
+      if(!this.valid(job)){this.stats.discarded++;return;}
+      if(!audio){
+        // Never assign a character's scripted lines to a different speaker.
+        // An unplayed, neutral answer can still be addressed by a bear.
+        this.retryPresenterAt=this.now()+12000;
+        if(job.duet || /我是主持人|我是教练|我来主持/u.test(spoken) || remaining()<1800){
+          this.stats.discarded++;return;
+        }
+        speaker=this.balance.pick({host:false});
+      }
+    }
+    if(synthesize && speaker!=='主持人'){
       try{audio=await this.voice.render(speaker,spoken);}catch{}
     }
     const prepareMs=this.now()-renderAt;
@@ -411,14 +498,16 @@ export class Commentary {
     }
     const now=this.now();
     const line={speaker,text,kind,hasAudio:!!bytes,seconds,seq:++this.seq,
+      ...(speaker==='主持人'?{presenter:true,dynamicPresenter:true}:{}),
       ...(job.duet?{duet:true}:{}),...(immediate?{fact}:{}),...(job.room?{room:true}:{}),
       ...(gift?.greet?{welcome:true}:gift?{thanks:true}:{})};
-    this.current={round:job.round,room:job.room,line,bytes,prepareMs,until:now+duration*1000};
+    this.balance.offer(line);
+    this.current={round:job.round,room:job.room,line,turn:job.duet,bytes,prepareMs,until:now+duration*1000};
     if(job.members?.size>1){
       this.stats.groupReplies++;
       this.stats.groupViewers+=job.members.size;
     }
-    if(job.duet)job.duet.published=true;
+    if(job.duet)job.duet.published=!this.presenter?.dynamic || this.voice.enabled===false;
     else if(job.single){
       job.published=true;
       this.stats.chats++;

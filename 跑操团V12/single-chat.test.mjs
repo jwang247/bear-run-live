@@ -203,7 +203,7 @@ test('未能口播的招呼不进入冷却，不同来源的同名观众可先�
   assert.ok(spoken.slice(2).every(([,line])=>line.startsWith('小满，未查到')));
 });
 
-test('天气只回答当前场地，步速票才会生效，提问与改票仍只点名一次',async t=>{
+test('天气和应援提问只点名一次，走本机规则，不替观众投票',async t=>{
   const {io,g,step,spoken,requests}=fixture(t);
   g.tick(g.lobby.remaining);
   async function ask(name,text,match){
@@ -211,7 +211,7 @@ test('天气只回答当前场地，步速票才会生效，提问与改票仍�
     const event=parseRow({area:'chat',structured:true,parts:[name,'：',text]},options);
     assert.ok(event,text);
     io.event(event);
-    await step(3.25);
+    await step(5);
     assert.equal(spoken.length,before+1);
     const line=spoken.at(-1)[1];
     assert.ok(line.startsWith(name+'，'),line);
@@ -221,13 +221,11 @@ test('天气只回答当前场地，步速票才会生效，提问与改票仍�
   await ask('小花','下雪还差几票？',/天气跟着场地走/);
   assert.equal(g.weather,sky);
   g.tick(60-g.elapsed);
-  await ask('小花','慢走',/已选慢走/);
+  await ask('小花','怎么加速',/一二加油.*布布加油.*10票.*8秒/);
   await ask('小雨','下雨',/天气跟着场地走/);
-  await ask('小花','加速',/改投加速/);
-  await ask('小秋','投票结果是什么',/投票还剩/);
-  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:1});
-  await step(2);
-  assert.equal(g.host.pace,'fast');
+  await ask('小花','投票规则',/重复投.*10票.*8秒/);
+  await ask('小秋','投票结果是什么',/两派还没有人应援/);
+  assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
   assert.equal(g.weather,sky);
   assert.equal(requests.length,0);
 });

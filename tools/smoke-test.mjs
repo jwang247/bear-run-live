@@ -15,8 +15,8 @@ async function testVoice() {
   const close = () => voice.close();
   process.once('exit', close);
   try {
-    let previous;
-    for (const speaker of ['一二', '布布']) {
+    const rendered=[];
+    for (const speaker of ['一二', '布布','主持人']) {
       const encoded = await voice.render(speaker, '你好，欢迎来操场跑步！');
       assert.ok(encoded, speaker + ' 合成失败，请检查本机 Python、语音模型和依赖是否还原完整');
       const wav = Buffer.from(encoded, 'base64');
@@ -34,8 +34,8 @@ async function testVoice() {
       let audible = 0;
       for (let i = 44; i < wav.length; i += 2) if (Math.abs(wav.readInt16LE(i)) > 160) audible++;
       assert.ok(audible > 250, speaker + ' 音频接近静音');
-      assert.ok(!previous?.equals(wav), '两位角色的音频完全相同');
-      previous = wav;
+      assert.ok(!rendered.some(other=>other.equals(wav)), '两位角色的音频完全相同');
+      rendered.push(wav);
       console.log(speaker + ' · ' + (samples / 24000).toFixed(2) + ' 秒 · 24 kHz 单声道 PCM');
     }
   } finally {

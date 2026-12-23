@@ -1,5 +1,9 @@
 import {venueFor} from './venues.mjs';
-import {LIMIT,ROUND,WARMUP,PHOTO} from './game.mjs';
+import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './game.mjs';
+import {raceStanding,wholeMeters,lanePowers} from './host-display.mjs';
+function deskPowers(side){
+  return side?Object.values(lanePowers(side)).filter(Boolean).join(' '):'';
+}
 const el=id=>document.getElementById(id);
 const failures={
   review:'请先在伴侣核对未读清的礼物，再确认处理。请勿让观众重复赠送。',
@@ -67,7 +71,9 @@ export function hostDesk(refresh){
       else if(action==='record'){
         el('hostText').value='';
         el('hostMessage').textContent=r.intent==='singleChat'?'单句聊天已接收，正在准备回复，请稍后查看互动回执。':'已处理，具体结果请看互动回执。';
-      }else if(action==='input')el('hostMessage').textContent='已启动面板读取，请检查连接状态。';
+      }else if(action==='trialHeart')el('hostMessage').textContent=r.action?.queued?'测试小熊已排入下场。':'已模拟小心心，可发「找我」查看位置。';
+      else if(action==='trialCheer')el('hostMessage').textContent='已模拟 '+CAMP_GOAL+' 条「'+value+'」，请看应援进度。';
+      else if(action==='input')el('hostMessage').textContent='已启动面板读取，请检查连接状态。';
       else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
     }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
     finally{busy=false;await refresh();update();}
@@ -115,7 +121,7 @@ export function hostDesk(refresh){
       attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
-    const routine='热身 '+WARMUP+' 秒 · 跑操 '+ROUND/60+' 分钟 · 合影 '+PHOTO+' 秒';
+    const routine='热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
       reconnecting?'连续两次读取正常后自动恢复。点暂停可取消自动恢复。':
       !live&&!d.output?'请先启动本机画面，再连接互动消息。':
@@ -141,12 +147,24 @@ export function hostDesk(refresh){
     el('hostGifts').disabled=busy||(!h.gifts&&(h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
-    const seconds=Math.max(0,Math.ceil(ROUND-frame.elapsed));
+    const seconds=Math.ceil(raceRemaining(frame));
     const clock=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
-    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'热身 '+Math.ceil(frame.lobby.remaining)+' 秒':frame.phase==='race'?'跑操 '+clock:'合影中');
+    el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'热身 '+Math.ceil(frame.lobby.remaining)+' 秒':frame.phase==='race'?'预计剩余 '+clock:'合影中');
     el('hostRoster').textContent=count+' 人入队'+(frame.nextFull?' · 下场已满':frame.nextSeats?' · 下场占位 '+frame.nextSeats:'');
-    el('pollStats').hidden=!h.poll;
-    if(h.poll)el('pollStats').textContent='慢走 '+h.poll.slow+' 票 · 常速 '+h.poll.normal+' 票 · 加速 '+h.poll.fast+' 票 · '+h.pollSeconds+' 秒后自动结算';
+    const camps=frame.camps;
+    el('campStats').hidden=!camps;
+    if(camps){
+      const photo=frame.phase==='photo';
+      const describe=side=>{
+        const {members,votes,boost,meters}=side;
+        const total=members+'人应援 '+votes+'票';
+        if(photo)return total+' · '+wholeMeters(meters)+'米';
+        const cheer=boost>0?(lobby?'开跑加速':live?'加速中':'已暂停')+Math.ceil(boost)+'秒':'';
+        return [total,cheer,deskPowers(side)].filter(Boolean).join(' · ');
+      };
+      const score=lobby?'等待起跑':raceStanding(camps,photo);
+      el('campStats').textContent='一二派 '+describe(camps.yi)+' ｜ 布布派 '+describe(camps.bu)+' ｜ '+score;
+    }
     el('raceSummary').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
       '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
     el('trialEntry').hidden=!simulated||closed;
@@ -154,21 +172,30 @@ export function hostDesk(refresh){
     if(simulated&&!preview)el('hostName').value='试玩小熊';
     preview=simulated;
     const seeking=frame.activity?.kind==='seek';
-    const preset=h.poll?'poll':seeking?'seek':frame.phase;
+    const trio=!!info.commentary?.dynamicPresenter;
+    const preset=(seeking?'seek':frame.phase)+(trio?'-trio':'');
     el('guideToggle').disabled=busy||!live;
     el('guideToggle').textContent='安静时闲聊 · '+(h.guide?'开':'关');
     el('guideToggle').setAttribute('aria-pressed',String(h.guide));
     el('guideStatus').textContent=!live?'场次未运行':frame.phase==='photo'?'合影后自动开始下一轮':
-      h.poll?'票数最高的步速生效，平票或无人投票时保持原速。':h.reviewGifts?'有礼物未读清，暂缓闲聊。':
+      h.reviewGifts?'有礼物未读清，暂缓闲聊。':
       frame.activity?[frame.activity.title,frame.activity.hint].join('　'):
-      h.guide?'双熊聊赛况，观众优先。同问合并回答，个人聊天不排队。':'双熊闲聊已关，发「找找」仍可出题。';
+      h.guide?(trio?'主持人和双熊聊赛况':'双熊聊赛况')+'，观众优先。同问合并回答，个人聊天不排队。':'闲聊已关，发「找找」仍可出题。';
     if(simulated&&topic!==preset){
       topic=preset;
-      const words=h.poll?['慢走','常速','加速','我在']:seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳','布布加油']:frame.phase==='race'?['我在','累了','跳','找找','一二加油','还有几圈']:['我在','我排第几','本轮口令'];
-      el('hostPresets').replaceChildren(...words.map(word=>{
-        const b=document.createElement('button');b.type='button';b.textContent=word;b.disabled=busy||!live;
-        b.onclick=()=>{el('hostText').value=word;el('hostText').focus()};return b;
-      }));
+      const words=seeking?['一二','布布','找找']:lobby?['怎么加入','找找','你好','跳']:frame.phase==='race'?['我在','累了','跳','找找','还有几圈']:['我在','我排第几','本轮口令'];
+      if(trio && !seeking && (lobby||frame.phase==='race'))words.unshift('主持人，怎么加速');
+      const cheers=camps && frame.phase!=='photo'?['一二加油','布布加油']:[];
+      if(cheers.length)words.unshift(...cheers,'哪派领先');
+      function chip(word,repeat=false){
+        const b=document.createElement('button');b.type='button';b.disabled=busy||!live;
+        b.textContent=word+(repeat?' ×'+CAMP_GOAL:'');
+        if(cheers.includes(word))b.dataset.camp=word==='一二加油'?'yi':'bu';
+        b.onclick=repeat?()=>void act('trialCheer',word,el('hostName').value.trim()):
+          ()=>{el('hostText').value=word;el('hostText').focus()};
+        return b;
+      }
+      el('hostPresets').replaceChildren(...words.map(word=>chip(word)),...cheers.map(word=>chip(word,true)));
     }
     const alert=d.disconnects?' · 断联 '+d.disconnects+' 次':'';
     const elapsed=a?.lastHandledMs;
@@ -179,7 +206,7 @@ export function hostDesk(refresh){
         (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
       (c?.groupReplies?'\n同问合并发布 '+c.groupReplies+' 条 · 共回应 '+c.groupViewers+' 人次':'')+
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
-      (h.gifts&&frame.giftWindow==='mixed'?'\n剩余时间不够的特效将排到下场，请查看排队记录。':'')+
+      (h.gifts&&frame.giftWindow==='mixed'?'\n全队加减速最晚到冲线。变大和公主抱时长不足时排到下场。':'')+
       (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
       (a?.ignored?'\n忽略或暂未回应 '+a.ignored+' 条，请结合伴侣核对':'')+
       (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+
@@ -195,6 +222,7 @@ export function hostDesk(refresh){
   el('trialEntry').onsubmit=e=>{
     e.preventDefault();void act('record',el('hostText').value,el('hostName').value.trim());
   };
+  el('trialHeart').onclick=()=>void act('trialHeart',undefined,el('hostName').value.trim());
   el('connectPanel').onclick=()=>{
     const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
     ask('input','panel','连接本机互动面板','仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice,'确认连接');
@@ -216,10 +244,12 @@ export function hostDesk(refresh){
     const h=s.host;
     if(!h)return;
     const view=[s.round,s.phase,s.venue,s.trackShape,s.singleChat,s.players.length,
-      Math.ceil(s.lobby?.remaining??(ROUND-s.elapsed)),Math.floor(s.distance),s.jumpsThisRound,
+      Math.ceil(s.lobby?.remaining??raceRemaining(s)),Math.floor(s.distance),s.jumpsThisRound,
       s.nextSeats,s.nextFull,s.waiting,s.giftWindow,h.ready,h.reason,h.reviewGifts,h.gifts,
-      h.guide,h.feedback?.seq,h.pollSeconds,h.poll?.slow,h.poll?.normal,h.poll?.fast,
-      s.activity?.kind,s.activity?.title,s.activity?.hint].join('|');
+      h.guide,h.feedback?.seq,
+      s.activity?.kind,s.activity?.title,s.activity?.hint,s.camps?.yi.votes,s.camps?.bu.votes,
+      s.camps?.lead,s.camps&&wholeMeters(s.camps.gap),Math.ceil(s.camps?.yi.boost),Math.ceil(s.camps?.bu.boost),
+      deskPowers(s.camps?.yi),deskPowers(s.camps?.bu)].join('|');
     if(view===lastView)return;
     lastView=view;
     update();

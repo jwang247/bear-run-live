@@ -4,9 +4,12 @@ import {fileURLToPath} from 'node:url';
 import {lstatSync,readdirSync,readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname,join} from 'node:path';
-import {ROUND} from '../../跑操团V12/gameplay/game.mjs';
+import {raceRemaining} from '../../跑操团V12/gameplay/game.mjs';
+import {speechText} from '../../跑操团V12/companion.mjs';
+import {personalVoice} from './personal-voice.mjs';
 
-// Read only opted-in, fixed lines. Never take a path, a nickname or a prompt from a viewer.
+// Only the local profile selects a voice. Fixed cues and dynamic replies
+// share the dialogue channel, never the studio's external audio route.
 const lines=JSON.parse(readFileSync(new URL('./presenter-lines.json',import.meta.url),'utf8'));
 const enabled=new URL('../../.mac-runtime/presenter-profile',import.meta.url);
 const tempo=1.25;
@@ -75,8 +78,9 @@ export function loadPresenter(){
   try{profile=readFileSync(enabled,'utf8').trim();}catch{return null;}
   if(!/^[0-9]{8}-[0-9]{4}$/.test(profile))return null;
   const clips=readClips(join(homedir(),'Library','Application Support','BearRun','host-voice',profile,'presenter-v1'));
-  if(!Object.values(clips).some(pool=>pool.length))return null;
-  return new Presenter(clips);
+  const voice=personalVoice(profile);
+  if(!voice&&!Object.values(clips).some(pool=>pool.length))return null;
+  return new Presenter(clips,voice);
 }
 
 // Offline preview only. Already retimed PCM never enters the 1.25x converter.
@@ -104,28 +108,43 @@ export function previewPresenter(selection){
     bank[entry.stage].push({text,bytes,seconds:entry.frames/24000});
   }
   if(Object.values(bank).some(pool=>!pool.length))invalid();
-  return new Presenter(bank);
+  // Imported audio packs never authorize a personal model or arbitrary paths.
+  return new Presenter(bank,selection==='demo'?'demo':null);
 }
 
 // Scene windows expire. A missed call never joins a backlog in the next phase.
 function slot(g){
   if(g.lobby)return g.lobby.remaining>=12 ? ['warm',0] : null;
-  const t=g.elapsed;
+  const t=g.elapsed,left=raceRemaining(g);
   if(t<20)return ['start',0];
-  if(t>=ROUND-18 && t<=ROUND-7)return ['finish',0];
-  if(t>=28 && t<ROUND-24)return ['run',Math.floor((t-28)/26)];
+  if(left<=18 && left>=7)return ['finish',0];
+  if(t>=28 && left>24)return ['run',Math.floor((t-28)/26)];
   return null;
 }
 export class Presenter {
-  constructor(bank){
+  constructor(bank,engine=null){
     this.bank=bank;
+    this.engine=engine;
     this.indices=new Map();
     this.count=0;
     this.lastAt=-Infinity;
   }
+  get dynamic(){return !!this.engine;}
+  get ready(){return this.engine==='demo'||!!this.engine?.ready;}
+  warm(){this.engine?.warm?.();}
+  close(){this.engine?.close?.();}
+  async render(text,voice,options={}){
+    if(!this.dynamic||voice?.enabled===false||options.signal?.aborted||
+       !speechText(text)||!/[\u3400-\u9fff]/u.test(text)||/\d{5}/.test(text))return null;
+    try{
+      const audio=this.engine==='demo' ? await voice.render('主持人',text,options)
+        : await this.engine.render(text,options);
+      return options.signal?.aborted?null:audio;
+    }catch{return null;}
+  }
   take(g,gap,now){
     const a=g.activities;
-    if(!a?.enabled||a.duet||a.active||a.highlight||a.since<1.35||g.host.poll||
+    if(!a?.enabled||a.duet||a.active||a.highlight||a.since<1.35||
       !g.host.ready||g.host.notices.unclear||g.paused||g.photo||now-this.lastAt<13000)return null;
     const next=slot(g);
     if(!next)return null;
@@ -134,7 +153,7 @@ export class Presenter {
     if(!choices?.length||key===this.lastKey)return null;
     const i=this.indices.get(phase)??0;
     const clip=choices[i%choices.length];
-    if(gap<clip.seconds+.15 || (g.lobby?.remaining??(ROUND-g.elapsed))<clip.seconds+1)return null;
+    if(gap<clip.seconds+.15 || (g.lobby?.remaining??raceRemaining(g))<clip.seconds+1)return null;
     this.indices.set(phase,i+1);
     this.lastKey=key;
     this.lastAt=now;

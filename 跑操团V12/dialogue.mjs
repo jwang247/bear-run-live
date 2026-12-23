@@ -1,11 +1,29 @@
-import { ROUND } from './game.mjs';
+import { raceRemaining, RACE_LAPS } from './game.mjs';
 import { captionParts } from './dialogue-caption.mjs';
+
+// The server owns role selection. Only the renderer that actually played the
+// audio reports its sequence and cumulative duration. Lost samples can be
+// recovered by a later report, so never queue or retry on the audio path.
+export async function reportSpeech(seq,seconds){
+  try{
+    await fetch('/speech-progress',{method:'POST',mode:'same-origin',redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({seq,seconds}),
+      signal:AbortSignal.timeout(1500),keepalive:true});
+  }catch{} // A missing reading must not stop speech or the video clock.
+}
+
+export function formatShares(share){
+  const parts=['主持人','一二','布布'].map(role=>share?.[role]);
+  if(!parts.every(n=>Number.isFinite(n)&&n>=0&&n<=1)||!parts.some(n=>n>0))return ['—','—','—'];
+  return parts.map(n=>(n*100).toFixed(1)+'%');
+}
 
 // The stage supplies only the approved reply and its optional decoded clip.
 // Dynamic speech shares the existing voice bus, music ducking and audio clock.
 export class Dialogue {
-  constructor(audio){
+  constructor(audio,onProgress){
     this.audio=audio;
+    this.onProgress=onProgress;
     this.ctx=audio.ctx;
     this.volume=this.ctx.createGain();
     this.volume.connect(audio.channels.voice);
@@ -23,10 +41,20 @@ export class Dialogue {
     this.overlay=null;
     this.liveWindow=null;
   }
+  progress(now,final=false){
+    const a=this.active;
+    if(!this.onProgress||!a||!Number.isSafeInteger(a.seq)||a.seq<=0)return;
+    const seconds=Math.min(now,a.end)-a.at;
+    if(!(seconds>a.reported)||(!final&&now<a.end&&seconds-a.reported<1))return;
+    a.reported=seconds;
+    this.onProgress(a.seq,seconds);
+  }
   cut(){
     const active=this.active;
     if(!active) return;
     const now=this.ctx.currentTime;
+    this.progress(now,true);
+    active.source.onended=null;
     if(active.gain && now<active.end+.18){
       active.gain.gain.setTargetAtTime(0,now,.006);
       active.source.stop(now+.028);
@@ -54,12 +82,15 @@ export class Dialogue {
     bed.setTargetAtTime(.32,at-.04,.025);
     bed.setTargetAtTime(1,end+.08,.20);
   }
-  offerLive({speaker,text,buffer,kind,seconds,fact,thanks,welcome,duet=false,room=false}={}){
+  offerLive({seq,speaker,text,buffer,kind,seconds,fact,thanks,welcome,duet=false,room=false,
+    presenter=false,dynamicPresenter=false}={}){
     const now=this.ctx.currentTime, window=this.liveWindow;
-    const presenter=speaker==='主持人' && kind==='local' && duet===true && !thanks && !welcome && !fact;
+    const host=speaker==='主持人';
+    const fixed=kind==='local' && duet===true && !thanks && !welcome && !fact;
+    if(host && !fixed && !(presenter===true && dynamicPresenter===true))return false;
     if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') ||
        !window || now-window.at>1.2 || (this.ctx.state && this.ctx.state!=='running') ||
-       (!presenter && !['一二','布布'].includes(speaker)) || !['ai','local'].includes(kind) ||
+       (!host && !['一二','布布'].includes(speaker)) || !['ai','local'].includes(kind) ||
        typeof text!=='string' || !text.trim() || text.length>48) return false;
     text=text.trim();
     const at=now+.05;
@@ -67,7 +98,7 @@ export class Dialogue {
     // A caption alone leaves the cue and its music automation untouched.
     const voiced=Number.isFinite(buffer?.duration) && buffer.duration>0 &&
       at>=.12 && at+buffer.duration<=window.roundEnd;
-    if(presenter && !voiced)return false;
+    if(host && !voiced)return false;
     const reading=Number.isFinite(seconds) && seconds>0 ? seconds : Math.max(2.4,text.length/4.8);
     const end=at+(voiced ? buffer.duration : Math.min(16,reading));
     if(end>window.roundEnd) return false;
@@ -87,7 +118,8 @@ export class Dialogue {
       gain.connect(this.volume);
       source.start(at);
     }
-    const reply={kind,at,end,gain,source,lines,photo:false,room,duet:kind==='local' && duet===true,welcome:kind==='local' && welcome===true,
+    const reply={seq,reported:0,kind,at,end,gain,source,lines,photo:false,room,presenter:host&&presenter===true,
+      duet:kind==='local' && duet===true,welcome:kind==='local' && welcome===true,
       thanks:kind==='local' && thanks===true, fact:kind==='local' && !buffer ? fact : undefined};
     if(!voiced){
       // Keep an unvoiced answer on screen without silencing the bears.
@@ -95,9 +127,12 @@ export class Dialogue {
       return true;
     }
     this.overlay=null;
-    if(this.active?.end>now) this.cut();
+    this.progress(now,true);
     this.duck(at,end);
     this.active=reply;
+    source.onended=()=>{
+      if(this.active===reply)this.progress(this.ctx.currentTime,true);
+    };
     return true;
   }
   caption(){
@@ -112,7 +147,7 @@ export class Dialogue {
         // Use the same snapshot as the HUD, including when a gift arrives
         // while the count is on screen. Never freeze a countdown in a caption.
         if(active.fact==='time' && this.liveWindow)
-          text='距合影还有'+this.liveWindow.seconds+'秒';
+          text='预计距合影还有'+this.liveWindow.seconds+'秒';
         if(active.fact==='count' && this.liveWindow)
           text='本场观众入队'+this.liveWindow.count+'人';
         if(active.fact==='lapCount' && this.liveWindow)
@@ -120,6 +155,7 @@ export class Dialogue {
         if(active.fact==='jumpCount' && this.liveWindow)
           text='本场小熊跳了'+this.liveWindow.jumps+'次';
         const caption={speaker:line.speaker,text,photo};
+        if(active.presenter)caption.presenter=true;
         if(active.room)caption.room=true;
         if(active.duet)caption.duet=true;
         // Fade only at the start and end of the full reply.
@@ -136,12 +172,14 @@ export class Dialogue {
       return;
     }
     const now=this.ctx.currentTime;
+    this.progress(now);
     if(this.active && now>=this.active.end+.14)this.active=null;
     if(this.overlay && now>=this.overlay.end)this.overlay=null;
     // Only a live reply can open the mic. The race and the photo may
     // interrupt a reply, but no audio survives a phase change.
-    this.liveWindow={at,roundEnd:at+(lobby?(s.lobby?.remaining??30):ROUND-s.elapsed)-.16,
-      seconds:Math.max(0,Math.ceil(ROUND-s.elapsed)),count:s.players.length,
-      lap:Math.floor(s.distance)+1,jumps:s.jumpsThisRound??0};
+    const left=lobby?(s.lobby?.remaining??30):raceRemaining(s);
+    this.liveWindow={at,roundEnd:at+left-.16,
+      seconds:Math.max(0,Math.ceil(left-1e-8)),count:s.players.length,
+      lap:Math.min(RACE_LAPS,Math.floor(s.distance+1e-8)+1),jumps:s.jumpsThisRound??0};
   }
 }

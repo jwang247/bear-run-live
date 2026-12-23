@@ -1,8 +1,8 @@
 import {venues} from './gameplay/venues.mjs';
-import {ROUND,PHOTO,LAP,WARMUP} from './gameplay/game.mjs';
+import {ROUND,PHOTO,LAP,WARMUP,RACE_LAPS,LAP_METERS} from './gameplay/game.mjs';
 
 // Only fixed scene descriptions and topic flags are passed to the model.
-// The vote result, clocks, counters and chosen lines always stay local.
+// The race standings, clocks, counters and chosen lines always stay local.
 const places=new Map(venues.map(v=>[v.key,v.name]));
 const details={
   tulip:'校园钟楼、风车、郁金香花床、彩旗',
@@ -106,9 +106,9 @@ export function venueOptions(key,topic,phase){
 export function venueFacts(fact){
   switch(fact){
     case 'duration':return [
-      '每场跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒，再回起跑线。',
-      '跑满'+ROUND/60+'分钟拍合照，照片留'+PHOTO+'秒，之后回到起跑线。',
-      '先跑'+ROUND/60+'分钟，再合影'+PHOTO+'秒，接着回起跑线集合。',
+      '常速约跑'+ROUND/60+'分钟，合影'+PHOTO+'秒，再回起跑线。',
+      '常速约'+ROUND/60+'分钟冲线，照片留'+PHOTO+'秒，之后回到起跑线。',
+      '跑操常速约'+ROUND/60+'分钟，再合影'+PHOTO+'秒，接着回起跑线集合。',
     ];
     case 'like':return [
       '点赞不会入队，小熊热身结束就开跑。',
@@ -129,12 +129,12 @@ export function venueFacts(fact){
       '跑操中途没有立正环节，结束后会拍照。',
     ];
     case 'lapDuration':return [
-      '跑道绕一圈，大约要'+LAP+'秒。',
-      '小熊每圈约'+LAP+'秒，跑完一圈又回到出发的位置。',
+      '常速绕一圈，大约要'+LAP+'秒。',
+      '小熊常速每圈约'+LAP+'秒，跑完一圈又回到出发的位置。',
     ];
     case 'lapTotal':return [
-      '跑满'+ROUND/60+'分钟就拍照，正常能跑完'+Math.floor(ROUND/LAP)+'整圈。',
-      '一场按时间算，每圈大约'+LAP+'秒，总共跑'+ROUND/60+'分钟。',
+      '每圈'+LAP_METERS+'米，先跑完'+RACE_LAPS+'圈的队伍获胜。',
+      '比赛一共'+RACE_LAPS+'圈，两派同时冲线就算平局。',
     ];
     default:return [];
   }

@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
-import {LIMIT,ROUND,WARMUP,PHOTO} from './gameplay/game.mjs';
+import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './gameplay/game.mjs';
+import {raceStanding,wholeMeters,lanePowers} from './gameplay/host-display.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 
 const source=readFileSync(new URL('./host-desk.mjs',import.meta.url),'utf8');
@@ -35,14 +36,14 @@ function desk(){
   const code=source.replace(/^import .*$/gm,'').replace('export function hostDesk','function hostDesk');
   const hostDesk=new Script(code+'\nhostDesk').runInNewContext({
     document:{getElementById:el,documentElement:{hasAttribute:()=>false}},
-    fetch,AbortSignal,LIMIT,ROUND,WARMUP,PHOTO,venueFor,
+    fetch,AbortSignal,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
   });
   const ui=hostDesk(()=>{});
   const frame={round:1,phase:'race',players:[],distance:0,elapsed:0,host:{ready:true,gifts:false}};
   const director={input:'panel',available:true,output:true,breaks:0,seq:0};
   ui.status({director});
   ui.frame(frame);
-  return {calls,gifts,dialog,frame,director,ui,close(value){
+  return {el,calls,gifts,dialog,frame,director,ui,close(value){
     dialog.returnValue=value;dialog.open=false;dialog.onclose();
   }};
 }
@@ -70,4 +71,25 @@ test('切场、断流后恢复、已开启、名额已满时不沿用旧确认',
     t.close('accept');
     assert.equal(t.calls.length,0);
   }
+});
+
+test('主持台按赛程预计冲线时间，即使票数和整秒不变也更新米差与完赛结果',()=>{
+  const {el,frame,ui}=desk();
+  assert.match(el('hostHint').textContent,/20 圈共 8000 米/);
+  assert.match(el('raceTitle').textContent,/预计剩余 10:00/);
+  const camps={yi:{members:1,votes:10,meters:416,boost:0},bu:{members:1,votes:19,meters:400,boost:8},
+    lead:'yi',gap:16};
+  ui.frame({...frame,camps,remaining:309.2});
+  assert.match(el('raceTitle').textContent,/预计剩余 5:10/);
+  assert.match(el('campStats').textContent,/一二领先16米/);
+  ui.frame({...frame,camps:{...camps,gap:15},remaining:309.1});
+  assert.match(el('campStats').textContent,/一二领先15米/);
+  const power={...camps,yi:{...camps.yi,ride:60,theme:'emperor',water:5},bu:{...camps.bu,nitro:6}};
+  ui.frame({...frame,camps:power,remaining:309.1});
+  assert.match(el('campStats').textContent,/水枪↓5秒 龙轿↑60秒.*氮气↑6秒/);
+  ui.frame({...frame,camps:{...power,yi:{...power.yi,theme:'tycoon'}},remaining:309.1});
+  assert.match(el('campStats').textContent,/跑车↑60秒/);
+  ui.frame({...frame,camps:{...camps,finished:true,winner:'yi',
+    yi:{...camps.yi,meters:8000},bu:{...camps.bu,meters:7984,boost:0}},phase:'photo',remaining:0});
+  assert.match(el('campStats').textContent,/8000米.*7984米.*一二率先冲线/);
 });

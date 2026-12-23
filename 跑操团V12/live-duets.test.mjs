@@ -72,31 +72,26 @@ test('动态人数只用本场队员，不把系统熊、姓名、打卡、预�
   assert.equal(a.highlight,null);
 });
 
-test('圈数、速度、时间、场地和前排职位均按实际赛况计算，步速结算只引用真实选票',()=>{
-  for(const speed of ['慢走','常速','加速',null]){
-    const {g,a,say,give,begin}=stage();
-    g.tick(WARMUP);g.tick(60);
-    if(speed)say(speed);
-    a.advance(g,.1,true);
-    g.tick(15);a.advance(g,.1,true);
-    const topic=begin();
-    if(speed){
-      assert.equal(topic.kind,'event');
-      assert.ok(topic.script[2].includes(speed));
-    }else assert.notEqual(topic.kind,'event');
-    g.tick(36);
-    const lines=()=>trackDuets(g).flatMap(d=>d.script.slice(1));
-    const text=lines().join('');
-    assert.ok(text.includes(venueFor(g.venue).name));
-    assert.match(text,/跑了111秒/);
-    assert.ok(text.includes('离合影')&&text.includes((ROUND-111)+'秒'));
-    assert.ok(text.includes('第'+(Math.floor(g.distance)+1)+'圈'));
-    assert.ok(text.includes('现在什么步速？'+(speed??'常速')));
-    assert.doesNotMatch(text,/领跑|带队的小熊|队友跟我牵/);
-    give('加油鸭');give('天鹅之梦','青豆');
-    assert.match(lines().join(''),/带队的小熊.*队友跟我牵/);
-    assert.ok(lines().every(speechText));
-  }
+test('一分钟后继续正常闲聊，实际赛况和前排职位随游戏变化',()=>{
+  const {g,a,give,begin}=stage();
+  g.tick(WARMUP);g.tick(60);
+  a.advance(g,.1,true);
+  g.tick(15);a.advance(g,.1,true);
+  assert.notEqual(begin().kind,'event');
+  g.tick(36);
+  const lines=()=>trackDuets(g).flatMap(d=>d.script.slice(1));
+  const text=lines().join('');
+  assert.ok(text.includes(venueFor(g.venue).name));
+  assert.match(text,/跑了111秒/);
+  assert.ok(text.includes('离合影')&&text.includes(Math.ceil(g.remaining-1e-8)+'秒'));
+  assert.ok(text.includes('第'+(Math.floor(g.distance)+1)+'圈'));
+  assert.match(text,/离终点还有6520米/);
+  assert.match(text,/20圈/);
+  assert.match(text,/16米/);
+  assert.doesNotMatch(text,/步速|倒计时|投票|领跑|带队的小熊|队友跟我牵/);
+  give('加油鸭');give('天鹅之梦','青豆');
+  assert.match(lines().join(''),/带队的小熊.*队友跟我牵/);
+  assert.ok(lines().every(speechText));
 });
 
 test('只接已生效动作，重复扫描、假通知、忙跳、已过期和切场不能补播',()=>{

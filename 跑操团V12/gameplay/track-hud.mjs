@@ -1,14 +1,15 @@
 // All positions are in 540 × 960 screen space. The moving course camera
-// never scales the timer, captions, ballot or gift labels.
+// never scales the timer, captions, scores or gift labels.
 import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
-import {ROUND,WARMUP} from './game.mjs';
+import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL} from './game.mjs';
 import {giftImages,gifts} from './gifts.mjs';
-import {atStart,giftHeading,ready,speeds} from './host-display.mjs';
+import {atStart,campBoard,campPanel,lanePowers,giftHeading,raceStanding,ready,wholeMeters} from './host-display.mjs';
+import {campStyle} from './nametags.mjs';
 import {venueFor} from './venues.mjs';
 import {giftPanel} from './phone-stage.mjs';
 
-const paper='#fffdf3',green='#23543e',brown='#66412a',pink='#ad2748';
+const paper='#fffdf3',green='#23543e',pink='#ad2748';
 const icons={};
 let artRevision=0;
 if(typeof Image!=='undefined')for(const [key,path] of Object.entries(giftImages)){
@@ -23,29 +24,88 @@ export function icon(c,key,x,y,w){
 
 export const clock=secs=>[Math.floor(Math.ceil(secs)/60),Math.ceil(secs)%60].map(v=>String(v).padStart(2,'0')).join(':');
 
+const forest='#193f2b';
+function progressPaw(c,amount,team,warm){
+  const x=163,y=123.5,width=181;
+  const pos=amount*width;
+  box(c,x,y-4,width,8,4,'#e2e7d9');
+  if(pos>0)box(c,x,y-4,Math.max(8,pos),8,4,team?.rim??'#46a070');
+  if(!warm){
+    c.fillStyle='#fffdf3de';
+    for(let lap=1;lap<RACE_LAPS;lap++)c.fillRect(x+lap*width/RACE_LAPS-.8,y-4,1.6,8);
+  }
+  const ink=team?.ink??forest;
+  oval(c,x+pos,y,9.8,9.8,'#fffef9');
+  c.save();c.translate(x+pos,y);c.scale(13.5,13.5);
+  oval(c,0,.15,.38,.27,ink);
+  for(const i of [-1.5,-.5,.5,1.5])oval(c,i*.268,Math.abs(i)*.13-.37,.11,.156,ink,i*.25);
+  c.restore();
+}
+
+function lapFlag(c,x,y){
+  c.save();c.translate(x,y);c.rotate(.12);
+  box(c,0,0,14,10,1,'#fffffc',forest,1);
+  c.fillStyle=forest;
+  for(let j=0;j<3;j++)for(let i=j%2;i<4;i+=2)c.fillRect(i*3.5,j*10/3,3.5,10/3);
+  box(c,-1,-1,2,17,1,forest);
+  c.restore();
+}
+
+// Use the front runner's course progress, shared with the paw and lap count.
+// Show the last metre until the line is crossed, even on a partial frame.
+function finishDistance(c,progress,live,finalLap){
+  const covered=wholeMeters(clamp(progress,0,RACE_LAPS)*LAP_METERS);
+  const value=String(progress>=RACE_LAPS?0:Math.max(1,RACE_METERS-covered));
+  const digits=value.length*11;
+  const x=417-(54+digits)/2;
+  box(c,363,83,108,27.5,13.75,!live?'#50605f':finalLap?'#a33421':green);
+  text(c,'距终点',x+18.5,96.5,12.5,37,paper,750);
+  text(c,value,x+40+digits/2,96.5,20,digits,paper,900);
+  text(c,'米',x+47.5+digits,96.5,13,13,paper,800);
+}
+
 export function header(c,s,progress,time){
   const warm=atStart(s),live=ready(s);
-  const seconds=warm?Math.max(1,Math.ceil(s.lobby.remaining)):Math.max(0,ROUND-s.elapsed);
-  const urgent=warm && live && seconds<=10;
-  const pulse=urgent && seconds<=3?1-ease((time-Math.floor(time))/.33):0;
-  const amount=clamp(warm?1-s.lobby.remaining/WARMUP:progress%1);
+  const amount=clamp(warm?1-s.lobby.remaining/WARMUP:progress/RACE_LAPS);
+  const racing=!warm&&s.camps,team=racing&&campStyle[s.camps.lead];
   const count=s.players.length+2+COMPANION_COUNT;
-  const pace=s.host?.pace;
-  const paceLabel=pace && pace!=='normal' && speeds[pace]?' · '+speeds[pace]:'';
-  const phase=warm?(live?'距离开跑':'倒计时暂停'):'第 '+(Math.floor(progress)+1)+' 圈'+paceLabel;
-  box(c,72,92,396,47,20,paper,'',1,2);
-  box(c,86,129,368,4.5,2.25,'#e6e8d4');
-  if(amount>0)box(c,86,129,Math.max(4.5,368*amount),4.5,2.25,'#58b583');
-  for(const x of [174,286])box(c,x,103,1.5,16,.75,'#d8d6bb');
-  text(c,venueFor(s.venue).name,126,110.5,16.5,84,'#203e30',900);
-  text(c,count+'只小熊一起跑',231,110.5,14.5,103,brown,750);
-  box(c,364,96.5,99,28,14,!live?'#50605f':urgent?'#a52040':green);
-  c.save();
-  c.beginPath();c.arc(381,110.5,7.5,0,TAU);
-  c.moveTo(381,105.5);c.lineTo(381,110.5);c.lineTo(385,112.5);
-  c.strokeStyle=paper;c.lineWidth=1.8;c.lineCap='round';c.stroke();c.restore();
-  text(c,phase,325,110.5,warm||!paceLabel?14.5:13,68,urgent?'#a52040':brown,750);
-  text(c,clock(seconds),427,110.5,22+2*pulse,65,paper,900);
+
+  // A fixed title row keeps the two mascots in place as the race changes.
+  box(c,62,78,416,61,18,'#fffbf2fa','#fffef7',1.8,3);
+  drawBear(c,84,97,30,{pose:'stand',white:true,time});
+  drawBear(c,105,97,30,{pose:'stand',time,dir:-1});
+  text(c,'一二布布跑操团',194,96,20,140,forest,900);
+  text(c,count+'只小熊一起跑',313,96,13.7,90,'#49614f',750);
+
+  // Keep the score and the lap markers on their own line, above speech.
+  progressPaw(c,amount,team,warm);
+  if(warm){
+    const seconds=Math.max(1,Math.ceil(s.lobby.remaining));
+    const urgent=live && seconds<=10;
+    const pulse=urgent && seconds<=3?1-ease((time-Math.floor(time))/.33):0;
+    text(c,venueFor(s.venue).name,111,123,15,80,forest,800);
+    text(c,live?'距离开跑':'倒计时暂停',420,123,15.5,100,urgent?'#a52040':green,850);
+    box(c,371,83,100,27.5,13.75,!live?'#50605f':urgent?'#a52040':green);
+    c.save();
+    c.beginPath();c.arc(387,96.75,7.5,0,TAU);
+    c.moveTo(387,91.75);c.lineTo(387,96.75);c.lineTo(391,99.25);
+    c.strokeStyle=paper;c.lineWidth=1.8;c.lineCap='round';c.stroke();c.restore();
+    text(c,clock(seconds),431,96.5,22+2*pulse,65,paper,900);
+  }else{
+    const lap=Math.min(RACE_LAPS,Math.floor(progress+1e-8)+1);
+    const finalLap=lap===RACE_LAPS;
+    // Use the flag's slot for the sprint cue, never the caption row.
+    if(lap>RACE_LAPS-5 && !finalLap){
+      box(c,69,113.5,30,20,7,'#ffdf9d');
+      text(c,'冲刺',84,123,12.5,26,'#823710',900);
+      text(c,lap+'/'+RACE_LAPS+'圈',126,123,15,50,forest,850);
+    }else{
+      lapFlag(c,78,115.5);
+      text(c,finalLap?'最后一圈':lap+'/'+RACE_LAPS+'圈',122,123,15.5,58,finalLap?'#a33421':forest,850);
+    }
+    text(c,racing?raceStanding(s.camps):venueFor(s.venue).name,413,123,16,112,team?.ink??green,900);
+    finishDistance(c,progress,live,finalLap);
+  }
 }
 
 const menuItems=['heart','love','swan','flowers','hug','water','emperor','tycoon','beer','candy','rose','popper']
@@ -77,50 +137,30 @@ function drawGifts(c){
   });
 }
 
+function speakerTag(speaker,label){
+  if(speaker==='主持人')return 'AI 主持';
+  return speaker?(label?label+' · '+speaker:speaker):'';
+}
+
 function drawBubble(c,line,speaker,label){
-  const white=speaker==='一二';
-  const tag=speaker?(label?label+' · '+speaker:speaker):'';
-  const tagSize=tag?(label?75:42):0;
+  const white=speaker==='一二',host=speaker==='主持人';
+  const tag=speakerTag(speaker,label);
+  const tagSize=host?57:tag?(label?75:42):0;
   const lineSize=speaker?16:15;
   const lineWidth=Math.min(344-tagSize,Array.from(line).length*lineSize);
   const width=51+tagSize+lineWidth,x=270-width/2;
   box(c,x,149,width,34,17,'#fffbe9','',1,2);
-  oval(c,x+17,166,17,17,white?'#ffe1e8':'#ffefcb');
-  c.save();c.clip();
-  drawBear(c,x+17,173,36,{white,pose:'stand'});
-  c.restore();
-  if(tag)text(c,tag,x+39,166,14,tagSize-4,white?'#932c4a':'#7a3d17',900,'left');
-  text(c,line,x+39+tagSize,166,lineSize,lineWidth,'#573624',800,'left');
-}
-
-const paces=[
-  ['slow','#205539','#def2da'],['normal','#78511d','#ffedc2'],['fast','#8c3431','#ffddd4']
-];
-// Keep a compact second line during speech so the pace ballot stays visible.
-export function forecast(c,s,caption){
-  if(atStart(s)||!ready(s)||!s.host.poll)return false;
-  const {poll,pollSeconds}=s.host;
-  const detail=pollSeconds?'剩 '+pollSeconds+' 秒 · 可改票':'可改票';
-  const y=caption?175:166;
-  box(c,66,caption?144:147,408,caption?41:38,15,paper,'',1,2);
-  if(caption){
-    const {label,speaker,text:line}=caption;
-    text(c,label?label+' · '+speaker:speaker,148,154,13,78,speaker==='一二'?pink:brown,900);
-    text(c,line,302,154,14,222,brown,800);
-    text(c,'弹幕投步速',106,y,12.5,65,green,900);
-    text(c,detail,184,y,11.5,83,green);
+  if(host){
+    oval(c,x+17,166,17,17,'#d5f1e4');
+    [6,13,20,10,6].forEach((h,i)=>box(c,x+6+i*4.8,166-h/2,2.8,h,1.4,green));
   }else{
-    text(c,'弹幕投步速',126,158,14.5,96,green,900);
-    text(c,detail,126,174,12,104,green);
+    oval(c,x+17,166,17,17,white?campStyle.yi.tint:campStyle.bu.tint);
+    c.save();c.clip();
+    drawBear(c,x+17,173,36,{white,pose:'stand'});
+    c.restore();
   }
-  const start=caption?229:184,step=(470-start)/3;
-  paces.forEach(([key,ink,fill],i)=>{
-    const x=start+i*step,h=caption?18:28;
-    box(c,x,y-h/2,step-4,h,9,fill);
-    text(c,speeds[key],x+19,y,caption?12:14,30,ink,900);
-    text(c,(poll[key]??0)+' 票',x+(step+30)/2,y,caption?12:13.5,step-43,ink);
-  });
-  return true;
+  if(tag)text(c,tag,x+39,166,14,tagSize-4,host?green:white?campStyle.yi.ink:campStyle.bu.ink,900,'left');
+  text(c,line,x+39+tagSize,166,lineSize,lineWidth,'#573624',800,'left');
 }
 
 // Store only the last frame for each panel. In particular,
@@ -145,17 +185,61 @@ function cached(x,y,w,h,draw){
 export function menu(c,s,t,caption,panels){
   (panels?.gifts??drawGifts)(c,artRevision);
   (panels?.heading??drawGiftHeading)(c,giftHeading(s,t));
-  const voice=ready(s)&&caption?.text?caption:null;
-  if(!forecast(c,s,voice)&&voice){
-    (panels?.bubble??drawBubble)(c,voice.text,voice.speaker,voice.label);
+  if(ready(s)&&caption?.text){
+    (panels?.bubble??drawBubble)(c,caption.text,caption.speaker,caption.label);
   }
 }
 
+// Keep one acknowledgement per side, driven by authoritative vote changes.
+// A repeated snapshot, a reconnect or reopening a running scene is not a vote.
+export function voteFeedback(){
+  let last;
+  const hits={yi:null,bu:null};
+  return (c,s,t,mode)=>{
+    const {yi,bu}=s.camps;
+    const skip=!last||last.round!==s.round||last.mode!==mode||mode==='paused'||t<last.t;
+    const y=campPanel.y+campPanel.h/2;
+    for(const key of ['yi','bu']){
+      const total=s.camps[key].votes;
+      if(skip||total<last[key])hits[key]=null;
+      else if(total>last[key]){
+        const crossed=Math.floor(total/CAMP_GOAL)>Math.floor(last[key]/CAMP_GOAL);
+        hits[key]={at:t,delta:total-last[key],crossed};
+      }
+      const hit=hits[key];
+      if(!hit || t-hit.at>.85)continue;
+      const u=(t-hit.at)/.85,pop=Math.sin(Math.min(1,u*2.5)*Math.PI);
+      const x=key==='yi'?85:455,team=campStyle[key];
+      c.save();
+      c.globalAlpha=clamp((1-u)*4);
+      const r=17+2.4*pop;
+      oval(c,x,y,r,r,hit.crossed?'#ffe95b':team.ink);
+      c.lineWidth=2;c.strokeStyle='#fffdf2';c.stroke();
+      text(c,'+'+hit.delta,x,y,17+3*pop,32,hit.crossed?'#6e3608':'white',900);
+      c.restore();
+    }
+    last={round:s.round,mode,t,yi:yi.votes,bu:bu.votes};
+  };
+}
+
+// Brief attacks must be visible right away. Reuse the team's progress
+// strip so a moving label can never cover a runner or their nickname.
+export function laneStatus(a,t){
+  const {slow,quick,ride}=lanePowers(a);
+  if(!slow&&!quick&&!ride)return '';
+  // Preserve both short effects when an attack coincides with nitro.
+  if(slow && quick)return Math.floor(t/1.2)%2?quick:slow;
+  if(slow||quick)return slow||quick;
+  return a.boost>0 && Math.floor(t/2.5)%2?'':ride;
+}
+
 export function createTrackHud(){
+  const votes=voteFeedback();
   const panels={
     gifts:cached(giftPanel.x-8,giftPanel.y-8,giftPanel.width+16,giftPanel.height+16,drawGifts),
     heading:cached(giftPanel.x-1,giftPanel.y-1,giftPanel.width+2,27,drawGiftHeading),
     bubble:cached(65,144,410,46,drawBubble),
+    camps:cached(campPanel.x-5,campPanel.y-4,campPanel.w+10,campPanel.h+9,campBoard),
   };
   let hintStart;
   return (c,s,travel,t,caption)=>{
@@ -163,5 +247,15 @@ export function createTrackHud(){
     hintStart??=now;
     header(c,s,travel,t);
     menu(c,s,(now-hintStart)/1000,caption,panels);
+    const camps=s.camps;
+    if(camps?.yi.votes!=null && camps.bu.votes!=null){
+      const {yi,bu}=camps;
+      const mode=!ready(s)?'paused':atStart(s)?'warm':'open';
+      // Only whole seconds are visible. Keep frame-by-frame timer changes
+      // out of the cache key, even when both teams are boosting.
+      panels.camps(c,yi.votes,bu.votes,mode,Math.ceil(yi.boost),Math.ceil(bu.boost),camps.lead,
+        laneStatus(yi,s.now),laneStatus(bu,s.now));
+      votes(c,s,t,mode);
+    }
   };
 }

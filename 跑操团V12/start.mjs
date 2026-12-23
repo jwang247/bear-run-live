@@ -145,9 +145,10 @@ async function run() {
     if(running?.preview && running.release===releaseId && running.app==='yierbubu-message-stage')return openDesk(port);
   }
   let commentaryOptions;
-  if(preview && process.env.BEARRUN_PREVIEW_PACK){
+  const pack=process.env.BEARRUN_PREVIEW_PACK||'demo';
+  if(preview && pack!=='bears'){
     const {previewPresenter}=await import('../tools/host-voice/presenter.mjs');
-    commentaryOptions={presenter:previewPresenter(process.env.BEARRUN_PREVIEW_PACK)};
+    commentaryOptions={presenter:previewPresenter(pack)};
     console.log('已加载本机主持人试听包，点击“开启试听”后播放。');
   }
   const stage=createStage({localPanel,preview,mirror,readerFactory:connectReader,commentaryOptions});

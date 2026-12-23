@@ -1,11 +1,10 @@
 import {giftRule,giftForQuestion} from './gameplay/gifts.mjs';
 // Hosted replies are local, made from game state and the controlled vocabulary.
 // Neither the display nickname nor the original comment becomes a model prompt.
-import {LIMIT, ROUND, PHOTO, WARMUP} from './gameplay/game.mjs';
+import {LIMIT, ROUND, PHOTO, WARMUP, CAMP_GOAL, CAMP_SECONDS, CAMP_EXTRA_METERS, RACE_LAPS, LAP_METERS, raceRemaining, teamRules} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 import {speechText} from './companion.mjs';
 import {localLine} from './intents.mjs';
-import {POLL_AT,POLL_FOR} from './host.mjs';
 
 const nameParts=new Intl.Segmenter('zh',{granularity:'grapheme'});
 export function feedback(game,cmd,text,kind='chat'){
@@ -45,8 +44,10 @@ export function giftResult(g,cmd,returning){
   const rule=giftRule(cmd.gift);
   if(!rule)return returning?'跑操打卡，已在队中':'加入跑操';
   const {icon,action,position}=rule;
+  const team=teamRules[icon];
   const notice=position?'，位置可被接替'
-    :['heart','beer','rose'].includes(icon)?'':'，冲突时后者优先';
+    :team?(team.rate<0?'，对方减速':'，本队加速')
+    :['heart','beer'].includes(icon)?'':'，冲突时后者优先';
   const label=icon==='heart'&&returning?'爱心打卡':action;
   if(icon==='beer'&&cmd.count%2===0)return '切换偶数次，原样返回啦！';
   if(g.lobby && icon!=='heart')return '已入队，'+label+'已登记'+notice;
@@ -77,7 +78,6 @@ const starting=room=>'提问时还在热身，'+Math.ceil(room.remaining)+'秒�
 
 function commands(g){
   if(g.photo)return g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'正在合影，发「我在」查下一场席位。';
-  if(g.host.poll)return '发「慢走」「常速」或「加速」，可改票。';
   return g.players.length?'发「我在」查队，发「累了」补水。':'发「跳」让熊起跳，发「找找」找图标。';
 }
 
@@ -90,23 +90,84 @@ function giftUnavailable(g){
 }
 
 const giftHelp='任意礼物都可以加入跑操哦！';
+const factionName={yi:'一二派',bu:'布布派'};
+const campHelp='发「一二加油」或「布布加油」免费应援，每满'+CAMP_GOAL+'票加速'+CAMP_SECONDS+'秒。';
+const votesLeft=votes=>CAMP_GOAL-votes%CAMP_GOAL;
+
+function campVote(g,cmd,action,notify){
+  const result=g.camps.pick(cmd.uid,action==='campYi'?'yi':'bu');
+  if(!result.ok){
+    const text=result.reason==='photo'?'正在合影，下一场再应援吧。':
+      result.reason==='full'?'本场应援人数已满。':'暂时不能应援，稍后再试。';
+    viewerReply(g,cmd,text,notify,{kind:'help'});
+    return {intent:action};
+  }
+
+  // The vote is independent of the optional heart animation, which may
+  // yield to the seek clue. Never send two answers for one cheer.
+  const {camp,status,triggered,votes}=result;
+  g.activities.respond(g,camp==='yi'?'一二加油':'布布加油');
+  const name=factionName[camp];
+  const text=triggered?name+'凑够'+CAMP_GOAL+'票啦，'+(g.lobby?'开跑时加速！':'加速冲呀！'):
+    status==='joined'?'欢迎加入'+name+'，应援算你一票！':
+    status==='switched'?'这票投给'+name+'，之前的票保留。':
+    name+'再加一票，还差'+votesLeft(votes)+'票加速。';
+  // Keep all votes, but leave the mic free between the welcome and milestones.
+  const spoken=!g.host.notices.unclear&&(status==='joined'||triggered)?text:'';
+  viewerReply(g,cmd,text,notify,{short:true,spoken});
+  return {intent:action};
+}
+
+function campLine(g,uid,action){
+  if(action==='campLead'){
+    const {lead,gap,finished,winner}=g.camps.snapshot();
+    if(g.lobby)return '还在热身，两派会一起出发。';
+    if(g.photo&&!finished)return '这场提前合影，没有决出胜负。';
+    if(!lead)return finished?'两派同时冲线，打平啦！':'提问时两派并跑，距离一样。';
+    const meters=gap<1?'不到1米':'约'+Math.round(gap)+'米';
+    return finished?factionName[winner]+'先冲线，领先'+meters+'！':
+      '提问时'+factionName[lead]+'领先'+meters+'。';
+  }
+  if(action==='campVotes'||action==='campMembers'||action==='campProgress'){
+    const {yi,bu}=g.camps.snapshot();
+    if(action==='campProgress')return g.photo?'应援已结束，下场重新计票。':
+      '提问时一二派还差'+votesLeft(yi.votes)+'票，布布派还差'+votesLeft(bu.votes)+'票加速。';
+    if(!yi.votes && !bu.votes)return g.photo?'本场无人应援。':'两派还没有人应援。';
+    const when=g.photo?'本场':'提问时';
+    if(action==='campMembers')return when+'应援人数，一二派'+yi.members+'人，布布派'+bu.members+'人。';
+    return when+'一二派'+yi.votes+'票，布布派'+bu.votes+'票。';
+  }
+  if(action==='campStatus'){
+    const choice=g.camps.choice(uid),runner=g.ids.get(uid);
+    const support=choice?'你'+(g.photo?'最后':'现在')+'支持的是'+factionName[choice]:
+      g.photo?'你这场没有选派':'你还没选派应援';
+    if(runner)return support+'，小熊跟着'+factionName[runner.camp]+'跑。';
+    if(choice)return support+'，本场没有跟跑小熊。';
+    return g.photo?'你这场没有选派，下场可以重新选。':'你还没选派，发「一二加油」或「布布加油」试试。';
+  }
+  if(action==='campRules')return '可重复投，每满'+CAMP_GOAL+'票加速'+CAMP_SECONDS+'秒，先跑完'+RACE_LAPS+'圈就赢。';
+  if(action==='campBoost')return '加速满'+CAMP_SECONDS+'秒多跑'+CAMP_EXTRA_METERS+'米，保留优势，对手也能加速追。';
+  if(action==='campRunner')return '选派是免费应援，不会生成跟跑小熊。';
+  return g.photo?'合影结束就能重新选派啦。':campHelp;
+}
 const photoEntry='本场已入队的小熊，跑完一起合影。';
-const paceHelp='不用入队，投票时发「慢走」「常速」或「加速」。';
-const paceRules='票数最多的步速生效，平票或无人投票维持原速。';
-const paceDuration='每场开跑'+POLL_AT+'秒后开启步速投票，持续'+POLL_FOR+'秒。';
 function giftAdvice(g,uid,intent){
   const notice=giftUnavailable(g);
   if(notice)return notice;
   const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
-  if(intent==='giftHelp')return giftWindow==='mixed'?'时长不足的动作排到下一场。':giftHelp;
-  if(g.queueForNext(uid,giftForQuestion(intent).gift))return '剩余时间不足，这项动作排到下一场。';
+  if(intent==='giftHelp')return giftWindow==='mixed'?'变大和公主抱时间不够会排到下一场。':giftHelp;
+  const rule=giftForQuestion(intent);
+  const team=teamRules[rule.icon];
+  if(team && !g.lobby && team.seconds>raceRemaining(g))
+    return '「'+rule.gift+'」本场生效，'+(team.rate<0?'对方减速':'本队加速')+'只持续到冲线。';
+  if(g.queueForNext(uid,rule.gift))return '剩余时间不足，这项动作排到下一场。';
 }
 
 function help(g,intent,uid) {
   const room=g.lobby,photo=g.photo;
   const next=reservation(g,uid);
-  const seconds=Math.max(0,Math.ceil(photo?g.photoUntil-g.now:ROUND-g.elapsed));
+  const seconds=Math.max(0,Math.ceil((photo?g.photoUntil-g.now:raceRemaining(g))-1e-8));
   const count=g.players.length,laps=Math.floor(g.distance+1e-8);
   const state={count,round:g.round,seconds,photo,distance:g.distance,weather:g.weather,
     jumps:g.jumpsThisRound,previous:g.previousRace};
@@ -120,34 +181,26 @@ function help(g,intent,uid) {
       if(!photo && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
       return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
         ?'弹幕不能排队，实收的任意礼物排到下一场。'
-        :'关注和弹幕不能入队，任意礼物都可以。');
-    case 'freePlay':return photo?commands(g):'弹幕不能入队，发「跳」或「找找」都能免费玩。';
+        :'应援免费。关注和弹幕不能入队跟跑，任意礼物都可以。');
+    case 'freePlay':return photo?commands(g):'弹幕不能入队，免费发「一二加油」「布布加油」「跳」或「找找」。';
     case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
       if(next)return next+'，先别重复送，请核实赠送记录。';
       return (!g.host.gifts?'礼物互动未开启。':g.ids.has(uid)?'已在本场。':'未查到队员。')+'先别重复送，请核实赠送记录。';
     case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'合影结束自动开始下一场。');
-    case 'duration':return '热身'+WARMUP+'秒，跑操'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
-    case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时距合影还剩'+seconds+'秒。';
+    case 'duration':return '热身'+WARMUP+'秒，常速跑约'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
+    case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时预计还剩'+seconds+'秒。';
     case 'count':return '提问时有'+count+'位观众入队，最多'+LIMIT+'人。';
-    case 'lapCount':return room?starting(room):photo?'本场跑完'+laps+'圈。':'提问时跑到第'+(laps+1)+'圈。';
-    case 'lapDuration':return '步速由弹幕票选，每圈用时会变。';
-    case 'lapTotal':return '按时间结束，跑操'+ROUND/60+'分钟。';
+    case 'lapCount':return room?starting(room):photo?'本场跑完'+laps+'圈。':'提问时前排跑到第'+Math.min(RACE_LAPS,laps+1)+'圈。';
+    case 'lapTotal':return '每圈'+LAP_METERS+'米，先跑完'+RACE_LAPS+'圈的队伍获胜。';
     case 'jumpCount':return room?'起跑后统计跳跃次数。':'提问时已跳'+g.jumpsThisRound+'次。';
     case 'jumpHelp':return photo?commands(g):'发「小熊跳一下」试试吧！';
     case 'like':return '点赞是给小熊加油，不会入队。';
-    case 'leader':return g.leader?'戴领队标记的小熊在排头。':'默认由一二和布布带队。';
-    case 'napHelp':case 'haltHelp':return '开跑后自动前进，步速由弹幕票选。';
+    case 'leader':return g.leader?'戴领队标记的小熊在本派排头。':'默认由一二和布布带队。';
     case 'pacers':return '带星标的是系统陪跑，不占入队名额。';
     case 'repeatHeart':return '已入队再收小心心只打卡，不重复入队。';
     case 'holdYi':return '「天鹅之梦」牵一二，下一位可接棒。';
     case 'holdBu':return '「送你花花」牵布布，下一位可接棒。';
-    case 'previousRace':{
-      const p=g.previousRace;
-      if(!p)return '首场合影后才能回顾哦。';
-      const activity=p.jumps?'，跳了'+p.jumps+'次':'';
-      return '上场有'+p.count+'名队员，跑完'+p.laps+'圈'+activity+'。';
-    }
     case 'reset':return '合影后重新组队，发「我在」查队。';
     default:return localLine(intent,state);
   }
@@ -163,16 +216,13 @@ export function sharedAnswer(g,fact,uid,body){
       break;
     case 'freePlay':
       // The generic gift menu uses the freePlay speech channel too.
+      if(body===campHelp)return true;
       if(body===giftHelp)return giftAdvice(g,uid,'giftHelp')===body;
-      break;
-    case 'lapDuration':
-      if(body===paceHelp)return !g.host.pollClosed;
-      if(body===paceRules||body===paceDuration)return true;
       break;
     case 'photoHelp':
       if(body===photoEntry)return true;
       break;
-    case 'duration':case 'jumpHelp':case 'like':case 'lapTotal':
+    case 'lapDuration':case 'duration':case 'jumpHelp':case 'like':case 'lapTotal':
     case 'pacers':case 'findHelp':break;
     default:return false;
   }
@@ -191,15 +241,17 @@ export function answer(g,cmd,action,intent,notify){
     return {intent:action||intent};
   };
   switch(action){
+    case 'campYi':case 'campBu':return campVote(g,cmd,action,notify);
+    case 'campVotes':case 'campBoost':case 'campMembers':case 'campProgress':case 'campStatus':case 'campLead':case 'campRules':case 'campRunner':
+      return reply(campLine(g,uid,action));
     case 'roundNumber':return reply('现在是第'+g.round+'场，'+(room?'正在集合。':g.photo?'正在合影。':'跑操中。'));
-    case 'paceSlow':case 'paceNormal':case 'paceFast':
-      return reply(g.host.vote(uid,action.slice(4).toLowerCase()),g.host.poll?'vote':'help');
-    case 'paceRules':return reply(paceRules,'help','lapDuration');
-    case 'paceDuration':return reply(paceDuration,'help','lapDuration');
-    case 'paceNow':case 'paceWhen':case 'paceResult':
-      return reply(g.host.paceReply(action==='paceNow'),'help','lapDuration');
-    case 'paceChange':return reply(g.host.pollClosed?g.host.paceReply():'步速投票时，重发「慢走」「常速」或「加速」可改票。','help','lapDuration');
-    case 'paceHelp':return reply(g.host.pollClosed?g.host.paceReply():paceHelp,'help','lapDuration');
+    case 'campHelp':return reply(campLine(g,uid,action),'help','freePlay');
+    case 'giftCamp':return reply('礼物不加应援票，团队效果按送出时的阵营算，换派也不转移。');
+    case 'powerHelp':return reply('鲜花是氮气，墨镜和闪耀星辰是坐骑，三种都能让本队加速。');
+    case 'debuffHelp':return reply('抖音的水枪让对方减速5秒，玫瑰的香蕉皮让对方减速3秒。');
+    case 'attackHelp':return reply('水枪和香蕉皮取较强的，连续减速6秒后，接下来4秒减速减半。');
+    case 'rideHelp':return reply('龙轿和跑车共用全队加速，最多累计120秒，跑道显示最新特效。');
+    case 'boostHelp':return reply('应援、氮气和坐骑加速可以叠加，礼物不加应援票。');
     case 'decline':return reply('本条未更改队伍，暂不支持中途退队。','help');
     case 'locate':return reply(locate(g,uid),'chat');
     case 'callName':return reply('点到你啦，给你挥挥小熊掌！','chat');
@@ -217,12 +269,15 @@ export function answer(g,cmd,action,intent,notify){
       }
       return reply(room?'给小熊递杯水，歇一歇吧！':g.ids.has(uid)?'接住！给你的小熊送杯水。':'给跑道上的小熊送杯水！','chat');
     }
-    case 'lapsLeft':return reply(room?starting(room):g.photo?'本场已结束，正在合影。':
-      '按时间跑，提问时第'+(Math.floor(g.distance+1e-8)+1)+'圈，剩'+Math.ceil(ROUND-g.elapsed)+'秒。','help','lapCount');
+    case 'lapsLeft':{
+      const lap=Math.min(RACE_LAPS,Math.floor(g.distance+1e-8)+1);
+      return reply(room?starting(room):g.photo?'本场已结束，正在合影。':
+        '提问时前排第'+lap+'圈，算上这圈还剩'+(RACE_LAPS-lap+1)+'圈。','help','lapCount');
+    }
     case 'startHelp':return reply(room?starting(room):g.photo?commands(g):'已经开跑啦，发「我在」查队。','help','time');
     case 'venueHelp':return reply('本场是'+venueFor(g.venue).name+'。','help','weather');
-    case 'timeElapsed':return reply(room?starting(room):g.photo?'这场跑了'+ROUND+'秒，正在合影。':
-      '提问时已跑'+Math.floor(g.elapsed)+'秒，还剩'+Math.ceil(ROUND-g.elapsed)+'秒。');
+    case 'timeElapsed':return reply(room?starting(room):g.photo?'这场跑了约'+Math.round(g.elapsed)+'秒，正在合影。':
+      '提问时已跑'+Math.floor(g.elapsed)+'秒，预计还剩'+Math.ceil(raceRemaining(g)-1e-8)+'秒。');
     case 'timeLeft':intent='time';break;
     case 'commands':return reply(commands(g));
     case 'seekHelp':return reply(g.photo?commands(g):'发「找找」，看图标跟着谁，答一二或布布。','help','freePlay');

@@ -45,7 +45,7 @@ test('未开启试听不误报配音失败，合成恢复后清除旧警告',asy
 });
 
 test('候跑语音和画面一致，独占位置可接替，互斥动作不承诺全播',async t=>{
-  for(const [gift,pattern] of [['闪耀星辰',/冲突/],['加油鸭',/接替/]]){
+  for(const [gift,pattern] of [['闪耀星辰',/本队加速/],['玫瑰',/对方减速/],['棒棒糖',/冲突/],['加油鸭',/接替/]]){
     const {narrator,spoken}=desk(t);
     assert.ok(narrator.cue({fact:'join'},{gift,name:'小雨',uid:'runner',count:1}));
     await settle();narrator.tick();await settle();
@@ -56,13 +56,15 @@ test('候跑语音和画面一致，独占位置可接替，互斥动作不承�
 });
 
 test('长特效提前排队不生成字幕、语音或跨场播报',async t=>{
-  const {depart,step,narrator,spoken,calls}=desk(t);
-  depart();step(ROUND-45);
-  assert.equal(narrator.cue({fact:'nextRound'},
-    {gift:'闪耀星辰',count:1,queued:true,name:'小雨',uid:'demo-user'}),false);
+  const {game,depart,step,narrator,spoken,calls}=desk(t);
+  depart();step(ROUND-10);
+  const gift={gift:'棒棒糖',count:1,name:'小雨',uid:'demo-user'};
+  const {queued}=game.dispatch({type:'gift',...gift});
+  assert.equal(queued,true);
+  assert.equal(narrator.cue({fact:'nextRound'},{...gift,queued}),false);
   await settle();narrator.tick();await settle();
   assert.equal(narrator.frame(),null);
-  step(45);step(PHOTO);step(2);await settle();
+  step(10);step(PHOTO);step(2);await settle();
   assert.equal(spoken.length,0);
   assert.equal(calls.length,0);
 });

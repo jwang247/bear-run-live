@@ -1,4 +1,5 @@
 import {STEP_SECONDS} from './game.mjs'
+import {campStyle} from './nametags.mjs'
 
 // 一二 / 布布. Shapes use a 100-unit rig, with (0,0) at the centre of a standing bear.
 const ink = '#462019'
@@ -42,13 +43,13 @@ function oval(c, x, y, rx, ry, color, edge = 0) {
   }
 }
 
-function flag(c, phase) {
+function flag(c, phase, color = '#fa4947') {
   c.save()
   c.translate(38, 17)
   c.rotate(0.21 + 0.055 * Math.sin(phase))
   path(c, 'M0 12 V-58', null, 5.5)
   path(c, 'M0 12 V-58', null, 1.9, '#ffda79')
-  path(c, 'M2 -54 Q16 -55 34 -43 Q16 -42 2 -33 Z', '#fa4947')
+  path(c, 'M2 -54 Q16 -55 34 -43 Q16 -42 2 -33 Z', color)
   oval(c, 0, -58, 3.5, 3.5, '#ffe272', 2)
   oval(c, 13, -43, 3.4, 2.5, ivory)
   oval(c, 10, -47, 1.2, 1.3, ivory)
@@ -57,10 +58,10 @@ function flag(c, phase) {
   c.restore()
 }
 
-function umbrella(c, white, warm) {
+function umbrella(c, white, warm, team) {
   c.save()
   c.translate(3, warm ? -.6 : -4)
-  const color = white ? '#ff7e8a' : '#5ec5f1'
+  const color = team?.bright ?? (white ? '#ff7e8a' : '#5ec5f1')
   path(c, 'M12 -45 L33 26 Q35 35 28 32', null, 4)
   path(c, 'M12 -45 L33 26 Q35 35 28 32', null, 1.7, ivory)
   path(c, 'M0 -51 L0 -62', null, 4)
@@ -240,13 +241,13 @@ function body(c, a) {
     c.restore()
   }
   if (snow) {
-    path(c,'M-10 15 L-17 30 L-9 33 L-3 20',berry,1.8)
-    path(c,'M-23 12 Q1 17 21 11 L23 18 Q10 24 -23 20 Z',berry,1.8)
+    path(c,'M-10 15 L-17 30 L-9 33 L-3 20',a.team?.rim ?? berry,1.8)
+    path(c,'M-23 12 Q1 17 21 11 L23 18 Q10 24 -23 20 Z',a.team?.rim ?? berry,1.8)
     oval(c,4,28,1.8,1.8,ink)
     oval(c,4,35,1.8,1.8,ink)
   }
   if (a.back) oval(c,0,30,7,6,model.edge)
-  if (leader) flag(c,a.phase)
+  if (leader) flag(c,a.phase,a.team?.rim)
   if (resting || a.warm) return
   const left=a.hop ? .7+1.52*a.hop.arc : a.flight ? 1.65+wave*.24 : paired ? 1.57 : dance ? 1.42+wave*.74 : photo ? 1.88+wave*.26 : nap ? -.4
     : fall ? 2.13 : coach ? 1.24+wave*.1 : .53-step*.91
@@ -326,7 +327,7 @@ function head(c,a) {
     c.translate(0,-12)
   }
   c.rotate(photo ? wave*.065 : dance ? wave*.17 : coach && !a.warm ? wave*.026 : fall ? -.27 : step*.036)
-  if (rain) umbrella(c,white,a.warm)
+  if (rain) umbrella(c,white,a.warm,a.team)
   if (costume) {
     path(c,'M-39 -18 L-53 -22 L-42 -32 L-47 -42 L-29 -43 L-31 -56 L-13 -51 L-6 -63 L7 -51 L22 -55 L28 -41 Z','#ffbd53')
     path(c,'M-10 18 C-61 17 -52 -58 0 -54 C54 -56 58 19 15 18',hood,2.7)
@@ -350,9 +351,17 @@ function head(c,a) {
     oval(c,-12,-51,2.5,2.5,ink)
     oval(c,12,-51,2.5,2.5,ink)
   } else if (snow) {
-    path(c,'M-36 -31 Q-31 -56 2 -53 Q33 -54 37 -28 Q6 -42 -36 -31 Z',berry)
+    path(c,'M-36 -31 Q-31 -56 2 -53 Q33 -54 37 -28 Q6 -42 -36 -31 Z',a.team?.rim ?? berry)
     path(c,'M-38 -34 Q-8 -46 36 -33 L39 -23 Q0 -33 -39 -24 Z',ivory)
     oval(c,-7,-56,7,7,ivory,2.2)
+  } else if(a.team && !rain) {
+    // Keep the band above the eyebrows. The knot follows the head, not the
+    // camera, so the viewer keeps their own colours during a lane change.
+    const {rim,ink:seam}=a.team
+    path(c,'M-31 -28 Q-43 -33 -51 -24 L-44 -24 L-46 -19 Q-39 -25 -29 -23 Z',rim,1.8,seam)
+    path(c,'M-33 -31 Q-2 -41 33 -31 L37 -22 Q0 -30 -37 -22 Z',rim,1.6,seam)
+    path(c,'M-33 -27 Q0 -35 33 -27',null,1.8,ivory)
+    oval(c,-34,-26,4.4,4.5,rim,1.3)
   }
   if (!a.flight) face(c,a)
   else if (!a.back) {
@@ -381,7 +390,8 @@ export function teamPainter() {
     const warming=opts.warmup && opts.pose==='stand'
     if ((!warming && opts.pose!=='run') || opts.leader || size>36 || !Number.isFinite(opts.strideTime))
       return drawBear(ctx,x,y,size,opts)
-    const key=Number(!!opts.white)+2*Number(!!opts.paired)+4*Number(blinking(opts.time,opts.white))+(warming?8:0)
+    const uniform=opts.camp==='yi'?32:opts.camp==='bu'?64:0
+    const key=uniform+Number(!!opts.white)+2*Number(!!opts.paired)+4*Number(blinking(opts.time,opts.white))+(warming?8:0)+(opts.boosted?16:0)
     let slot=tiles.get(key)
     if (!slot) {
       const tile=document.createElement('canvas')
@@ -436,8 +446,9 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   const acting = warm ?? opts.acting
   const turn = acting?.gazeX ?? (chase ? 4 : moving ? 2.9 : 0)
   const whistle = Math.cos(time * 3.7) > .03 && (!warm || warm.stretch < .3 && Math.abs(warm.side)<.2)
-  const coat = costume ? hood : snow ? (white ? '#fd818a' : '#71baf2') : skin
-  const a = {model, line, small, turn, whistle, time, phase, step, wave, bounce, acting, warm, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
+  const team = campStyle[opts.camp]
+  const coat = costume ? hood : snow ? (team?.bright ?? (white ? '#fd818a' : '#71baf2')) : skin
+  const a = {model, team, line, small, turn, whistle, time, phase, step, wave, bounce, acting, warm, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
     costume, paired: paired && moving, leader: leader && !nap && !fall,
     rain, snow, behind: moving && !paired && !rain && !leader,
     coach, photo, chase, stand, dance, fall, nap, flight, yaw, back:flight && Math.cos(yaw)<0}

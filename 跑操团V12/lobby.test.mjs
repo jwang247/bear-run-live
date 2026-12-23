@@ -134,7 +134,7 @@ test('No simulation on the live desk or streaming on the preview. Exercise both 
         assert.equal(stage.interactions.game.players.length,1);
       }else{
         stage.interactions.heartbeatUpdate({connected:true});
-        for(const k of ['signup','hello','heart','jump','call','start','photo','like','total','sameQuestion'])assert.equal((await cmd(k)).status,409);
+        for(const k of ['signup','hello','heart','jump','call','start','photo','like','total','sameQuestion','campPair'])assert.equal((await cmd(k)).status,409);
         assert.equal(stage.interactions.game.players.length,0);
       }
       for(const url of ['/','/host-display.mjs','/venues.mjs','/paint.mjs','/sound.mjs','/gifts/heart.svg']){

@@ -148,14 +148,14 @@ function emperor(c, white, t) {
   for (const sign of [-1, 1]) {
     oval(c, sign * 51, 28, 10.5, 2.7, '#5b231a40');
     oval(c, sign * 34, 45, 12, 2.8, '#5b231a40');
-    porter(c, sign * 51, 15, 24, sign > 0, t, sign < 0 ? STEP_SECONDS : 0);
+    porter(c, sign * 51, 15, 24, white, t, sign < 0 ? STEP_SECONDS : 0);
   }
   c.save();
   c.translate(0, lift);
   box(c, -62, 17, 124, 4.6, 2.3, '#c33b16', ink, 1.5);
   shape(c, 'M-60 18 H60', null, '#ffbc45', 1.2);
   for (const sign of [-1, 1]) {
-    paw(c, sign * 46, 19.6, sign > 0, 2.2);
+    paw(c, sign * 46, 19.6, white, 2.2);
     jewel(c, 60 * sign, 19.3, 3.2, gold);
   }
   // Lacquered box, canopy and raised silk curtains.
@@ -192,20 +192,25 @@ function emperor(c, white, t) {
   glint(c, -43, -23, 5.3, t);
   glint(c, 43, -36, 5.2, t + .5);
   c.restore();
-  for (const sign of [-1,1]) porter(c, sign * 34, 31, 27, sign < 0, t, sign > 0 ? STEP_SECONDS : 0);
+  for (const sign of [-1,1]) porter(c, sign * 34, 31, 27, white, t, sign > 0 ? STEP_SECONDS : 0);
   c.save();
   c.translate(0, lift);
   box(c, -46, 34, 92, 4.5, 2.2, '#bc371b', ink, 1.6);
   shape(c, 'M-44 35 H44', null, gold, 1.3);
   for (const sign of [-1, 1]) {
     jewel(c, sign * 45, 36.3, 3.1, gold);
-    paw(c, sign * 29, 36.8, sign < 0, 2.4);
-    paw(c, sign * 39, 36.8, sign < 0, 2.4);
+    paw(c, sign * 29, 36.8, white, 2.4);
+    paw(c, sign * 39, 36.8, white, 2.4);
   }
   c.restore();
 }
 
-// Logical extents, including ground shadows: emperor 130×100, tycoon 126×78.
+// Half-extents of the complete animated artwork, including porters and shadows.
+export const rideExtents = {
+  emperor: {half:65, h:50},
+  tycoon: {half:63, h:39},
+};
+
 export function drawRide(c, kind, x, y, dir, white, t, scale = 1) {
   if (kind !== 'emperor' && kind !== 'tycoon') return;
   c.save();

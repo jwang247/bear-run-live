@@ -1,7 +1,8 @@
-import {HostSession,POLL_AT,POLL_FOR} from './host.mjs';
+import {HostSession} from './host.mjs';
 import {TrackActivity} from './track-activity.mjs';
 import {CoachEvents} from './coach-events.mjs';
-import {Game,WARMUP,ROUND,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
+import {CampRace} from './camp-race.mjs';
+import {Game,WARMUP,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
 export {WARMUP};
@@ -17,6 +18,7 @@ export class LobbyGame extends Game {
     this.hosted=true;
     this.trackOnly=true;
     this.host=new HostSession(this);
+    this.camps=new CampRace(this);
     this.coach=new CoachEvents(this);
     this.activities=new TrackActivity();
     this.random=random;
@@ -41,11 +43,14 @@ export class LobbyGame extends Game {
   updateSky(){
     this.weather=venueFor(this.venue).sky;
   }
+  add(uid,name){
+    return super.add(uid,name,this.camps.laneFor(uid));
+  }
   event(value){
     if(value!=='photo')return {ok:false,reason:'disabled'};
     const result=super.event(value);
     if(result.ok){
-      Object.assign(this.album,{venue:this.venue,trackShape:this.trackShape});
+      Object.assign(this.album,{venue:this.venue,trackShape:this.trackShape,camps:this.camps.finish()});
       this.host.resetDisplay();
     }
     return result;
@@ -72,45 +77,29 @@ export class LobbyGame extends Game {
     return {ok:true,message:'起跑线热身跳'};
   }
   newRound(){
-    this.host.next();
+    this.host.resetDisplay();
+    // Replay deferred gifts before dropping the old selections. They retain
+    // their chosen lane but never cast a vote on behalf of the viewer.
     super.newRound();
+    this.camps=new CampRace(this);
     this.prepareTrack();
   }
   tick(seconds){
     if(this.paused||!this.host.ready||!Number.isFinite(seconds)||seconds<=0)return;
     const r=this.lobby;
     // Never spend a late frame on newly unlocked effects or a fresh warm-up.
-    const limit=r?r.remaining:this.photo?this.photoUntil-this.now:ROUND-this.elapsed+PHOTO;
+    const limit=r?r.remaining:this.photo?this.photoUntil-this.now:this.remaining+PHOTO;
     const dt=Math.min(seconds,limit);
-    if(!r){
-      // Split at the vote boundaries so a late frame applies the winning speed
-      // only to the distance actually covered after the vote.
-      let remaining=dt;
-      const step=part=>{
-        this.host.tick(part);
-        this.coach.tick(part);
-        super.tick(part);
-        remaining-=part;
-      };
-      for(const mark of [POLL_AT,POLL_AT+POLL_FOR]){
-        const until=mark-this.elapsed;
-        if(this.photo||until<=1e-8||until>remaining+1e-8)continue;
-        step(Math.min(until,remaining));
-        if(mark===POLL_AT)this.host.startVote();
-        else this.host.finishVote();
-      }
-      if(remaining>0)step(remaining);
-      return;
-    }
     this.host.tick(dt);
     this.coach.tick(dt);
+    if(!r){super.tick(dt);return;}
     r.time+=dt;
     r.remaining=Math.max(0,WARMUP-r.time);
     if(r.remaining<=1e-8){this.#start();return;}
     if(r.hop && r.time>=r.hop.at+JUMP_SECONDS)r.hop=null;
   }
   snapshot(){
-    return {...super.snapshot(),...this.roomInfo(),hosted:true,host:this.host.snapshot(),coach:this.coach.snapshot(),
+    return {...super.snapshot(),...this.roomInfo(),camps:this.camps.snapshot(),hosted:true,host:this.host.snapshot(),coach:this.coach.snapshot(),
       activity:this.activities.view(this),coachDrinkUntil:this.coachDrinkUntil,companionSeed:this.companionSeed,
       lobby:this.lobby?{...this.lobby}:null};
   }

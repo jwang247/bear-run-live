@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {LAP,LIMIT} from './gameplay/game.mjs';
-import {runningOrder} from './gameplay/field.mjs';
+import {LAP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS,LAP_METERS} from './gameplay/game.mjs';
+import {runningOrder,track} from './gameplay/field.mjs';
 import {teamCamera,teamFrame,visibleTeamArea} from './gameplay/team-camera.mjs';
-import {drawTeam,teamScene} from './gameplay/paint.mjs';
+import {drawTeam,teamScene,raceFrame} from './gameplay/paint.mjs';
 
 function game(trackShape,n,gifts=[]){
   const g=new LobbyGame({preview:true,random:()=>0,runningOrder});
@@ -18,6 +18,11 @@ function game(trackShape,n,gifts=[]){
 }
 const snapshot=g=>({...g.snapshot(),source:{connected:true,preview:true}});
 
+function setLead(s,meters){
+  s.camps.yi.meters=Math.max(0,meters);
+  s.camps.bu.meters=Math.max(0,-meters);
+}
+
 function allInFrame(group,camera){
   const {left,right,top,bottom}=visibleTeamArea(camera);
   for(const a of group){
@@ -27,10 +32,185 @@ function allInFrame(group,camera){
   }
 }
 
+test('一二派与布布派的领跑、星标跟跑和观众在同一帧平滑交换前后',()=>{
+  const g=game('oval',2),slots=new Map();
+  g.tick(5);
+  for(const side of ['yi','bu']){
+    for(let i=0;i<CAMP_GOAL;i++)g.camps.pick('支持者',side);
+    for(let i=0;i<360;i++){
+      g.tick(1/45);
+      const s=snapshot(g),{group}=teamScene(s,s.now,s.front,slots);
+      const row=id=>group.find(a=>a.p.id===id).p.row;
+      const delta=(s.camps.yi.meters-s.camps.bu.meters)*20/LAP_METERS;
+      for(const [yi,bu] of [[-1,-2],[-3,-4],[1,2]]){
+        assert.ok(Math.abs(row(bu)-row(yi)-delta)<1e-7);
+      }
+      // The same lag applies to the whole file, without smoothing it twice.
+      for(const a of group){
+        const point=track(s.front,a.p.row,a.p.lane);
+        assert.ok(Math.hypot(a.x-point.x,a.y-point.y)<1e-6);
+      }
+    }
+    assert.equal(g.snapshot().camps.lead,side==='yi'?'yi':null);
+    g.tick(4);
+  }
+});
+
+test('两派并排时分居内外道，冲刺后同一条弯道上的领跑熊明显拉开',()=>{
+  for(const shape of ['oval','square']){
+    const g=game(shape,0),s=snapshot(g);
+    const captains=direction=>{
+      setLead(s,direction*2*CAMP_EXTRA_METERS);
+      return runningOrder(s).team.filter(p=>p.pacer);
+    };
+    const [yi,bu]=captains(0);
+    assert.equal(yi.row,bu.row);
+    assert.ok(yi.lane===.25 && bu.lane===1.75);
+    for(const direction of [-1,1]){
+      const [left,right]=captains(direction);
+      assert.ok((right.row-left.row)*direction>=1.6);
+      for(let i=0;i<96;i++){
+        const distance=([a,b])=>{
+          const x=track(i/96,a.row,a.lane,shape),y=track(i/96,b.row,b.lane,shape);
+          return Math.hypot(x.x-y.x,x.y-y.y);
+        };
+        assert.ok(distance([left,right])>distance([yi,bu])+30);
+      }
+    }
+  }
+});
+
+test('10 Hz 快照之间补齐阵营位移，应援反超时落后队伍也不会倒退',()=>{
+  const g=game('oval',2),slots=new Map();
+  for(let i=0;i<CAMP_GOAL;i++)g.camps.pick('v','yi');
+  g.tick(CAMP_SECONDS);
+  assert.equal(g.snapshot().camps.gap,16);
+  for(let i=0;i<2*CAMP_GOAL;i++)g.camps.pick('v','bu');
+  const previous=new Map();
+  for(let packet=0;packet<165;packet++){
+    const s=snapshot(g);
+    for(let i=0;i<6;i++){
+      const frame=raceFrame(s,s.now+i/60),{front}=frame;
+      const {order}=teamScene(frame,frame.now,front,slots);
+      for(const p of order.team){
+        const position=front-p.row/20;
+        if(previous.has(p.id)){
+          const step=(position-previous.get(p.id)+1)%1;
+          assert.ok(step>0 && step<.001,step);
+        }
+        previous.set(p.id,position);
+      }
+    }
+    g.tick(.1);
+  }
+  assert.equal(g.snapshot().camps.lead,'bu');
+  assert.equal(g.snapshot().camps.gap,16);
+});
+
+test('任一派冲线时队长准确压线，有领队或被套圈也按各自赛程定位',()=>{
+  for(const shape of ['oval','square'])for(const key of ['yi','bu']){
+    const g=game(shape,1,['加油鸭']);
+    for(let i=0;i<26*CAMP_GOAL;i++)g.camps.pick('x',key);
+    g.tick(g.remaining-.04);
+    const s=snapshot(g),frame=raceFrame(s,s.now+.1);
+    assert.equal(frame.camps.winner,key);
+    assert.equal(frame.camps.gap,416);
+    const {group}=teamScene(frame,frame.now,frame.front,new Map());
+    for(const a of group.filter(a=>a.p.pacer)){
+      const lane=a.p.lane,meters=frame.camps[a.p.camp].meters;
+      const point=track(meters/LAP_METERS,0,lane,shape);
+      assert.ok(Math.hypot(a.x-point.x,a.y-point.y)<1e-6);
+      if(a.p.camp===key)assert.ok(Math.abs(a.x-270)<1e-6);
+    }
+    g.tick(.1);
+    assert.equal(frame.camps.winner,g.album.camps.winner);
+    assert.equal(frame.camps.gap,g.album.camps.gap);
+  }
+});
+
+test('两派同时加速时并排提频，只有领跑熊带拖尾，结束后恢复普通步频',()=>{
+  const g=game('square',2),slots=new Map();
+  g.tick(5);
+  for(const side of ['yi','bu'])for(let i=0;i<CAMP_GOAL;i++)g.camps.pick('支持者',side);
+  const scene=()=>{
+    const s=snapshot(g);
+    return teamScene(s,s.now,s.front,slots).group;
+  };
+  g.tick(1);
+  const active=scene();
+  const captains=active.filter(a=>a.boostAngle!=null);
+  assert.deepEqual(captains.map(a=>a.p.id),[-1,-2]);
+  assert.equal(captains[0].p.row,captains[1].p.row);
+  for(const a of active.filter(a=>a.p.camp))assert.ok(Number.isFinite(a.strideTime));
+  g.tick(CAMP_SECONDS);
+  assert.ok(scene().every(a=>a.strideTime==null&&a.boostAngle==null));
+});
+
+test('牵手换到对应队长的跑道和熊形，加油鸭在自己阵营最前且不移动冲线位置',()=>{
+  const g=game('square',3,['送你花花','天鹅之梦','加油鸭']);
+  for(const offset of [-1,0,1]){
+    const s=snapshot(g);
+    setLead(s,offset*CAMP_EXTRA_METERS);
+    const {team}=runningOrder(s),get=id=>team.find(p=>p.id===id);
+    for(const [captain,mate] of [[-1,2],[-2,1]]){
+      assert.equal(get(captain).mate,mate);
+      assert.equal(get(captain).row,get(mate).row);
+      assert.equal(get(captain).camp,get(mate).camp);
+      assert.equal(get(captain).white,get(mate).white);
+      if(get(captain).camp===get(3).camp)assert.ok(get(captain).row>get(3).row);
+    }
+    assert.equal(Math.sign(get(-2).row-get(-1).row),offset);
+  }
+});
+
+test('两派人数悬殊或满员时领取独立位置，弯道上不挤出画面',()=>{
+  for(const shape of ['oval','square']){
+    const g=game(shape,LIMIT);
+    g.tick(8);
+    const s=snapshot(g);
+    for(const yi of [0,1,18,25,49,LIMIT])for(const offset of [-1,0,1]){
+      s.players=s.players.map((p,i)=>({...p,camp:i<yi?'yi':'bu'}));
+      setLead(s,offset*CAMP_EXTRA_METERS);
+      for(const front of [0,.08,.215,.53,.62,.95]){
+        const {group}=teamScene(s,s.now,front,new Map());
+        assert.equal(group.length,LIMIT+6);
+        allInFrame(group,teamCamera(group));
+        for(let i=1;i<group.length;i++)for(let j=0;j<i;j++){
+          const a=group[i],b=group[j];
+          assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>31);
+        }
+      }
+    }
+  }
+});
+
+test('满员单派冲刺时同道队员避开陪跑，队尾不追上加油鸭领队',()=>{
+  for(const shape of ['oval','square'])for(const rides of [[],['墨镜','闪耀星辰']]){
+    const g=game(shape,LIMIT,['加油鸭',...rides]);
+    g.tick(6);
+    const s=snapshot(g);
+    assert.equal(s.leader,1);
+    for(const side of ['yi','bu'])for(const offset of [-1,-.5,0,.5,1]){
+      for(const p of s.players)p.camp=side;
+      for(let sample=0;sample<48;sample++){
+        setLead(s,offset*CAMP_EXTRA_METERS);
+        const {team}=runningOrder(s,sample/48);
+        assert.equal(team.length,LIMIT+6);
+        assert.ok(team.every(p=>p.camp==='yi'?p.lane<1:p.lane>1));
+        const points=team.map(p=>track(sample/48,p.row,p.lane,shape));
+        for(let i=1;i<points.length;i++)for(let j=0;j<i;j++){
+          const dx=points[i].x-points[j].x,dy=points[i].y-points[j].y;
+          assert.ok(dx*dx+dy*dy>31*31);
+        }
+      }
+    }
+  }
+});
+
 for(const shape of ['oval','square']){
-  test(shape+' · 队首过线时队尾仍在画面中，人数增加时平滑拉远',()=>{
+  test(shape+' · 队首过线时队尾不裁切，双列缩短队伍后镜头随动拉近',()=>{
     const zoom=[];
-    for(const n of [0,5,11,LIMIT]){
+    for(const n of [0,5,8,10,18,LIMIT]){
       const g=game(shape,n);
       g.tick(8);
       const s=snapshot(g),slots=new Map();
@@ -39,7 +219,7 @@ for(const shape of ['oval','square']){
       for(let i=0;i<frames+1;i++){
         const front=(s.front+i/frames)%1;
         const {group}=teamScene(s,s.now+i/45,front,slots);
-        assert.equal(group.length,n+7);
+        assert.equal(group.length,n+6);
         const next=teamCamera(group,camera,1/45);
         allInFrame(group,next);
         if(camera){
@@ -51,10 +231,14 @@ for(const shape of ['oval','square']){
       }
       zoom.push(sum/(frames+1));
     }
-    assert.ok(zoom[0]>1 && zoom.every((z,i)=>!i||z<zoom[i-1]));
+    const [empty,five,eight,ten,eighteen,full]=zoom;
+    assert.ok(empty>1 && empty>five && five>eight);
+    // Four viewers per team occupy six single-file slots including escorts.
+    // The fifth viewer opens a second file, so both teams fit at a closer zoom.
+    assert.ok(ten>eight && ten>eighteen && eighteen>full);
   });
 
-  test(shape+' · 牵手、龙轿、跑车、起飞、变大及水枪按实际动作取景',()=>{
+  test(shape+' · 牵手、龙轿、跑车、氮气、变大及水枪按实际动作取景',()=>{
     const g=game(shape,9,['天鹅之梦','送你花花','墨镜','闪耀星辰','鲜花','棒棒糖','抖音','爱你呦']);
     const slots=new Map();
     let camera;
@@ -92,7 +276,7 @@ test('全员长昵称沿弯道和直道移动，名牌不进入提示区、礼�
       }
     },{get:(o,k)=>o[k]??(()=>{})});
     drawTeam(c,s,s.now,scene,()=>{},camera);
-    assert.equal(count,LIMIT+7);
+    assert.equal(count,LIMIT+6);
     assert.equal(stack.length,0);
   }
 });

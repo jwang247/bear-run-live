@@ -40,7 +40,15 @@ test('主持人按热身、起跑、跑操、冲刺接话，不跨场补播',t=>
   assert.equal(n.info().presenterCues,7);
   assert.equal(n.info().used,0);
 });
-test('关闭闲聊、投票、核对礼物、剩余时长不足、解说繁忙时均让出话筒',t=>{
+test('应援带来提前冲线时，主持人按实时剩余时间安排冲刺语音',t=>{
+  const {game,step}=scene(t);
+  for(let i=0;i<50;i++)game.camps.pick('tea','yi');
+  step(WARMUP);
+  assert.ok(Math.abs(game.remaining-(ROUND-6))<1e-8);
+  assert.equal(step(game.remaining-12)?.text,bank.finish[0].text);
+});
+
+test('关闭闲聊、活动、核对礼物、剩余时长不足、解说繁忙时均让出话筒',t=>{
   const {game:g,a,n,step}=scene(t);
   a.enabled=false;
   assert.equal(step(2),null);
@@ -52,9 +60,9 @@ test('关闭闲聊、投票、核对礼物、剩余时长不足、解说繁忙�
   g.host.notices.unclear=1;
   n.guide();assert.equal(n.frame(),null);
   g.host.notices.unclear=0;
-  g.host.poll={byViewer:new Map()};
+  a.pick();
   n.guide();assert.equal(n.frame(),null);
-  g.host.poll=null;
+  a.active=null;
   n.group={};
   n.guide();assert.equal(n.current,null);
   n.group=null;

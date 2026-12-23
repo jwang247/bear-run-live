@@ -1,7 +1,7 @@
 // Shared caption pagination and labels. The track HUD handles warm-up and race.
 const palettes = {
-  '一二': { ink: '#932c4a', tint: '#ffe1e8', rim: '#ce5465' },
-  '布布': { ink: '#7a3d17', tint: '#ffedb6', rim: '#b5652c' },
+  '一二': { ink: '#871339', tint: '#ffe1eb', rim: '#e52b62' },
+  '布布': { ink: '#074780', tint: '#dbf3ff', rim: '#0875c9' },
 };
 const font = ' "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
 const clamp = n => Math.max(0, Math.min(1, n));
@@ -36,6 +36,7 @@ export function captionParts(text) {
 }
 
 export function captionLabel(caption) {
+  if (caption.presenter && caption.speaker === '主持人') return 'AI';
   if (caption.duet) return '';
   if (caption.kind === 'ai') return 'AI';
   if (caption.kind === 'local') return caption.thanks ? '致谢' : caption.welcome ? '欢迎' : '问答';

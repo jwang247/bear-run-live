@@ -5,7 +5,7 @@ import {createInteractions} from './events.mjs';
 import {WARMUP} from './lobby.mjs';
 import {parseRow} from './panel-events.mjs';
 import {createStage} from './stage-feed.mjs';
-import {ROUND,PHOTO,LAP,JUMP_SECONDS,gifts} from './gameplay/game.mjs';
+import {ROUND,PHOTO,LAP,RACE_LAPS,JUMP_SECONDS,gifts} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
 // Literal fixtures exercise the actual viewer vocabulary, independently of the UI.
@@ -67,7 +67,7 @@ test('首次四等分，之后排除上次场地并三等分，边界只取一�
   }
 });
 
-test('天气随场地，旧天气词不会切换、累计票数或干扰步速票，合影与下轮均无天气战报',()=>{
+test('天气随场地，旧天气词不会切换、累计票数或干扰应援，合影与下轮均无天气战报',()=>{
   const {g,api,chat}=boot();
   const sky=venueFor(g.venue).sky;
   assert.equal(chat('甲','下雪').intent,'weather');
@@ -76,18 +76,18 @@ test('天气随场地，旧天气词不会切换、累计票数或干扰步速�
   g.tick(g.lobby.remaining);
   assert.equal(g.dispatch({type:'weather',value:'rain'}).ok,false);
   g.tick(60);
-  chat('甲','慢走');
+  chat('甲','一二加油');
   for(const word of ['下雨','下雪','晴天']){
     for(const who of ['甲','乙','丙'])assert.equal(chat(who,word).intent,'weather');
     assert.equal(g.weather,sky);
-    assert.deepEqual(g.snapshot().host.poll,{slow:1,normal:0,fast:0});
+    assert.equal(g.camps.snapshot().yi.votes,1);
   }
   assert.doesNotMatch(JSON.stringify(g.host.recent),/三人|三票|已切换|天气票/);
   api.heartbeatUpdate({connected:false});
   api.heartbeatUpdate({connected:true});
   assert.equal(g.weather,sky);
   g.tick(ROUND-60);
-  assert.equal(g.host.pace,'slow');
+  assert.equal(g.phase,'photo');
   assert.equal(g.album.weather,sky);
   assert.equal(g.album.weatherPicks,undefined);
   assert.equal(chat('甲','下雨').intent,'weather');
@@ -108,12 +108,12 @@ const effects={
   大啤酒:({p,white})=>assert.equal(p.white,!white),
   棒棒糖:({g,p})=>assert.equal(p.giant-g.now,12),
   玫瑰:({g,find})=>{
-    assert.equal(find('peel').until-g.now,4);
+    assert.equal(find('peel').until-g.now,3);
     assert.ok(g.effects.some(e=>e.kind==='trip'&&e.id===g.players[0].id));
     g.tick(.5);
     assert.equal(g.players[0].stats.falls,1);
   },
-  鲜花:({g,p})=>assert.equal(p.flightUntil-g.now,6),
+  鲜花:({g,p})=>assert.equal(p.nitroUntil-g.now,6),
   加油鸭:({g,p})=>assert.equal(g.leader,p.id),
   爱你呦:({g,find})=>{
     const hug=find('hug');
@@ -137,8 +137,9 @@ test('礼物清单与十二种效果断言逐个对应',()=>{
 });
 for(const [label,check] of Object.entries(effects)){
   test('礼物面板 → 起跑线保留效果 → 开跑生效 · '+label,()=>{
-    const {g,api,gift}=boot();
+    const {g,api,gift,chat}=boot();
     if(['玫瑰','爱你呦'].includes(label))gift('同伴','小心心');
+    if(label==='爱你呦')chat('甜筒','一二加油');
     if(label==='大啤酒')gift('甜筒','小心心');
     const white=g.players.find(p=>p.name==='甜筒')?.white;
     const message={id:'test-gift'};
@@ -155,7 +156,7 @@ for(const [label,check] of Object.entries(effects)){
   });
 }
 
-test('关闭旧自动突发，弹幕“加速”只在投票时计票，结算后才提速',()=>{
+test('关闭旧自动突发，单发“加速”全程不会改变任何一方速度',()=>{
   const {g,chat,gift}=boot();
   gift('测试队员','小心心');
   g.tick(g.lobby.remaining);
@@ -164,14 +165,17 @@ test('关闭旧自动突发，弹幕“加速”只在投票时计票，结算�
   for(const value of ['sleep','freeze','speed','boost']){
     assert.equal(g.dispatch({type:'event',value}).ok,false);
   }
-  for(let sec=1;sec<ROUND;sec++){
+  for(let sec=1;sec<=ROUND;sec++){
     if(sec%10===1)chat('测试队员','加速');
     g.tick(1);
     assert.equal(g.snapshot().auto,false);
     assert.deepEqual(g.effects,[]);
-    const distance=(sec+Math.max(0,sec-75)*.24)/LAP;
-    assert.ok(Math.abs(g.distance-distance)<1e-8);
+    const distance=sec/LAP;
+    assert.ok(Math.abs(g.distance-Math.min(distance,RACE_LAPS))<1e-8);
+    if(g.photo)break;
   }
+  assert.equal(g.phase,'photo');
+  assert.ok(Math.abs(g.elapsed-ROUND)<1e-8);
 });
 
 test('起跑线和跑道同时只跳一次，忙时弹幕不会排队或重新播放',()=>{

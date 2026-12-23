@@ -223,8 +223,6 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           continue;
         }
         const fingerprint=hash(JSON.stringify([action.type,action.name,action.gift||action.text]));
-        const nth=occurrences.get(fingerprint)||0;
-        occurrences.set(fingerprint,nth+1);
         const ref=refOf(row);
         // Same-second row ordinals shift as comments scroll. Never turn an old
         // chat command into a fresh event just because a preceding row vanished.
@@ -234,9 +232,17 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         // Never infer a timestamp from our scan time or from a gift.
         const visible=stableChat&&row.structured===true&&row.parts.length>=3&&
           /^(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d$/u.test(clean(row.parts[0]));
-        const rowKey=stableChat && typeof row.key==='string'
+        let rowKey=stableChat && typeof row.key==='string'
           ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1')
           : visible?'time:'+clean(row.parts[0]):row.key;
+        // Multiple cheers can arrive in one second. Count only identical
+        // visible cheers in that second, not unrelated rows above them.
+        const timedCheer=stableChat && /^time:\d{1,2}:\d{2}:\d{2}$/u.test(rowKey) &&
+          ['campYi','campBu'].includes(hostedCommand(action.text)?.action);
+        const bucket=timedCheer?rowKey+'|'+fingerprint:fingerprint;
+        const nth=occurrences.get(bucket)||0;
+        occurrences.set(bucket,nth+1);
+        if(timedCheer)rowKey+=':'+nth;
         const key=hash([row.area,ref ? 'node:'+ref : rowKey||('similar-'+nth),fingerprint].join('|'));
         const item={key,ref,action,fingerprint,fallback:!ref&&!row.key,stamp:row.key};
         items.push(item);

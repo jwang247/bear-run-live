@@ -6,12 +6,13 @@ import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
-import {flowerFlight,windColumn} from './spiral.mjs';
 import {playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {drawBear,teamPainter} from './bears.mjs';
-import {drawBadges,drawName,fitName} from './nametags.mjs';
-import {WARMUP,LAP,JUMP_SECONDS,PACER_ROW} from './game.mjs';
+import {drawRaceLanes,drawNitro,drawPeels} from './race-effects.mjs';
+import {sprintRibbon,teamDisc,captainBadge} from './camp-effects.mjs';
+import {campStyle,drawBadges,drawName,fitName} from './nametags.mjs';
+import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules} from './game.mjs';
 import {trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const forest='#193f2b';
@@ -34,13 +35,6 @@ export function clockInBeijing(ms=Date.now()){
 }
 export function liveNotice(c,s,ms=Date.now()) {
   hostMast(c,s,clockInBeijing(ms));
-}
-
-function paw(c,x,y,size,color) {
-  c.save(); c.translate(x,y); c.scale(size,size);
-  oval(c,0,.15,.38,.27,color);
-  for(const i of [-1.5,-.5,.5,1.5]) oval(c,i*.268,-.19+Math.abs(i)*.13-.18,.11,.156,color,i*.25);
-  c.restore();
 }
 
 // The clue belongs to a moving pacer, not the fixed prompt above the track.
@@ -137,21 +131,27 @@ function flash(c,x,y,t) {
 // Keep existing runners moving on the bend as new viewers join or trade places.
 function formation(slots,p,t) {
   const prev=slots.get(p.id);
-  if (!prev || t<prev.since) {
-    const item={lane:p.lane,row:p.row,fromLane:p.lane,fromRow:p.row,since:t};
-    slots.set(p.id,item);
-    return item;
+  const lane=p.lane,row=p.baseRow??p.row,bend=p.bend??0;
+  // A change of allegiance swaps sprite and lane in the same frame.
+  if (!prev || t<prev.since || prev.camp!==p.camp) {
+    slots.set(p.id,{camp:p.camp,lane,row,fromLane:lane,fromRow:row,bend,since:t});
+    return p;
   }
   const u=ease((t-prev.since)/.56);
-  const current={lane:mix(prev.fromLane,prev.lane,u),row:mix(prev.fromRow,prev.row,u)};
-  if (p.lane!==prev.lane || p.row!==prev.row) {
-    slots.set(p.id,{lane:p.lane,row:p.row,fromLane:current.lane,fromRow:current.row,since:t});
-  }
-  return current;
+  const fromLane=mix(prev.fromLane,prev.lane,u),fromRow=mix(prev.fromRow,prev.row,u);
+  // Blend the change in curvature when the pack opens or closes a file.
+  // While the roster stays put, follow the live bend without delaying it.
+  const moving=lane!==prev.lane || row!==prev.row;
+  const targetBend=moving?prev.bend:bend;
+  const fromBend=mix(prev.fromBend??targetBend,targetBend,u);
+  if (moving) {
+    slots.set(p.id,{camp:p.camp,lane,row,fromLane,fromRow,fromBend,bend,since:t});
+  }else prev.bend=bend;
+  return {lane:fromLane,row:fromRow+(p.lag??0)+fromBend};
 }
 
 // The starter's clock only drives warm-up moves and acknowledgements.
-// Timed rides, airborne effects and the lap clock start on the whistle.
+// Timed rides, team effects and the lap clock start on the whistle.
 export function startingLine(s){
   const hop=s.lobby.hop;
   return {...s,leader:0,yiMate:0,buMate:0,effects:[],
@@ -220,6 +220,7 @@ export function cast(s,front,t,slots,order) {
   const leader=s.leader;
   const result=[];
   const waiting=atStart(s);
+  const racing=!!s.camps && !waiting && !s.photo && ready(s);
   const arrivalClock=waiting?s.now-(WARMUP-Math.min(t,WARMUP)):t;
   const busy=(waiting||s.elapsed<1.25) && s.players.filter(p=>arrivalClock-p.warmHeartAt<1.25).length>1;
   for (const p of order.team) {
@@ -230,21 +231,18 @@ export function cast(s,front,t,slots,order) {
     const position=track(front,slot.row,slot.lane,s.trackShape);
     let {x,y,dir}=position;
     const age=arrivalClock-p.warmHeartAt;
+    const baseSize=mix(s.weather==='sun'?35:32,28,p.density??0);
     const arriving=age>=-1e-6 && age<2.6;
     if(waiting){
       const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
-      const size=(s.weather==='sun'?35:32)+(p.pacer?10:high?9:0);
+      const size=baseSize+(p.pacer?10:high?9:0);
       const runner={p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false};
       if(arriving)heartArrival(runner,age,front,slot,s.trackShape,busy);
       result.push(runner);
       continue;
     }
-    if (p.flightUntil>t) {
-      result.push({p,isLeader,progress:0,...flowerFlight(p,t,x,y,s.weather==='sun'?35:32)});
-      continue;
-    }
     const dressed=s.weather!=='sun';
-    let pose='run', size=dressed ? 32 : 35, progress=0;
+    let pose='run', size=baseSize, progress=0;
     if (p.pacer || isLeader) size+=10;
     const high=p.highlight>t;
     // Selection changes the local pose without stealing the group camera.
@@ -254,12 +252,11 @@ export function cast(s,front,t,slots,order) {
     if (p.giant>t) {
       const u=ease((p.giant-t)/.5);
       size=mix(size,3*(dressed ? 34 : 38),u);
-      const inset=size*(isLeader ? .77 : .55);
-      x=clamp(x,inset,W-inset);
-      y=clamp(y,158+size*.67,H-size*.6-5);
+      // Keep the runner on its lane. The group camera fits the enlarged pose.
     }
-    if (p.fall>t) {
-      pose='slip';progress=clamp(1-(p.fall-t)/1.65);
+    const fall=p.companion?s.effects.find(e=>e.kind==='trip'&&e.id===p.id&&t>=e.at)?.until:p.fall;
+    if (fall>t) {
+      pose='slip';progress=clamp(1-(fall-t)/1.65);
     } else if (t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
         !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon','hug'].includes(e.kind))) {
       const a=ease(t-p.joined);
@@ -269,6 +266,21 @@ export function cast(s,front,t,slots,order) {
       size=mix(64,size,a);
     }
     const runner={p,x,y,size,dir,pose,progress,high,isLeader};
+    if(racing && pose==='run' && !isLeader){
+      const side=s.camps[p.camp],dt=Math.max(0,t-s.now);
+      const boost=side?.boost-dt,ride=side?.ride-dt,nitro=side?.nitro-dt;
+      if(boost>0||ride>0||nitro>0){
+        // Each complete charge adds a whole number of strides. No phase
+        // jump when a new charge is appended or a timer expires.
+        const cycles=(left,span,n)=>left>0?n*(left%span)/span:0;
+        runner.strideTime=t-2*STEP_SECONDS*(cycles(boost,CAMP_SECONDS,3)
+          +cycles(ride,teamRules.emperor.seconds,10)+cycles(nitro,teamRules.popper.seconds,3));
+      }
+      if(p.pacer && boost>0){
+        const prev=track(front,slot.row+.15,slot.lane,s.trackShape);
+        runner.boostAngle=Math.atan2(position.y-prev.y,position.x-prev.x);
+      }
+    }
     if(arriving && !isLeader && !p.mate && pose==='run' && !(p.giant>t) &&
        !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon','hug'].includes(e.kind)))
       heartArrival(runner,age,front,slot,s.trackShape,busy);
@@ -277,26 +289,32 @@ export function cast(s,front,t,slots,order) {
   return result;
 }
 
+// Extrapolate between the 10 Hz snapshots with the same two speeds and
+// finish instant as the engine. The HUD and both teams share this frame.
+export function raceFrame(s,t){
+  if(!ready(s)||atStart(s)||s.photoUntil>s.now||t<=s.now||s.camps?.yi.meters==null)return s;
+  const left=raceRemaining(s),dt=Math.min(t-s.now,left);
+  const camps=standings(advanceCourse(s.camps,dt));
+  const distance=Math.max(camps.yi.meters,camps.bu.meters)/LAP_METERS;
+  return {...s,now:s.now+dt,elapsed:s.elapsed+dt,remaining:left-dt,camps,distance,
+    front:s.front+(distance-s.distance)};
+}
+
 export function teamScene(s,t,front,slots) {
-  const order=runningOrder(s);
+  const order=runningOrder(s,front);
   const group=cast(s,front,t,slots,order);
   const jets=arrangeEffects(group,s,t,front);
   if (slots.size>group.length) {
     const live=new Set(group.map(a=>a.p.id));
     for (const id of slots.keys()) if(!live.has(id)) slots.delete(id);
   }
-  return {group,jets,order};
+  return {group,jets,order,front};
 }
 
-export function drawTeam(c,s,t,{group,jets,order},paintRunner,camera) {
+export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   const view=visibleTeamArea(camera);
   const warmup=atStart(s)&&ready(s);
-  for (const e of s.effects) if (e.kind==='peel') {
-    const peel=order.slot(e);
-    const pos=track(e.front-.02,peel.row,peel.lane,s.trackShape);
-    icon(c,'banana',pos.x,pos.y+10-46*Math.sin(clamp((t-e.at)/.4)*Math.PI),33);
-  }
-  const crowded=group.filter(a=>a.vortex).length>5;
+  for(const a of group)if(a.boostAngle!=null)sprintRibbon(c,a,t,front,s.trackShape);
   const drink=ready(s)&&(atStart(s)?s.lobby.drinkUntil:s.coachDrinkUntil)>t;
   const cue=activityCue(s);
   let anchor;
@@ -304,8 +322,8 @@ export function drawTeam(c,s,t,{group,jets,order},paintRunner,camera) {
     const b=group.find(q=>q.p.id===a.p.mate);
     if(b)drawLink(c,a,b,t);
   }
-  group.sort((a,b)=>Number(!!a.vortex)-Number(!!b.vortex)||Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
-  const tags=[],obstacles=[];
+  group.sort((a,b)=>Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
+  const tags=[],obstacles=[],captains=[];
   for (const a of group) {
     const {p,x,y,size,dir,pose,progress,high,isLeader}=a;
     if(a.feature){
@@ -315,39 +333,39 @@ export function drawTeam(c,s,t,{group,jets,order},paintRunner,camera) {
       if(a.feature==='hug'&&cue?.target<0&&s.effects.some(e=>e.id===p.id&&e.kind==='hug'&&
           e.partner===cue.target&&e.at<=t&&t<e.until))anchor={x:x+dir*12,y:y-25,dir};
       obstacles.push({x,y,w:a.half*2,h:a.h*2,weight:6});
-      tags.push({id:p.id,name:a.partner?p.name+' ♥ '+a.partner.name:p.name,
+      tags.push({id:p.id,camp:p.camp,name:a.partner?p.name+' ♥ '+a.partner.name:p.name,
         x,top:y-a.h-2,bottom:y+a.h+2,high:true,leader:false});
       continue;
     }
-    if(a.vortex) windColumn(c,a,false,crowded);
-    else ground(c,a.shadow?.[0]??x,a.shadow?.[1]??y,size,high);
+    teamDisc(c,a,t);
+    ground(c,a.shadow?.[0]??x,a.shadow?.[1]??y,size,high);
+    drawNitro(c,a,t);
     if(a.hop) drawHop(c,a);
     if(a.tilt){c.save();c.translate(x,y);c.rotate(a.tilt);c.translate(-x,-y);}
-    if(high&&!a.vortex) flash(c,x,y,t);
-    paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:t,white:p.white,dir,pose,progress,yaw:a.yaw,hop:a.hop,leader:isLeader,
+    if(high) flash(c,x,y,t);
+    paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:a.strideTime??t,boosted:a.strideTime!=null,camp:p.camp,white:p.white,dir,pose,progress,hop:a.hop,leader:isLeader,
       paired:!!p.mate,weather:s.weather,warmup});
     if(a.arrival!=null)drawWelcome(c,a);
     if(a.tilt)c.restore();
     if((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t))waterCup(c,clamp(x+dir*.32*size,13,W-13),y+size*.22,t,Math.min(1.45,size/36));
     if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
-    if(a.vortex) windColumn(c,a,true,crowded);
     if (x<=0 || x>=W) continue;
     const top=y-size*(s.weather!=='sun' ? .67 : .55);
     obstacles.push({x,y,w:size*.82,h:size*.90});
     obstacles.push({x,y:y-size*.12,w:size*.74,h:size*.57,weight:32});
     if (p.pacer) {
-      const cy=clamp(top-10,view.top+10,view.bottom-10);
-      const cx=clamp(x,view.left+26,view.right-26);
-      if(cue?.target===p.id)anchor={x:cx,y:cy,dir};
-      obstacles.push({x:cx,y:cy,w:50,h:18,weight:24});
-      box(c,cx-25,cy-9,50,18,8,p.white?'#fff0f2':'#ffedb6',p.white?'#ce5465':'#ab5b22',1.2,1.5);
-      paw(c,cx-15,cy,11,p.white?'#c44158':'#9d4d18');
-      text(c,p.name,cx+7,cy,13.6,30,'#452113',900);
+      captains.push({a,top});
     } else {
-      tags.push({id:p.id,name:p.name,x,top,bottom:y+size*.53,high,leader:isLeader,companion:!!p.companion});
+      tags.push({id:p.id,camp:p.camp,name:p.name,x,top,bottom:y+size*.53,high,leader:isLeader,packed:p.packed,companion:!!p.companion});
     }
   }
+  drawPeels(c,s,group,t,icon);
   drawJets(c,jets,t);
+  // Reserve the positions of all runners before laying out the two badges.
+  for(const {a,top} of captains){
+    const captain=captainBadge(c,a,top,view,obstacles);
+    if(cue?.target===a.p.id)anchor=captain;
+  }
   drawClue(c,cue,anchor,obstacles,view);
   drawBadges(c,tags,obstacles,view,camera.scale);
 }
@@ -378,8 +396,8 @@ export function portrait(album) {
   players.forEach((p,i)=>{
     const row=Math.floor(i/cols), count=Math.min(cols,players.length-row*cols);
     const x=270+((i%cols)-(count-1)/2)*cw,y=460+(row-(rows-1)/2)*rh-caption/2;
-    ground(c,x,y,h);drawBear(c,x,y,h,{pose:'photo',white:p.white,time:i*.82,dir:x>270?-1:1});
-    drawName(c,names[i],x,y+h*.51+3+names[i].height/2,'#2a2119');
+    ground(c,x,y,h);drawBear(c,x,y,h,{pose:'photo',camp:p.camp,white:p.white,time:i*.82,dir:x>270?-1:1});
+    drawName(c,names[i],x,y+h*.51+3+names[i].height/2,campStyle[p.camp]?.ink??'#2a2119');
   });
   if (!players.length) {
     drawBear(c,194,444,171,{pose:'photo',time:1.8});
@@ -396,10 +414,10 @@ export function portrait(album) {
 
 // Cache the moving lanes separately from the fixed skyline and foreground.
 // Fade just the ends of the track into the same landscape, under the HUD.
-function course(v,shape){
+function course(v,shape,teams){
   const background=layer(),cold=winter(v.key);
   (cold?drawWinter:drawSummer)(background,v.key);
-  const lanes=trackLayer(v,shape);
+  const lanes=trackLayer(v,shape,teams);
   const edges=layer();
   edges.drawImage(background.canvas,0,0,W,H);
   edges.globalCompositeOperation='destination-in';
@@ -408,12 +426,13 @@ function course(v,shape){
     fade.addColorStop(y/H,'rgba(0,0,0,'+alpha+')');
   edges.fillStyle=fade;
   edges.fillRect(0,0,W,H);
-  return (c,camera,t)=>{
+  return (c,camera,t,state)=>{
     c.drawImage(background.canvas,0,0,W,H);
     c.save();
     c.beginPath();c.rect(0,140,W,745);c.clip();
     playSpace(c,camera);
     c.drawImage(lanes,0,0,W,H);
+    drawRaceLanes(c,state,t);
     c.restore();
     for(const [y,h] of [[140,62],[675,210]])c.drawImage(edges.canvas,0,y*2,W*2,h*2,0,y,W,h);
     (cold?winterMotion:summerMotion)(c,v.key,t);
@@ -449,22 +468,22 @@ export function renderer(canvas) {
     const v=venueFor(s.venue);
     const id=v.key+'/'+s.trackShape;
     if(courseId!==id){
-      drawCourse=course(v,s.trackShape);courseId=id;camera=undefined;
+      drawCourse=course(v,s.trackShape,campStyle);courseId=id;camera=undefined;
     }
     const waiting=atStart(s);
-    const travel=waiting?0:s.distance+Math.max(0,t-s.now)/LAP*(s.host?.paceFactor??1);
+    s=raceFrame(s,t);
     const state=waiting?startingLine(s):s;
-    const front=waiting?PACER_ROW/20:s.front+travel-s.distance;
+    const front=waiting?PACER_ROW/20:s.front;
     const scene=teamScene(state,t,front,slots);
     camera=teamCamera(scene.group,camera,Math.max(0,dt));
-    drawCourse(c,camera,t);
+    drawCourse(c,camera,t,state);
     weather(c,s.weather,t,v.key);
     paintShade(c,v.key);
     c.save();playSpace(c,camera);
     drawTeam(c,state,t,scene,paintRunner,camera);
     c.restore();
     liveNotice(c,s);
-    drawHud(c,s,travel,t,caption);
+    drawHud(c,s,s.distance,t,caption);
     drawCoach(c,s,t);
   };
 }

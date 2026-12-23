@@ -85,7 +85,7 @@ test('启动前等待不走秒，热身结束自动开跑，暂停不消耗比�
   assert.ok(command('open').ok);
   g.tick(1);assert.equal(g.phase,'photo');assert.equal(g.host.current,null);
   g.tick(PHOTO);
-  assert.equal(g.snapshot().host.paceFactor,1);
+  assert.ok(!('paceFactor' in g.snapshot().host));
   assert.equal(g.phase,'lobby');assert.equal(g.round,2);
   assert.equal(g.lobby.remaining,WARMUP);
 });
@@ -365,78 +365,37 @@ test('本机正式 HTTP 默认只允许同源控制，不接受试玩或自行�
   assert.equal(s.interactions.game.players.length,0);
 });
 
-test('零票不编造观众选择，自动结算不清除礼物回执',t=>{
+test('原步速时间点不再插入结算，也不影响礼物回执',t=>{
   const {g}=connected(t);
   g.tick(WARMUP);g.tick(74.9);
   g.host.say('小心心 · 入队',{kind:'gift'});
   g.host.say('棒棒糖 · 变大',{kind:'gift'});
   g.tick(.1);
-  assert.match(g.host.recent[0].text,/无人投票，保持常速/);
   assert.equal(g.host.current.kind,'gift');
-  assert.ok(g.host.queue.some(x=>x.kind==='gift'));
+  assert.deepEqual(g.host.queue.map(e=>e.kind),['gift']);
   assert.equal(g.host.skipped,0);
-  assert.equal(g.players.length,0);
+  assert.equal(g.host.seq,2);
 });
 
-test('步速结果插入已满的三条回执时，优先展示结算，合并计数不包含结算本身',t=>{
-  for(const hasGift of [false,true]){
-    const {g}=connected(t);
-    g.tick(WARMUP);g.tick(74.9);
-    g.host.say('正在展示');
-    g.host.say('第一条');
-    g.host.say('第二条',{kind:hasGift?'gift':'chat'});
-    g.host.say('第三条');
-    assert.equal(g.host.queue.length,3);
-    g.tick(.1);
-    assert.equal(g.host.current.text,'正在展示');
-    assert.equal(g.host.queue.length,2);
-    assert.equal(g.host.queue[0].kind,'coach');
-    assert.equal(g.host.queue[1].text,hasGift?'第二条':'第三条');
-    assert.deepEqual(g.host.batch,{count:2,gift:0,join:0});
-    g.tick(4);assert.equal(g.host.current.decision.total,0);
-    g.tick(4);assert.match(g.host.current.text,/合并 2 条回执/);
-    g.tick(4);assert.equal(g.host.current.text,hasGift?'第二条':'第三条');
-    assert.equal(g.host.queue.length,0);
+test('每场60到75秒没有步速投票，旧指令无效，阵营应援和暂停仍可用',t=>{
+  const {g,command,chat}=connected(t);
+  for(let i=0;i<2;i++){
+    g.tick(WARMUP);g.tick(60);
+    for(const text of ['慢走','常速','加速'])chat(text);
+    for(const field of ['poll','pace','pollSeconds','paceFactor'])assert.ok(!(field in g.snapshot().host));
+    assert.equal(command('poll').ok,false);
+    assert.equal(command('pace','slow').ok,false);
+    command('pause');assert.equal(chat('一二加油').reason,'not_live');
+    command('open');
+    g.tick(15.25);assert.ok(Math.abs(g.distance-75.25/LAP)<1e-8);
+    assert.equal(g.camps.snapshot().lead,null);
+    for(let j=0;j<10;j++)chat('一二加油');
+    g.tick(8);
+    assert.equal(g.camps.snapshot().gap,16);
+    assert.ok(!g.host.recent.some(x=>x.kind==='vote'||x.decision));
+    g.tick(g.remaining+PHOTO);
+    assert.equal(g.phase,'lobby');
   }
-});
-
-test('开跑满一分钟自动投票，观众可改票，十五秒后生效并精确计算跨界距离',t=>{
-  const {g,command,chat}=connected(t);
-  g.tick(WARMUP);g.tick(59.75);
-  chat('慢走');assert.equal(g.snapshot().host.poll,null);
-  g.tick(.25);
-  assert.equal(g.snapshot().host.pollSeconds,15);
-  assert.equal(command('poll').ok,false);
-  for(const text of ['慢走','慢走','加速'])chat(text);
-  chat('快一点','第二位');
-  chat('常速','第三位');
-  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:1,fast:2});
-  assert.equal(g.host.recent[0].kind,'vote');
-  g.tick(14.75);
-  assert.equal(g.snapshot().host.paceFactor,1);
-  assert.equal(command('pace','slow').ok,false);
-  g.tick(.5);
-  assert.equal(g.players.length,0);
-  assert.equal(g.snapshot().host.poll,null);
-  assert.equal(g.snapshot().host.paceFactor,1.24);
-  assert.ok(Math.abs(g.distance-(75+.25*1.24)/LAP)<1e-8);
-  // A batched receipt may still be on screen. The vote must remain next.
-  if(!g.host.current.decision)g.tick(5);
-  assert.deepEqual(g.host.current.decision,{slow:0,normal:1,fast:2,total:3,choice:'加速',tied:false});
-  g.tick(ROUND+PHOTO);assert.equal(g.snapshot().host.paceFactor,1);
-  g.tick(WARMUP);g.tick(60);
-  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:0});
-});
-
-test('平票维持原速，暂停期间不接收投票，恢复不补算旧票',t=>{
-  const {g,command,chat}=connected(t);
-  g.tick(WARMUP);g.tick(60);chat('慢走');chat('加速','二号');
-  g.tick(15);assert.equal(g.host.current.decision.tied,true);
-  assert.equal(g.snapshot().host.paceFactor,1);
-  g.tick(ROUND+PHOTO);g.tick(WARMUP);g.tick(60);
-  chat('加速');command('pause');assert.equal(chat('加速').reason,'not_live');
-  command('open');assert.equal(g.host.poll,null);
-  g.tick(16);assert.equal(g.snapshot().host.paceFactor,1);
 });
 
 test('真实面板的旧口令和身份问句静默，礼物疑问有核对提示',t=>{

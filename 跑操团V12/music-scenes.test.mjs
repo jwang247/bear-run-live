@@ -16,7 +16,7 @@ const link=()=>({connect(next){this.next=next;return next},disconnect(){this.dis
 const param=()=>({value:1,cancelScheduledValues(){},setValueAtTime(v){this.value=v},setTargetAtTime(v){this.value=v}});
 class Clock{
   currentTime=10;destination={};started=[];state='running';
-  createBuffer(_,len,rate){return {duration:len/rate,getChannelData:()=>new Float32Array(len)}}
+  createBuffer(_,len,rate){const data=new Float32Array(len);return {duration:len/rate,getChannelData:()=>data}}
   createGain(){return {...link(),gain:param()}}
   createDynamicsCompressor(){return {...link(),threshold:{},knee:{},ratio:{},attack:{},release:{}}}
   createBufferSource(){
@@ -97,7 +97,7 @@ test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌�
     assert.equal(audio.mode,'run');
     assert.equal(audio.bg.track.paused,false);
     assert.equal(original().at(-1),track);
-    assert.equal(audio.dialogue.liveWindow.seconds,120);
+    assert.equal(audio.dialogue.liveWindow.seconds,ROUND-180);
     advance(ROUND-181);
     assert.equal(audio.dialogue.liveWindow.seconds,1);
     assert.equal(original().at(-1),track);
@@ -110,6 +110,75 @@ test('正式混音 · 起跑线伴奏与四个场地原曲互斥，合照停歌�
   audio.jump(true);audio.update(snap(g));g.tick(g.lobby.remaining);audio.update(snap(g));
   assert.equal(original().at(-1).offset,0);
   audio.dispose();assert.ok(original().every(n=>n.disconnected));
+});
+
+test('冲刺鼓跟随实际里程和脚步，最后一圈加密，暂停、断线与合影立即停鼓',async t=>{
+  fixture(t);
+  const ctx=new Clock(),audio=new RunAudio(ctx),g=new LobbyGame({preview:true});
+  assert.deepEqual(await audio.load({recording:true}),[]);
+  const drums=()=>ctx.started.filter(n=>n.buffer===audio.bank.tom);
+  audio.update(snap(g));
+  assert.equal(drums().length,0);
+  g.tick(WARMUP);
+  const base=snap(g),start=ctx.currentTime;
+  let k=0;
+  function bar(distance){
+    const before=drums().length;
+    for(let i=0;i<8;i++,k++){
+      const now=k*STEP_SECONDS;
+      ctx.currentTime=start+now;
+      const s={...base,now,elapsed:now,distance};
+      audio.update(s);audio.update(s);
+    }
+    return drums().length-before;
+  }
+  assert.equal(bar(14.999),0);
+  assert.equal(bar(15),5);
+  assert.equal(bar(18.999),5);
+  assert.equal(bar(19),8);
+  const track=ctx.started.filter(n=>n.buffer.url===song);
+  assert.equal(track.length,1);assert.equal(track[0].playbackRate.value,RUN_RATE);
+  const steps=ctx.started.filter(n=>n.next.next===audio.channels.steps);
+  assert.equal(steps.length,k);
+  for(const n of drums()){
+    assert.ok(steps.some(step=>step.at===n.at));
+    assert.equal(n.next.next,audio.bed); // Same music gain and speech ducking as the recording.
+    assert.ok(n.next.gain.value<=.18);
+  }
+  for(const patch of [{paused:true},{source:{connected:false}},{photoUntil:k*STEP_SECONDS+PHOTO}]){
+    const s={...base,now:k*STEP_SECONDS,distance:19.5};
+    ctx.currentTime=start+s.now;
+    audio.update(s);
+    const count=drums().length;
+    assert.ok(drums().at(-1).stopped==null);
+    audio.update({...s,...patch});
+    assert.equal(drums().length,count);
+    assert.ok(drums().every(n=>n.stopped<=ctx.currentTime));
+    k++;
+  }
+  audio.dispose();
+});
+
+test('鲜花只播短促氮气声，热身礼物在起跑生效，重复帧和重连不重播',()=>{
+  const ctx=new Clock(),audio=new RunAudio(ctx),g=new LobbyGame({preview:true});
+  const gift=()=>assert.ok(g.dispatch({type:'gift',name:'花花',gift:'鲜花'}).ok);
+  const effects=()=>ctx.started.filter(n=>n.next.next===audio.channels.effects);
+  gift();audio.update(snap(g));
+  assert.equal(effects().length,0);
+  g.tick(WARMUP);audio.update(snap(g));audio.update(snap(g));
+  assert.equal(effects().length,1);
+  ctx.currentTime+=.5;g.tick(.5);gift();
+  audio.update(snap(g));audio.update(snap(g));
+  assert.equal(effects().length,2);
+  assert.ok(effects().every(n=>n.buffer===audio.bank.nitro && n.buffer.duration<.6));
+  audio.update({...snap(g),source:{connected:false}});
+  audio.update(snap(g));
+  assert.equal(effects().length,2);
+  for(const sample of [audio.bank.tom,audio.bank.nitro]){
+    const peak=Math.max(...sample.getChannelData(0).map(Math.abs));
+    assert.ok(peak>.1 && peak<1);
+  }
+  audio.dispose();
 });
 
 test('本机试听 · 媒体播放器和正式混音使用同一原曲，并且只在跑操时播放',async t=>{

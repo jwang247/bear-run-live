@@ -1,8 +1,7 @@
 import {giftRule} from './gameplay/gifts.mjs';
-import {canonicalGift, cleanNickname, MAX_NICKNAME_LENGTH} from './gameplay/game.mjs';
+import {canonicalGift, cleanNickname, MAX_NICKNAME_LENGTH, teamRules} from './gameplay/game.mjs';
 
-// Describe only the action the game accepted. A splash or a banana peel need
-// not hit anyone, and two beer toggles in one event cancel each other out.
+// Describe accepted actions, never inferred wins or distances.
 export const GIFT_VARIANTS = 8;
 const variantIndex = value => Number.isSafeInteger(value) ? Math.abs(value) % GIFT_VARIANTS : 0;
 const lines = new Map([
@@ -11,20 +10,20 @@ const lines = new Map([
     '欢迎入队，跟紧喽！', '小熊就位，欢迎入队！', '欢迎入队，一二一！', '鞋带系好，欢迎入队！',
   ]],
   ['大啤酒', [
-    '小熊换性别啦！', '快看小熊换了身毛色！', '换个模样继续跑！', '咦，毛色变了！',
-    '变了模样，步子没变！', '猜猜现在是哪种颜色？', '换身毛色，认得出吗？', '小熊变身，踏步走！',
+    '换熊换道啦！', '快看小熊换了条跑道！', '换个模样继续跑！', '咦，毛色变了！',
+    '换了跑道，步子没变！', '猜猜现在是哪种颜色？', '换身毛色，认得出吗？', '小熊变身换道啦！',
   ]],
   ['棒棒糖', [
     '小熊变大啦！', '这只大熊真抢眼！', '大个子也跟上拍子啦！', '哇，个头蹿上去啦！',
     '大熊掌，轻点踩哦！', '耳朵也跟着变大了！', '大个子，转弯慢一点！', '抬头看，好大一只熊！',
   ]],
   ['玫瑰', [
-    '香蕉皮飞出去啦！', '脚下有香蕉皮哦！', '小心那块香蕉皮！', '快绕开，地上有香蕉皮！',
-    '后排注意，别踩滑啦！', '谁能躲过这块香蕉皮？', '香蕉皮来了，抬脚！', '看路呀，小心打滑！',
+    '香蕉皮飞向对面啦！', '对面小心香蕉皮！', '隔壁跑道打滑啦！', '香蕉皮让对方减速啦！',
+    '对面的脚步慢啦！', '香蕉皮丢到隔壁啦！', '对面注意脚下呀！', '香蕉皮出手，隔壁慢啦！',
   ]],
   ['鲜花', [
-    '小熊螺旋起飞！', '转着圈飞起来啦！', '空中转圈真漂亮！', '快看，脚丫离地了！',
-    '小熊快转成风车啦！', '呼，转得我眼花！', '小熊，落地记得站稳！', '一圈两圈，飞上去啦！',
+    '氮气加速，全队冲！', '氮气一喷，全队提速！', '快看，全队都加速啦！', '氮气开足，往前冲！',
+    '整队一起提速啦！', '氮气点火，跟上啦！', '全队冲呀，氮气来啦！', '氮气一开，脚下生风！',
   ]],
   ['加油鸭', [
     '领队就位，位置可接替！', '前排领队就位啦！', '大家跟着领队跑！', '领队来啦，排好队！',
@@ -43,16 +42,16 @@ const lines = new Map([
     '和布布一起数拍子吧！', '布布的小熊掌暖不暖？', '布布牵着你跑，跟上哦！', '看，布布的牵手搭档！',
   ]],
   ['抖音', [
-    '水枪开喷啦！', '水枪扫过来啦！', '水花飞起来啦！', '喷水啦，护好小耳朵！',
-    '水枪一响，快躲开！', '哗啦啦，水花来了！', '谁躲得过这把水枪？', '前排小心，水枪来了！',
+    '水枪扫向对面啦！', '水枪一响，对面慢啦！', '水花飞到隔壁啦！', '对面小心，水枪来啦！',
+    '好大的水花，对面慢啦！', '水枪让对方减速啦！', '水枪瞄准隔壁跑道！', '水花把对手拖慢啦！',
   ]],
   ['墨镜', [
-    '皇帝驾到！', '龙轿上跑道啦！', '看，皇帝坐着龙轿来啦！', '抬轿的小熊，走稳喽！',
-    '这顶皇冠真气派！', '轿子一晃，扶好皇冠！', '小皇帝，坐稳了吗？', '四只小熊抬轿来啦！',
+    '皇帝驾到，全队加速！', '龙轿来了，金龙开道！', '看，皇帝坐着龙轿来啦！', '金龙带着全队跑啦！',
+    '这身龙袍真气派！', '龙轿一来，全队提速！', '小皇帝，坐稳了吗？', '快看，金龙跑道亮啦！',
   ]],
   ['闪耀星辰', [
-    '豪华跑车来啦！', '跑车闪亮登场！', '跑道上开来一辆跑车！', '嘀嘀，跑车来咯！',
-    '金色跑车真显眼！', '小司机，转弯慢一点！', '跑操变兜风啦！', '小熊开上跑车啦！',
+    '豪华跑车，全队加速！', '跑车闪亮登场！', '蓝紫星轨亮起来啦！', '嘀嘀，跑车来咯！',
+    '全队跟着星轨冲！', '小司机，转弯慢一点！', '跑车带动全队啦！', '小熊开上跑车啦！',
   ]],
 ]);
 const checkIn = [
@@ -178,8 +177,8 @@ export function giftLine({name, gift, returning, queued, count, past, venue} = {
   if(!past && !queued && returning===false && gift!=='小心心'){
     const extra='欢迎入队！'+action;
     const compact={
-      大啤酒:n%2?'换性别啦！':'换回原样啦！',棒棒糖:'小熊变大啦！',玫瑰:'小心香蕉皮！',
-      鲜花:'螺旋起飞！',加油鸭:'前排领队！',爱你呦:'公主抱来啦！',天鹅之梦:'跟一二牵手！',
+      大啤酒:n%2?'换熊换道啦！':'换回原样啦！',棒棒糖:'小熊变大啦！',玫瑰:'小心香蕉皮！',
+      鲜花:'氮气加速！',加油鸭:'前排领队！',爱你呦:'公主抱来啦！',天鹅之梦:'跟一二牵手！',
       送你花花:'跟布布牵手！',抖音:'水枪来啦！',墨镜:'皇帝驾到！',闪耀星辰:'豪华跑车！',
     };
     action=fits(who,compactThanks(gift)+extra) ? extra : '欢迎入队，'+compact[gift];
@@ -207,7 +206,9 @@ export function lobbyLine({name,gift,returning,greet}={},variant=0){
     const action=(returning?roomCheckIn:lines.get(gift))[i];
     return thanksLine(who,gift,action,i);
   }
-  const {position}=giftRule(gift);
+  const {position,icon}=giftRule(gift);
+  const team=teamRules[icon];
+  if(team)return addressed(who,gift+'已登记，'+(team.rate<0?'开跑后对方减速。':'开跑后本队加速。'));
   const detail=position?'位置可以被接替。':'动作冲突时以后一个为准。';
   const receipt=gift+'已登记，';
   const hint=fits(who,receipt+detail)

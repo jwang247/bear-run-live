@@ -2,10 +2,10 @@
 // typed in chat is a question only. Admission requires a gift event.
 export const gifts=Object.freeze([
   {gift:'小心心',icon:'heart',action:'加入跑操',question:'repeatHeart',topic:'arrive'},
-  {gift:'大啤酒',icon:'beer',action:'更换性别',question:'beer'}, // Fixed local answer
+  {gift:'大啤酒',icon:'beer',action:'换熊换道',question:'beer'}, // Fixed local answer
   {gift:'棒棒糖',icon:'candy',action:'熊熊变大',question:'giant',topic:'giant'},
   {gift:'玫瑰',icon:'rose',action:'扔香蕉皮',question:'banana',topic:'banana'},
-  {gift:'鲜花',icon:'popper',action:'螺旋起飞',question:'flower',topic:'lift'},
+  {gift:'鲜花',icon:'popper',action:'氮气加速',question:'flower',topic:'lift'},
   {gift:'加油鸭',icon:'love',action:'前排领队',question:'leaderHelp',topic:'lead',position:'leader'},
   {gift:'爱你呦',icon:'hug',action:'公主抱',question:'hug',topic:'cuddle'},
   {gift:'天鹅之梦',icon:'swan',action:'和一二牵手',question:'holdYi',topic:'together',position:'yiMate'},

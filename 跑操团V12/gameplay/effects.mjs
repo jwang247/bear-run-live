@@ -1,6 +1,6 @@
 import {drawBear} from './bears.mjs';
-import {drawRide} from './rides.mjs';
-import {track,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
+import {drawRide,rideExtents} from './rides.mjs';
+import {track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W,H} from './field.mjs';
 
 function stroke(c,points,width,color){
   c.beginPath(); c.moveTo(...points[0]);
@@ -15,42 +15,79 @@ function heart(c,x,y,size){
   oval(c,-4,-4,2,1.4,'#ffdce7',-.4);c.restore();
 }
 
+// Rides stay upright even on the turns. Both oval and rounded-square bands
+// are symmetric and monotone away from the centre in each coordinate.
+// Checking the far corner and the nearest point of the entire box therefore
+// protects the inside edge too, even when it bows in between two corners.
+function fitRide(a,shape,group,rides){
+  const {half,h}=rides.get(a.p.id);
+  const {x,y,p}=a;
+  const cx=W/2,cy=trackCenterY;
+  const sx=x<cx?-1:1,sy=y<cy?-1:1;
+  let low=0,high=.86;
+  for(let i=0;i<10;i++){
+    const mid=(low+high)/2,dx=half*mid,dy=h*mid;
+    if(isOnCampTrack(x+sx*dx,y+sy*dy,shape,p.camp,4) &&
+       isOnCampTrack(clamp(cx,x-dx,x+dx),clamp(cy,y-dy,y+dy),shape,p.camp,4))low=mid;
+    else high=mid;
+  }
+  // Adjacent cars share the available space symmetrically, independent of
+  // gift order. Keep a passing jump or a seat change from erasing a ride.
+  let scale=low;
+  for(const b of group){
+    if(a===b || p.camp!==b.p.camp)continue;
+    const dx=Math.abs(x-b.x)-3,dy=Math.abs(y-b.y)-3;
+    const other=rides.get(b.p.id);
+    const limit=other
+      ? Math.max(.05,dx/(half+other.half),dy/(h+other.h))
+      : Math.max(.25,(dx-b.size*.46)/half,(dy-b.size*.56)/h);
+    scale=Math.min(scale,limit);
+  }
+  return scale;
+}
+
 export function arrangeEffects(group,s,t,front){
   const byId=new Map(group.map(a=>[a.p.id,a]));
   const jets=[];
+  const rides=new Map();
+  for(const e of s.effects){
+    if(e.at<=t && t<e.until && rideExtents[e.kind])rides.set(e.id,rideExtents[e.kind]);
+  }
   for(const e of s.effects){
     if(t<e.at||t>=e.until)continue;
     const a=byId.get(e.id);
     if(!a)continue;
-    if(e.kind==='emperor'||e.kind==='tycoon'){
-      const platform=e.kind==='emperor';
-      const scale=.91+.09*ease(Math.min(t-e.at,e.until-t)/.25);
-      const half=platform?65:63, h=platform?50:39;
-      a.x=clamp(a.x,half+5,W-half-5);a.y=clamp(a.y,164+h,H-h-8);
-      Object.assign(a,{feature:e.kind,high:true,scale,half,h});
+    const art=rideExtents[e.kind];
+    if(art){
+      const scale=fitRide(a,s.trackShape,group,rides)*(.91+.09*ease(Math.min(t-e.at,e.until-t)/.25));
+      Object.assign(a,{feature:e.kind,high:true,scale,half:art.half*scale,h:art.h*scale});
     }else if(e.kind==='hug'){
-      const partner=e.partner<=-1000?{name:'小熊搭档',white:!a.p.white}:e.partner===-1?{name:'一二',white:true}:e.partner===-2?{name:'布布',white:false}:s.players.find(p=>p.id===e.partner);
+      const partner=e.partner<=-1000?{name:'小熊搭档',white:a.p.white,camp:a.p.camp}:e.partner===-1?{name:'一二',white:true}:e.partner===-2?{name:'布布',white:false}:s.players.find(p=>p.id===e.partner);
       if(!partner)continue;
-      Object.assign(a,{feature:'hug',partner,high:true,half:44,h:38,x:clamp(a.x,48,W-48),y:clamp(a.y,194,H-46)});
+      Object.assign(a,{feature:'hug',partner,high:true,half:44,h:38});
     }else if(e.kind==='water'){
       a.high=true;
       const point=track(front+.001,a.p.row,a.p.lane,s.trackShape), here=track(front,a.p.row,a.p.lane,s.trackShape);
       const tangent=Math.atan2(point.y-here.y,point.x-here.x);
-      const targets=e.targets.map(id=>byId.get(id)).filter(Boolean);
+      const targets=e.targets.map(id=>byId.get(id)).filter(q=>q && q.p.camp===e.targetCamp);
+      if(!targets.length){
+        const captain=group.find(q=>q.p.pacer&&q.p.camp===e.targetCamp);
+        if(captain)targets.push(captain);
+      }
       const elapsed=t-e.at,duration=e.until-e.at;
-      const sweep=e.sweep||e.targets;
+      const sweep=targets.some(q=>q.p.pacer)?targets.map(q=>q.p.id):e.sweep||e.targets;
       const spacing=(duration-1.40)/Math.max(1,sweep.length-1);
       const shots=targets.map(q=>({q,start:.06+spacing*sweep.indexOf(q.p.id)}));
       jets.push({a,targets,shots,elapsed,tangent,duration,spacing});
       for(const {q,start} of shots){
         const i=sweep.indexOf(q.p.id);
         const phase=clamp((elapsed-start-.16)/1.13),arc=4*phase*(1-phase);
-        if(phase<=0||phase>=1||q.feature)continue;
-        const ahead=track(front+.016*arc,q.p.row,q.p.lane,s.trackShape);
+        if(phase<=0||phase>=1||q.feature||q.p.pacer)continue;
+        const ahead=track(front-.006*arc,q.p.row,q.p.lane,s.trackShape);
         q.shadow=[q.x,q.y];
         q.x=clamp(q.x+ahead.x-track(front,q.p.row,q.p.lane,s.trackShape).x,26,W-26);
-        q.y=Math.max(166,q.y-(58+i%3*8)*arc);
-        q.tilt=(i%2?-1:1)*arc*.76;
+        q.y=Math.max(166,q.y-(13+i%3*4)*arc);
+        q.tilt=(i%2?-1:1)*arc*.32;
       }
     }
   }
@@ -58,7 +95,7 @@ export function arrangeEffects(group,s,t,front){
   const jump=s.jump;
   if(jump && t>=jump.at && t<jump.until){
     const a=byId.get(jump.id);
-    if(a && !a.feature && !a.vortex && !a.shadow && !a.p.mate && !a.isLeader &&
+    if(a && !a.feature && !a.shadow && !a.p.mate && !a.isLeader &&
        a.size<55 && (a.pose==='run'||a.pose==='stand') &&
        !s.effects.some(e=>e.at<=t && e.until>t && (e.id===a.p.id || e.targets?.includes(a.p.id)))){
       const u=clamp((t-jump.at)/(jump.until-jump.at));
@@ -118,9 +155,9 @@ export function drawFeature(c,a,t){
   if(feature!=='hug')return drawRide(c,feature,x,y,dir,p.white,t,a.scale);
   const bounce=Math.sin(t*7)**2*2;
   oval(c,x,y+28,29,5,'#54270936');
-  drawBear(c,x-dir*9,y+3,55,{time:t,strideTime:t,dir,white:p.white,paired:true});
+  drawBear(c,x-dir*9,y+3,55,{time:t,strideTime:t,dir,camp:p.camp,white:p.white,paired:true});
   c.save();c.translate(x+dir*12,y+4-bounce);c.rotate(dir*.90);
-  drawBear(c,0,0,41,{pose:'stand',time:t,white:partner.white,dir:-dir});c.restore();
+  drawBear(c,0,0,41,{pose:'stand',time:t,camp:partner.camp,white:partner.white,dir:-dir});c.restore();
   for(const off of [-5,23]){
     oval(c,x+dir*off,y+13-bounce,5.8,4.1,'#532917',-.25*dir);
     oval(c,x+dir*off,y+13-bounce,4.6,3.1,p.white?'#fffaf8':'#e6b090',-.25*dir);
@@ -150,14 +187,14 @@ export function drawJets(c,jets,t){
   for(const {a,shots,elapsed,tangent,duration,spacing} of jets){
     const x=clamp(a.x,36,W-36),y=a.y+7;
     const active=shots.filter(({start})=>start<=elapsed && elapsed-start<Math.min(1.14,spacing+.23));
-    const focus=active.at(-1)?.q;
+    const focus=active.at(-1)?.q??shots.find(shot=>shot.start>elapsed)?.q??shots.at(-1)?.q;
     const angle=focus?Math.atan2(focus.y-y,focus.x-x):tangent+Math.sin(elapsed*5)*.32;
     const dx=Math.cos(angle),dy=Math.sin(angle);
     c.save();c.globalAlpha=ease(elapsed/.09)*ease((duration-elapsed)/.38);
     const oX=x+23*dx,oY=y+23*dy;
     for(const {q,start} of active)jet(c,oX,oY,q.x,q.y,elapsed-start,t,Math.min(1.14,spacing+.23));
     if(!active.length && elapsed>.08){
-      jet(c,oX,oY,clamp(x+80*dx,24,W-24),clamp(y+80*dy,155,H-24),elapsed,t,duration);
+      jet(c,oX,oY,focus?.x??clamp(x+80*dx,24,W-24),focus?.y??clamp(y+80*dy,155,H-24),elapsed,t,duration);
     }
     c.translate(x+dx*14,y+dy*14);c.rotate(angle);if(dx<0)c.scale(1,-1);
     box(c,-6,-2,8,15,3,'#ff9a41','#632c22',1.4);

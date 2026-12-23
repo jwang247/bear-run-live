@@ -27,7 +27,7 @@ test('寻物与天气问法优先解释规则，不开题、不改天气、不�
   const {g,chat}=session(()=>assert.fail('规则问题不外发'));
   for(const [action,query,answer] of [
     ['seekHelp',['找找怎么玩','我也可以找星星吗','请问，怎么才能玩寻物呀？','那个图标要在哪找','没入队也能找爱心吗','找图标要发什么'],/一二.*布布/],
-    ['paceHelp',['我没进队能投票吗','我这个没进队的能投票吗'],/慢走.*常速.*加速/],
+    ['campHelp',['我没进队能投票吗','我这个没进队的能投票吗'],/一二加油.*布布加油.*10票.*8秒/],
   ])for(const text of query){
     assert.deepEqual(hostedCommand(text),{action},text);
     assert.equal(chat(text).intent,action,text);
@@ -43,7 +43,7 @@ test('寻物与天气问法优先解释规则，不开题、不改天气、不�
     assert.match(g.host.recent[0].text,/天气跟着场地走/);
     assert.equal(g.weather,sky);
   }
-  assert.equal(g.host.poll,null);
+  assert.ok(!Object.hasOwn(g.snapshot().host,'poll'));
   assert.equal(chat('找找').intent,'play');
   assert.equal(g.activities.active.kind,'seek');
 });
@@ -63,35 +63,16 @@ test('还没有入队的观众问怎么玩，优先说明免费互动，不登�
   assert.equal(io.summary().interaction.gifts,0);
 });
 
-test('步速疑问按开票前、投票中、结算后分别回答，只有明确指令才计票',()=>{
-  const {g,chat,cues}=session(()=>assert.fail('步速由现场状态回答'));
-  const ask=(text,re)=>{
-    const before=cues.length;
-    assert.ok(chat(text).intent,text);
-    assert.equal(cues.length,before+1,text);
-    assert.match(cues.at(-1).roomAnswer,re,text);
-  };
-  g.tick(29.4);
-  ask('加速',/还有31秒/);
-  ask('什么时候可以加速？',/还有31秒/);
-  ask('步速投票结果',/还有31秒/);
-  assert.equal(g.host.poll,null);
-  g.tick(31);
-  ask('投票还剩几秒',/投票还剩15秒/);
-  ask('步速投票持续多久',/持续15秒/);
-  ask('现在是慢走吗',/常速/);
-  assert.equal(g.host.poll.byViewer.size,0);
-  chat('慢走');
-  g.tick(11);
-  ask('投票结果是什么',/还剩4秒/);
-  ask('现在是什么速度',/常速/);
-  assert.deepEqual(g.snapshot().host.poll,{slow:1,normal:0,fast:0});
-  g.tick(4.6);
-  for(const query of ['投票结果是什么','什么时候能再投票','我可以改票吗','怎么加速','加速'])
-    ask(query,/投票已结束.*慢走.*下场/);
-  ask('当前步速',/慢走/);
-  assert.equal(g.host.pace,'slow');
-  assert.equal(g.host.poll,null);
+test('开始一分钟前后询问加速方式只解释应援口令，不改变队伍、票数或速度',()=>{
+  const {g,chat,cues}=session(()=>assert.fail('加速规则不外发'));
+  for(const second of [29,60,65,75,180,570]){
+    g.tick(second-g.elapsed);
+    const before=g.camps.snapshot();
+    assert.equal(chat('怎么加速').intent,'campHelp');
+    assert.match(cues.at(-1).roomAnswer,/一二加油.*布布加油.*10票.*8秒/);
+    assert.deepEqual(g.camps.snapshot(),before);
+    assert.ok(!Object.hasOwn(g.snapshot().host,'poll'));
+  }
 });
 
 test('明确的比心动作请求只给指定小熊应援，礼物名或复述不触发动作',()=>{

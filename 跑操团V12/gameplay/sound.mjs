@@ -1,6 +1,6 @@
-import {STEP_SECONDS as STEP} from './game.mjs';
+import {STEP_SECONDS as STEP,RACE_LAPS} from './game.mjs';
 import {Background,clipStart} from './background.mjs';
-import {instruments,march,pitch} from './score.mjs';
+import {instruments,march,pitch,sprintPulse} from './score.mjs';
 
 export const defaults={music:67,steps:22,voice:82,effects:47};
 const warmup=[60,0,64,67,69,0,67,64,62,0,65,69,67,64,62,0];
@@ -9,8 +9,6 @@ const chimes={
   candy:[65,69,72,77],wand:[67,72,76,79,84],
   rose:[76,72,67],weather:[79,81,76],photo:[72,76,79,84,88]
 };
-// A rising arpeggio accelerates into the launch.
-const flowerLift=[[67,0],[72,.090],[76,.168],[79,.234],[84,.288],[88,.330]];
 // All cues use the same game clock as the canvas. Queue one snapshot ahead so even
 // a background tab can play between updates, without relying on requestAnimationFrame.
 export class RunAudio {
@@ -115,7 +113,7 @@ export class RunAudio {
   }
   chime(kind,at) {
     if (kind==='popper') {
-      for (const [note,delay] of flowerLift) this.play('effects','mallet',at+delay,.22,pitch(note));
+      this.play('effects','nitro',at,.32);
       return;
     }
     const notes=chimes[kind] || [76,79];
@@ -134,13 +132,19 @@ export class RunAudio {
     }
   }
   running(s,at) {
+    const lap=Math.floor(s.distance+1e-8)+1;
+    const sprint=lap>RACE_LAPS-5 && lap<=RACE_LAPS;
     while (this.next*STEP<=s.now+.27) {
       const k=this.next++, due=Math.max(at,this.origin+k*STEP);
       const side=k%2 ? 'right' : 'left';
       this.play('steps',side,due,k%2 ? .38 : .45,1+(k%3)*.036);
       // All courses share the original recording. The old synthesized march
       // only covers an unavailable audio file or an unsupported MP3 decoder.
-      if(!this.bg)march(k,(key,level,rate=1,delay=0)=>this.play('music',key,due+delay,level,rate));
+      if(!this.bg || sprint){
+        const note=(key,level,rate=1,delay=0)=>this.play('music',key,due+delay,level,rate);
+        if(!this.bg)march(k,note);
+        if(sprint)sprintPulse(k,lap===RACE_LAPS,note);
+      }
     }
   }
   update(s) {
@@ -172,6 +176,8 @@ export class RunAudio {
     if (this.last!==undefined && (s.now<this.last || s.now-this.last>.75 || Math.abs(drift)>.55)) this.stop();
     const fresh=this.last===undefined;
     const change=this.mode!==mode;
+    const startNitro=this.mode==='lobby' && mode==='run' && s.elapsed<1 &&
+      (s.camps?.yi?.nitro>0 || s.camps?.bu?.nitro>0);
     const starting=change && mode==='run' && this.cue===clipStart;
     if (change) {
       this.fade();
@@ -179,6 +185,11 @@ export class RunAudio {
       this.next=Math.ceil(s.now/STEP);
       this.mode=mode;
       if (mode==='run') this.startMusic(s);
+      // A warm-up gift starts on the whistle, after the feed has been reset.
+      if (startNitro) {
+        this.chime('popper',at);
+        this.lastChime=s.now;
+      }
     } else {
       this.origin+=drift*.14;
     }

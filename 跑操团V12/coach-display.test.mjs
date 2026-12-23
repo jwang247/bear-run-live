@@ -42,7 +42,7 @@ function frame(calls){
   assert.fail('缺少卡片外框');
 }
 
-test('热身、开跑、投票时无字熊爪窗固定在左下，右下礼物板保持完整且不挡跟拍区',t=>{
+test('热身、开跑和最后一圈时无字熊爪窗固定在左下，右下礼物板保持完整且不挡跟拍区',t=>{
   globalThis.Path2D=class {};
   t.after(()=>delete globalThis.Path2D);
   const draw=coachDesk();
@@ -56,8 +56,8 @@ test('热身、开跑、投票时无字熊爪窗固定在左下，右下礼物�
     assert.ok(status);
     const [,,x,y,width]=status;
     assert.ok(y>0 && y<teamFrame.top);
-    for(const [lobby,poll] of [[{time:4,remaining:26},null],[null,null],[null,{slow:1234,normal:2000,fast:1766}]]){
-      const s={...state,lobby,host:{...state.host,gifts:true,poll}};
+    for(const [lobby,elapsed] of [[{time:4,remaining:26},0],[null,60],[null,580]]){
+      const s={...state,lobby,elapsed,host:{...state.host,gifts:true}};
       const calls=capture(draw,s),desk=frame(calls);
       assert.ok(calls.some(([op])=>op==='clip'));
       assert.ok(calls.every(([op])=>op!=='fillText' && op!=='strokeText'));
@@ -65,7 +65,7 @@ test('热身、开跑、投票时无字熊爪窗固定在左下，右下礼物�
         top:pawWindow.y,bottom:pawWindow.y+pawWindow.height});
       const hud=capture(menu,s),board=frame(hud);
       assert.ok(hud.some(([op,label])=>op==='fillText' && label==='小心心'));
-      assert.equal(hud.some(([op,label])=>op==='fillText' && label==='弹幕投步速'),!!poll);
+      assert.equal(hud.some(([op,label])=>op==='fillText' && label==='弹幕投步速'),false);
       assert.ok(desk.right<270 && board.left>270);
       assert.ok(board.top>teamFrame.bottom && board.bottom<=880);
       assert.ok(board.top>=650 && desk.top>=780);

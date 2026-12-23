@@ -241,59 +241,71 @@ test('候跑问答显示实时热身倒计时，跑操的时间和圈数按现�
   gift('小心心');depart();
   g.tick(LAP);
   assert.ok(Math.abs(g.distance-1)<1e-9);
-  chat('还剩几圈');assert.match(latest(),/第2圈.*271秒/);
-  chat('时间');assert.match(latest(),/271秒/);
+  chat('还剩几圈');assert.match(latest(),/第2圈.*剩19圈/);
+  chat('一共跑几圈');assert.match(latest(),/每圈400米.*先跑完20圈/);
+  chat('时间');assert.match(latest(),/预计还剩570秒/);
   g.tick(60-LAP);
-  assert.ok(g.host.poll);
-  chat('加速');g.tick(15);
-  assert.equal(g.host.pace,'fast');
-  g.tick(LAP);
-  assert.ok(Math.abs(g.distance-75/LAP-1.24)<1e-9);
+  assert.equal('poll' in g.snapshot().host,false);
+  chat('加速');g.tick(LAP);
+  assert.ok(Math.abs(g.distance-3)<1e-9);
   chat('第几圈了');assert.match(latest(),/第4圈/);
-  g.tick(ROUND-g.elapsed);assert.equal(g.phase,'photo');
+  chat('时间');assert.match(latest(),/预计还剩510秒/);
+  g.tick(g.remaining);assert.equal(g.phase,'photo');
   chat('时间');assert.match(latest(),/合影/);
   g.tick(PHOTO);assert.equal(g.phase,'lobby');
-  assert.equal(g.paceFactor,1);
   chat('上场回顾');assert.match(latest(),/1名队员/);
 });
 
-test('步速怎么投、何时开票和改票只解释规则，不代投或误答场地、天气和入队',()=>{
+test('加速问题只解释应援，旧步速口令不计票，天气和场地独立回答',()=>{
   const {g,chat,depart,latest,cues}=boot(false);
   g.host.open();
   const check=(query,intent,line)=>{
     assert.equal(chat(query).intent,intent,query);
     assert.match(latest(),line,query);
-    assert.doesNotMatch(latest(),/礼物|教练|主持|已选|改投/);
-    if(intent!=='weather')assert.doesNotMatch(latest(),/本场是|天气/);
+    assert.doesNotMatch(latest(),/慢走|常速|步速|开票|已选|改投/);
     assert.equal(cues.at(-1).cue.roomAnswer,latest().split(' · ')[1],query);
     assert.ok(speechText(cues.at(-1).cue.roomAnswer),query);
   };
-  check('步速投票什么时候开始？','paceWhen',/开跑60秒.*持续15秒/);
-  check('平票怎么办','paceRules',/平票或无人投票维持原速/);
   for(const text of ['怎么投票','如何参与投票','投票怎么玩','投票发什么','投票怎么投','投票'])
-    check(text,'paceHelp',/慢走.*常速.*加速/);
-  check('投票时间','paceDuration',/开跑60秒.*持续15秒/);
-  check('投票规则','paceRules',/票数最多的步速生效/);
-  assert.equal(g.host.poll,null);
+    check(text,'campHelp',/一二加油.*布布加油.*免费应援.*10票.*8秒/);
+  check('投票规则','campRules',/可重复投.*10票.*8秒/);
   depart();g.tick(60);
-  for(const query of ['步速投票怎么玩','速度怎么投票','我没进队能投步速吗','请问，怎么加速呀？']){
-    check(query,'paceHelp',/不用入队.*慢走.*常速.*加速/);
+  for(const query of ['步速投票怎么玩','我没进队能投步速吗','请问，怎么加速呀？','主持人，怎么加速','怎么给布布加速','没入队能投票吗','加速']){
+    check(query,'campHelp',/一二加油.*布布加油.*免费应援.*10票.*8秒/);
   }
-  check('怎么投票？','paceHelp',/慢走.*常速.*加速/);
-  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:0});
-  chat('加速');
-  for(const query of ['怎么改票','能不能改票','还可以改投吗','步速投票怎么改票？']){
-    check(query,'paceChange',/重发.*慢走.*常速.*加速.*改票/);
-  }
-  check('步速投票平票怎么办？','paceRules',/票数最多.*平票或无人投票维持原速/);
   check('换天气要多少票','weather',/天气跟着场地走/);
-  assert.deepEqual(g.snapshot().host.poll,{slow:0,normal:0,fast:1});
   assert.equal(g.players.length,0);
-  chat('慢走');g.tick(15);
-  assert.equal(g.host.pace,'slow');
-  check('没人投票会怎样','paceRules',/维持原速/);
-  check('怎么投票','paceHelp',/本场投票已结束/);
   assert.equal(chat('改投雪地').intent,'venueHelp');
+  assert.equal('poll' in g.snapshot().host,false);
+  assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
+});
+
+test('攻防和氮气问答只解释效果，不发礼物也不投票',()=>{
+  const {g,chat,depart,latest}=boot();
+  depart();
+  for(const [query,intent,line] of [
+    ['鲜花有什么用','flower',/本队氮气加速6秒.*4米/],
+    ['玫瑰有什么用','banana',/对方.*香蕉皮.*3秒.*2米/],
+    ['水枪扫射','water',/水枪.*对方.*5秒.*4米/],
+    ['墨镜','emperor',/龙袍.*龙轿.*金龙.*本队加速60秒/],
+    ['闪耀星辰','car',/跑车.*蓝紫星轨.*本队加速60秒/],
+    ['水枪和香蕉皮叠加吗','attackHelp',/取较强.*6秒.*4秒.*减半/],
+    ['龙轿和跑车叠加吗','rideHelp',/共用.*120秒/],
+    ['加速能叠加吗','boostHelp',/应援.*氮气.*坐骑.*叠加/],
+    ['怎么让对方减速','debuffHelp',/水枪.*5秒.*香蕉皮.*3秒/],
+    ['什么礼物能加速','powerHelp',/鲜花.*墨镜.*闪耀星辰.*本队加速/],
+    ['换派后礼物算谁的','giftCamp',/不加应援票.*送出时.*不转移/]
+  ]){
+    assert.equal(chat(query).intent,intent,query);
+    assert.match(latest(),line,query);
+  }
+  assert.equal(g.players.length,0);
+  assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
+  g.tick(ROUND-10);
+  chat('墨镜');assert.match(latest(),/本场.*冲线/);
+  chat('公主抱');assert.match(latest(),/排到下一场/);
+  g.tick(8);
+  chat('鲜花');assert.match(latest(),/排到下一场/);
 });
 
 test('最后两秒和合影期间只排礼物，反复发送报名不能占座或改变排位',()=>{
@@ -327,7 +339,7 @@ test('满员与轿子跨场按可用席位拒绝，已受理礼物不会在下�
   for(let i=0;i<LIMIT;i++)gift('小心心','队员'+i);
   assert.equal(chat('报名','等候').intent,'signup');
   assert.match(latest(),/本场已满/);
-  depart();g.tick(ROUND-4);gift('墨镜','队员0');g.tick(4);
+  depart();g.tick(ROUND-4);gift('墨镜','队员0');g.tick(g.remaining);
   chat('报名','队员0');
   assert.match(latest(),/下一场保留席位/);
   for(let i=1;i<LIMIT;i++)gift('小心心','下场'+i);
@@ -364,6 +376,7 @@ test('一二和布布各自保留礼物牵手位，公主抱仍优先选择空�
   const {team}=runningOrder(g.snapshot());
   assert.equal(team.find(p=>p.id===a.id).mate,-1);
   assert.equal(team.find(p=>p.id===b.id).mate,-2);
+  chat('一二加油',d.name);
   gift('爱你呦',c.name);
   assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
   chat('怎么和一二牵手');assert.match(latest(),/天鹅之梦/);
@@ -506,7 +519,7 @@ for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条�
   for(const {cue} of cues)if(cue.roomAnswer)assert.ok(speechText(cue.roomAnswer) && isFactIntent(cue.fact));
   const {comments,gifts:giftEvents,ignored,failed}=api.summary().interaction;
   assert.equal(comments+giftEvents+ignored+failed,receipts);
-  assert.ok(receipts>2800 && duplicates>600 && g.round>=7);
+  assert.ok(receipts>2800 && duplicates>600 && g.round>=4);
   assert.equal(receipts+unmatched,3000);
   t.diagnostic('仅过滤含糊弹幕「来点花花」'+unmatched+' 条，模拟结构化礼物解析遗漏 0 条。');
   assert.ok(g.host.grouped>0 && g.host.skipped<receipts/10);

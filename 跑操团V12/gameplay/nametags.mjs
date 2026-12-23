@@ -2,6 +2,12 @@ import {box,clamp,fontSpec,text} from './field.mjs';
 
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 const memo=new Map();
+export const campStyle={
+  yi:{label:'一二派',cheer:'一二加油',ink:'#871339',tint:'#ffe1eb',rim:'#e52b62',
+    bright:'#ff729c',road:['#fa7294','#ff9eb7','#f77096']},
+  bu:{label:'布布派',cheer:'布布加油',ink:'#074780',tint:'#dbf3ff',rim:'#0875c9',
+    bright:'#43c8ff',road:['#47a4eb','#83ccff','#4caded']},
+};
 
 // Split at whole graphemes nearest the visual midpoint, including emoji and
 // combining marks. Keep measurements out of the animation loop.
@@ -40,7 +46,7 @@ export function drawName(c,layout,x,y,color,align='center') {
   lines.forEach((line,i)=>text(c,line,x,y+(i-(lines.length-1)/2)*(font+1),font,width,color,800,align));
 }
 
-// Mark the five in-game companions directly on their name tags.
+// Mark the four in-game companions directly on their name tags.
 export function virtualStar(c,x,y,size=6) {
   c.beginPath();
   for (let i=0;i<8;i++) {
@@ -80,7 +86,7 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
       const dx=Math.abs(x-peer.x);
       if (dx>=36 && Math.abs(top-peer.top)<9) gap=Math.min(gap,dx);
     }
-    const packed=tags.length>=23;
+    const packed=tag.packed || tags.length>=23;
     const compact=gap<57 && !packed && !high && !leader && name.length<=11;
     const size=high?15:leader?14:gap<95 || tags.length>18?11.5:12.7;
     const max=high?182:leader?140:compact?32:packed?63:Math.min(tags.length>18?85:104,Math.max(60,Math.floor(gap)-11));
@@ -88,19 +94,19 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
     const narrow=high?110:leader?86:68;
     for (const limit of max>narrow?[max,narrow]:[max]) {
       const mark=tag.companion ? 12 : 0;
-      const layout=fitName(c,name,Math.max(28,limit-mark),size,3);
+      const layout=fitName(c,name,Math.max(28,limit-mark),size,(tag.packed || tag.companion) && name.length<=7?2:3);
       if (limit!==max && best && best.w<=limit+10) break;
       const w=Math.max(high?53:packed?27:compact?32:41,layout.width+mark+(high?10:compact||packed?5:8)),h=Math.ceil(layout.height)+(high?6:4);
       const shift=Math.min(w*.32,29);
       const under=bottom-top+h;
-      const choices=[[0,0,0],[-shift,0,12],[shift,0,12],[0,-h-2,27],[0,under,34],
+      const choices=[[0,0,0],[-shift,0,12],[shift,0,12],[0,-h-2,tag.packed?67:27],[0,under,34],
         [-shift,under,53],[shift,under,53],[-shift,-h-2,58],[shift,-h-2,58]];
-      // Use the open grass on either side of the track when three lanes
-      // are full. An outside tag and a short leader line keep faces clear.
-      if(packed || gap<70){
+      // Let longer names move out to the grass before stacking them
+      // over a different bear's head.
+      if(packed || gap<70 || tag.camp){
         const side=w/2+(bottom-top)*.46+3;
         for(const dx of [-side,side]){
-          choices.push([dx,under*.5,70],[dx,0,78],[dx,under,91]);
+          choices.push([dx,under*.5,tag.packed?45:70],[dx,0,78],[dx,under,91]);
         }
       }
       for (const [dx,dy,cost] of choices) {
@@ -143,17 +149,19 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
       c.beginPath();
       c.moveTo(x,y);
       c.lineTo(tag.x,below?tag.bottom:tag.top);
-      c.strokeStyle=tag.high?'#a95b1e':'#705541';
+      c.strokeStyle=tag.high?'#a95b1e':campStyle[tag.camp]?.ink??'#705541';
       c.lineWidth=1.2;
       c.stroke();
     }
   }
   for (const {x,y,w,h,layout,tag} of placed.reverse()) {
     const {high,leader}=tag;
-    box(c,x-w/2,y-h/2,w,h,6,high?'#ffeb81':leader?'#cd343e':'#fffef5fa',
-      high?'#a95b1e':'#4d382845',high?1.5:1,1.5);
+    const badge=campStyle[tag.camp];
+    const solid=badge&&!tag.companion&&!high&&!leader;
+    box(c,x-w/2,y-h/2,w,h,6,high?'#ffeb81':leader?'#cd343e':solid?badge.ink:badge?.tint??'#fffef5fa',
+      solid?'#fffdf3':badge?.rim??(high?'#a95b1e':'#4d382845'),high||badge?1.5:1,1.5);
     if(tag.companion)virtualStar(c,x-w/2+8,y,5.8);
-    drawName(c,layout,x+(tag.companion?6:0),y,leader&&!high?'white':'#282019');
+    drawName(c,layout,x+(tag.companion?6:0),y,(leader&&!high)||solid?'white':badge?.ink??'#282019');
   }
   c.restore();
 }

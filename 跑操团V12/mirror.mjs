@@ -108,7 +108,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
     const h=latest.host;
     if(!fresh())return {...latest,paused:true,source:lost(),coach:null,commentary:null,liveReplies:false,
       host:{...h,ready:false,reason:!h.ready&&h.reason?h.reason:'offline',gifts:false,
-        feedback:null,poll:null,pollSeconds:0}};
+        feedback:null}};
     const gifts=h.gifts && health.director.gifts;
     return gifts===h.gifts?latest:{...latest,host:{...h,gifts}};
   }

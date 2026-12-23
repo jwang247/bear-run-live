@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {pawWindow,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
-import {forecast,header} from './gameplay/track-hud.mjs';
+import {menu,header} from './gameplay/track-hud.mjs';
 import {launchMode} from './start.mjs';
 
 const screens=[[1206,2622],[9,20],[9,19.5],[9,16]].map(([w,h])=>({...phoneCrop(w,h),top:0,bottom:960}));
@@ -52,34 +52,34 @@ function captureCard(draw){
   return {boxes,labels};
 }
 
-test('步速投票在开跑后才显示，四位票数与字幕同屏也不重叠、不越界',()=>{
-  const poll={slow:1234,normal:2000,fast:1766};
-  const state={source:{connected:true},host:{ready:true,poll,pollSeconds:15},players:[],elapsed:60};
-  const {boxes:[score]}=captureCard(c=>header(c,state,2.5,60));
-  for(const patch of [{source:{connected:false}},{lobby:{time:0,hop:null}},{paused:true},
-    {host:{ready:true,poll:null},votes:{sun:2,snow:1,rain:1}}]){
-    assert.deepEqual(captureCard(c=>forecast(c,{...state,...patch})),{boxes:[],labels:[]});
-  }
-  for(const caption of [null,{speaker:'布布',label:'AI',text:'松露，今天想去哪个操场呀？'},
-    {speaker:'一二',label:'',text:'给你看我新学的热身动作！'}]){
-    const {boxes:[frame,...cells],labels}=captureCard(c=>forecast(c,state,caption));
-    assert.equal(cells.length,3);
-    assert.ok(frame.top>score.bottom && frame.bottom<teamFrame.top);
-    for(const crop of screens)assert.ok(inside(frame,crop));
-    const visible=labels.map(t=>t.label);
-    assert.ok(visible.includes('弹幕投步速') && visible.includes('剩 15 秒 · 可改票'));
-    if(caption){
-      assert.ok(visible.includes([caption.label,caption.speaker].filter(Boolean).join(' · ')));
-      assert.ok(visible.includes(caption.text));
+test('满员时双熊标题、冲刺提醒、距离与字幕在所有手机裁切内且互不遮挡',t=>{
+  globalThis.Path2D=class {};
+  t.after(()=>delete globalThis.Path2D);
+  const state={source:{connected:true},host:{ready:true},players:Array(51).fill({}),elapsed:60,
+    camps:{lead:'bu',gap:1120}};
+  for(const progress of [2,15,18.9,19.01,19.999]){
+    const {boxes:[score],labels:status}=captureCard(c=>header(c,state,progress,60));
+    for(const crop of screens)assert.ok(inside(score,crop));
+    for(const [i,line] of status.entries()){
+      assert.ok(inside(line,score),line.label);
+      for(const other of status.slice(i+1))assert.ok(disjoint(line,other),line.label+' / '+other.label);
     }
-    for(const [i,line] of labels.entries()){
-      assert.ok(inside(line,frame),line.label);
-      for(const other of labels.slice(i+1))assert.ok(disjoint(line,other),line.label+' / '+other.label);
+    for(const caption of [null,{speaker:'布布',label:'AI',text:'松露，今天想去哪个操场呀？'},
+      {speaker:'一二',label:'',text:'给你看我新学的热身动作！'},
+      {speaker:'主持人',text:'一二布布跑操团，两边的小熊都在做最后的冲刺。'}]){
+      const {boxes,labels}=captureCard(c=>menu(c,state,60,caption));
+      const bubble=boxes.find(box=>box.top>score.bottom && box.bottom<teamFrame.top);
+      const lines=labels.filter(l=>l.top>score.bottom && l.bottom<teamFrame.top);
+      if(!caption){
+        assert.equal(bubble,undefined);
+        assert.deepEqual(lines,[]);
+        continue;
+      }
+      for(const crop of screens)assert.ok(inside(bubble,crop));
+      assert.equal(lines.length,2);
+      assert.equal(lines[1].label,caption.text);
+      assert.ok(disjoint(lines[0],lines[1]));
+      for(const line of lines)assert.ok(inside(line,bubble));
     }
-    const captions=cells.map(cell=>{
-      assert.ok(inside(cell,frame));
-      return labels.filter(line=>inside(line,cell)).map(line=>line.label).join('').replace(/\s/g,'');
-    });
-    assert.deepEqual(captions,['慢走1234票','常速2000票','加速1766票']);
   }
 });

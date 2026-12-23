@@ -58,10 +58,10 @@ test('无人输入连续三轮，双熊闲聊按场景轮换，不虚构观众�
   assert.equal(io.summary().interaction.comments+io.summary().interaction.gifts,0);
   assert.equal(io.summary().interaction.lastHandledMs,null);
   assert.equal(g.players.length+g.pending.length,0);
-  assert.equal(host.seq,3);
-  assert.ok(host.recent.every(item=>item.kind==='coach' && item.decision.total===0));
+  assert.equal(host.seq,0);
+  assert.deepEqual(host.recent,[]);
   assert.equal(g.jumpsThisRound,0);
-  assert.equal(host.poll,null);
+  assert.ok(!Object.hasOwn(g.snapshot().host,'poll'));
 });
 
 test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，超时自行揭晓，无人也可补水',async t=>{
@@ -96,7 +96,7 @@ test('寻物结算只回应真实评论，未揭晓时加油不抢走图标，�
   assert.equal(calls(),0);
 });
 
-test('安静时闲聊可关，投票、暂停、未读清的礼物、合影、掉线优先',async t=>{
+test('开跑一分钟后仍可寻物和应援，暂停、未读清的礼物、合影、掉线优先',async t=>{
   const {g,host,command,wait,director,lines,send}=setup(t,{preview:false});
   assert.ok(command('open').ok);
   assert.ok(command('guide',false).ok);
@@ -104,15 +104,17 @@ test('安静时闲聊可关，投票、暂停、未读清的礼物、合影、�
   assert.ok(command('guide',true).ok);
   host.attention('check');
   await wait(70);assert.ok(lines.length>=2);
-  assert.ok(host.poll);
+  assert.equal(g.elapsed,60);
   assert.equal(g.snapshot().activity,null);
-  const beforeVote=lines.length;
-  await wait(12.5);
-  assert.ok(lines.length>beforeVote);
-  assert.ok(send('加速').ok);
-  assert.equal(host.poll.result.fast,1);
+  assert.equal(send('找找').intent,'play');
+  const target=g.snapshot().activity.target;
+  assert.ok(send('一二加油').ok);
+  assert.equal(g.snapshot().activity.target,target);
+  await wait(16);
+  assert.equal(g.camps.snapshot().yi.votes,1);
+  assert.equal(g.snapshot().activity,null);
+  assert.ok(host.recent.every(item=>!item.decision));
   const paused=lines.length;
-  await wait(2.5);assert.equal(host.poll,null);
   assert.ok(command('pause').ok);
   await wait(40);assert.equal(lines.length,paused);
   assert.ok(command('open').ok);

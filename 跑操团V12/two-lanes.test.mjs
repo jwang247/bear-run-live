@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LobbyGame,WARMUP} from './lobby.mjs';
+import {LIMIT,ROUND,PHOTO} from './gameplay/game.mjs';
+import {track,trackLayer,runningOrder} from './gameplay/field.mjs';
+import {teamScene,startingLine} from './gameplay/paint.mjs';
+import {venues} from './gameplay/venues.mjs';
+import {campStyle} from './gameplay/nametags.mjs';
+
+const shapes=['oval','square'];
+const snap=g=>({...g.snapshot(),source:{connected:true,preview:true}});
+const gift=(g,uid,gift='小心心')=>g.dispatch({type:'gift',name:uid,uid,gift});
+function checkTeam(team){
+  for(const p of team){
+    assert.ok(p.camp==='yi' || p.camp==='bu');
+    assert.equal(p.white,p.camp==='yi');
+    assert.ok(p.white ? p.lane>-.5 && p.lane<1 : p.lane>1 && p.lane<2.5);
+  }
+}
+
+test('所有场地只铺两层跑道，共用中央一条分界线',t=>{
+  const fills=[],paths=[];
+  let edge=[];
+  const c=new Proxy({
+    beginPath(){edge=[];},
+    ellipse(x,y,rx){edge.push(rx);},
+    roundRect(x,y,w){edge.push(w/2);},
+    createLinearGradient(){return {stops:[],addColorStop(_,color){this.stops.push(color);}};},
+    fill(rule){
+      if(rule!=='evenodd')return;
+      fills.push(this.fillStyle.stops);
+      paths.push([...new Set(edge)]);
+    }
+  },{get:(o,k)=>o[k]??(()=>{})});
+  const previous=globalThis.document;
+  t.after(()=>{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;});
+  globalThis.document={createElement:()=>({getContext:()=>c})};
+  for(const venue of venues)for(const shape of shapes){
+    fills.length=paths.length=0;
+    trackLayer(venue,shape,campStyle);
+    assert.deepEqual(fills,[campStyle.yi.road,campStyle.bu.road]);
+    assert.deepEqual(paths,[[264,174],[174,84]]);
+  }
+});
+
+test('每场开局始终三白对三棕，陪跑改名不换形，冲刺和满员不借道',()=>{
+  for(const trackShape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=trackShape;
+    for(let round=0;round<3;round++){
+      const check=s=>{
+        const {team}=runningOrder(s);
+        checkTeam(team);
+        assert.equal(team.length,6);
+        for(const [camp,lane] of [['yi',.25],['bu',1.75]]){
+          const side=team.filter(p=>p.camp===camp);
+          assert.equal(side.length,3);
+          assert.ok(side.every(p=>p.lane===lane));
+          assert.equal(side.filter(p=>p.pacer).length,1);
+        }
+      };
+      check(startingLine(snap(g)));
+      g.tick(WARMUP);check(snap(g));
+      g.tick(ROUND);g.tick(PHOTO);
+    }
+    const s=snap(g);
+    for(let count=1;count<=LIMIT;count++)for(const camp of ['yi','bu']){
+      s.players=Array.from({length:count},(_,i)=>({id:i+1,camp,white:camp!=='yi'}));
+      for(const lead of [-1,0,1]){
+        s.camps.yi.meters=32*Math.max(0,lead);
+        s.camps.bu.meters=32*Math.max(0,-lead);
+        const {team}=runningOrder(s,.23);
+        checkTeam(team);
+        assert.equal(team.length,count+6);
+        assert.ok(team.filter(p=>p.id>0).every(p=>p.camp===camp));
+      }
+    }
+  }
+});
+
+test('每派两只陪跑计入队列，4 位观众单列、5 位双列，换派后分别重排',()=>{
+  const g=new LobbyGame({preview:true,runningOrder});
+  const add=(uid,camp)=>{
+    g.camps.pick(uid,camp);
+    assert.ok(gift(g,uid).ok);
+  };
+  const check=(yi,bu)=>{
+    const {team}=runningOrder(snap(g));
+    checkTeam(team);
+    for(const [camp,count] of [['yi',yi],['bu',bu]]){
+      const pack=team.filter(p=>!p.pacer && p.camp===camp);
+      assert.equal(pack.filter(p=>p.companion).length,2);
+      assert.equal(pack.length,count+2);
+      const columns=Map.groupBy(pack,p=>p.lane);
+      assert.deepEqual([...columns.values()].map(col=>col.length),count===5?[4,3]:[6]);
+      for(const p of pack)assert.equal(p.packed,count===5);
+    }
+  };
+  for(const camp of ['yi','bu'])for(let i=0;i<4;i++)add(camp+i,camp);
+  check(4,4);
+  add('小叶','yi');
+  check(5,4);
+  g.tick(WARMUP);
+  g.camps.pick('小叶','bu');
+  check(4,5);
+  g.camps.pick('小叶','yi');
+  check(5,4);
+});
+
+test('同一个昵称频繁换派，旧位置不会带着新熊形穿过另一条跑道',()=>{
+  for(const shape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=shape;
+    gift(g,'星星');g.tick(WARMUP);g.tick(4);
+    const slots=new Map();
+    for(const side of ['yi','bu','yi','bu','yi']){
+      g.camps.pick('星星',side);
+      for(const dt of [0,.016,.12,.25]){
+        g.tick(dt);
+        const s=snap(g);
+        const {group,order}=teamScene(s,s.now,s.front,slots);
+        checkTeam(order.team);
+        const a=group.find(a=>a.p.id===1);
+        assert.equal(a.p.camp,side);
+        const pos=track(s.front,a.p.row,side==='yi'?.25:1.75,shape);
+        assert.ok(Math.hypot(pos.x-a.x,pos.y-a.y)<1e-6);
+      }
+    }
+  }
+});
+
+test('公主抱无同派观众时搭档颜色跟随发起者，队长仍各领一队',()=>{
+  const g=new LobbyGame({preview:true,runningOrder});
+  gift(g,'小晴','爱你呦');g.tick(WARMUP);g.tick(2);
+  for(const camp of ['yi','bu']){
+    g.camps.pick('小晴',camp);
+    const s=snap(g);
+    const {group}=teamScene(s,s.now,s.front,new Map());
+    const actor=group.find(a=>a.feature==='hug');
+    assert.equal(actor.partner.white,camp==='yi');
+    assert.equal(actor.partner.camp,camp);
+    assert.equal(group.filter(a=>a.p.pacer).length,2);
+    assert.equal(g.players.length,1);
+  }
+});
+
+test('单列连同队长不超过四分之一圈，六名队员通过最紧的弯道仍留有空间',()=>{
+  for(const shape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=shape;
+    for(let i=0;i<8;i++)gift(g,'队员'+i);
+    const s=snap(g);
+    for(const camp of ['yi','bu']){
+      const file=runningOrder(s).team.filter(p=>p.camp===camp);
+      assert.equal(file.length,7);
+      assert.ok(file.at(-1).row-file[0].row<=5);
+      for(let i=0;i<256;i++){
+        const pts=file.map(p=>track(i/256,p.row,p.lane,shape));
+        for(let j=1;j<pts.length;j++){
+          assert.ok(Math.hypot(pts[j].x-pts[j-1].x,pts[j].y-pts[j-1].y)>=(j===1?50:36));
+        }
+      }
+    }
+  }
+});
+
+test('直道每派宽 90 逻辑像素，两列中心相隔 45，切换时保留原本的熊身大小',()=>{
+  for(const shape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=shape;
+    const pair=i=>{
+      for(const camp of ['yi','bu']){
+        const uid=camp+i;
+        g.camps.pick(uid,camp);
+        gift(g,uid);
+      }
+    };
+    for(let i=0;i<4;i++)pair(i);
+    g.tick(WARMUP);g.tick(6);
+    const frame=()=>teamScene(snap(g),g.now,.25,new Map()).group;
+    const single=frame().filter(a=>!a.p.pacer);
+    pair(4);g.tick(6);
+    const both=frame().filter(a=>!a.p.pacer);
+    for(const before of single){
+      assert.equal(both.find(a=>a.p.id===before.p.id).size,before.size);
+    }
+    for(const [side,edge] of [['yi',-.5],['bu',1]]){
+      const x=lane=>track(.25,0,lane,shape).x;
+      const files=[...new Set(both.filter(a=>a.p.camp===side).map(a=>x(a.p.lane)))].sort((a,b)=>b-a);
+      assert.equal(x(edge)-x(edge+1.5),90);
+      assert.equal(files[0]-files[1],45);
+      assert.equal(x(edge)-files[0],22.5);
+      assert.equal(files[1]-x(edge+1.5),22.5);
+    }
+  }
+});
+
+test('内道双列通过起跑线前后，队员坐标连续且在数值范围内',()=>{
+  for(const shape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=shape;
+    for(let i=0;i<5;i++){
+      g.camps.pick('蓝'+i,'bu');
+      gift(g,'蓝'+i);
+    }
+    g.tick(WARMUP);g.tick(10);
+    const s=snap(g);
+    const slots=new Map();
+    const line=runningOrder(s).team.find(p=>p.id===-2).row/20;
+    let previous;
+    for(const dx of [-1e-7,-Number.EPSILON/4,0,1e-7]){
+      const {group}=teamScene(s,g.now,line+dx,slots);
+      for(const [i,a] of group.entries()){
+        assert.ok(Number.isFinite(a.x)&&Number.isFinite(a.y));
+        if(previous)assert.ok(Math.hypot(previous[i].x-a.x,previous[i].y-a.y)<.001);
+      }
+      previous=group;
+    }
+  }
+});
