@@ -58,6 +58,8 @@ try {
     }
     Set-Location -LiteralPath $game
     if ($Action -eq 'Check') {
+        & (Join-Path $PSScriptRoot 'StudioThanks.ps1') -SelfTest
+        if (!$?) { throw '公屏致谢离线自检未通过。' }
         & $node .\start.mjs --preview --check
         if ($LASTEXITCODE -ne 0) { throw '素材或编码器自检未通过。' }
         & $node (Join-Path $PSScriptRoot 'smoke-test.mjs')

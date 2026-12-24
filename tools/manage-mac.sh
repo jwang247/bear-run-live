@@ -59,6 +59,12 @@ if [[ $1 != preview ]]; then
     mv "$helper.new" "$helper"
   fi
   "$helper" --self-test
+  thanks=.mac-runtime/StudioThanks
+  if [[ ! -x "$thanks" || tools/StudioThanks.swift -nt "$thanks" ]]; then
+    xcrun swiftc -O tools/StudioThanks.swift -o "$thanks.new" || fail '编译公屏致谢工具失败，请核对 Xcode 命令行工具。'
+    mv "$thanks.new" "$thanks"
+  fi
+  "$thanks" --self-test
 fi
 case $1 in
   check)

@@ -1,20 +1,24 @@
 import {cleanNickname,LIMIT,CAMP_GOAL} from './gameplay/game.mjs';
 import {heartbeatMs} from './events.mjs';
 import {randomUUID} from 'node:crypto';
+import {createPublicThanks,thanksLine} from './public-thanks.mjs';
 
 const fail=reason=>({ok:false,reason});
 const ok={ok:true};
 const transient=new Set(['read_error','slow','timeout','exited','window','panel','layout']);
 const reconnectMs=6000;
 // Keep the real source and output checks independent of audience activity.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, onResume}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, onResume, thanksAdapter}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'idle':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
   let recovery=null, reconnects=0;
   let testOffline=false;
   const available=()=>input!=='idle'&&!testOffline&&summary().source.connected;
+  const thanks=createPublicThanks({clock,invoke:thanksAdapter,allowed:()=>!!(localPanel&&!preview&&
+    input==='panel'&&h.ready&&h.gifts&&!h.notices.unclear&&!h.notices.check&&available()&&output())});
   const pause=reason=>{
+    thanks.stop('interrupted');
     recovery=null;
     if(h.ready){
       breaks++;
@@ -24,6 +28,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     return h.pause(reason);
   };
   function guard(){
+    thanks.guard();
     if(recovery && (clock()>=recovery.until || h.reason!=='offline' ||
        recovery.round!==g.round || !output()))recovery=null;
     if(!h.ready)return;
@@ -78,11 +83,21 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
     return interactions.event(item);
   }
-  const receiver={event,heartbeatUpdate,setReaderHealth:interactions.setReaderHealth,
+  // Only this private callback receives real events from the native panel.
+  // Test inputs, external HTTP events and ordinary comments cannot send.
+  const receiver={heartbeatUpdate,setReaderHealth:interactions.setReaderHealth,bindPanel:thanks.bindPanel,
+    event(item){
+      if(item?.type==='chat' && thanks.echo(item.text))return {status:200,body:{ok:true,ignored:'self'}};
+      const result=event(item);
+      if(result.body?.ok && result.body.action?.type==='gift')void thanks.receipt(item,result.body.action);
+      return result;
+    },
     reviewGifts(count){
       if(input==='panel' && h.ready && h.gifts)h.attention('unclear',count);
+      thanks.guard();
     }};
   function close(){
+    thanks.stop();
     recovery=null;
     if(endReader){const end=endReader;endReader=undefined;end();}
   }
@@ -100,6 +115,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     guard();
     if(!cmd||typeof cmd.action!=='string')return fail('invalid');
     const {action,value}=cmd;
+    if(action==='thanks' && value===false){thanks.stop();return ok;}
     if(action==='log')return {ok:true,items:h.recent};
     if(action==='pause'||action==='close'){
       const result=pause(action==='close'?'closed':'paused');
@@ -129,6 +145,9 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
     if(!h.ready)return fail('paused');
     if(!preview&&!output())return fail('output');
+    if(action==='probeThanks')return thanks.probe(g.round,g.phase);
+    if(action==='thanks')return thanks.confirm(value,g.round,g.phase);
+    if(action==='gifts'&&value===false)thanks.stop();
     if(action==='gifts'&&value===true){
       if(h.notices.unclear)return fail('review');
       const {nextFull,giftWindow}=g.nextInfo();
@@ -141,8 +160,12 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(typeof cmd.name!=='string')return fail('input');
       const name=cleanNickname(cmd.name);
       if(!name || name!==cmd.name.trim())return fail('input');
-      if(action==='trialHeart'||action==='trialBeer')
-        return event({type:'gift',name,gift:action==='trialBeer'?'大啤酒':'小心心',id:randomUUID()}).body;
+      if(action==='trialHeart'||action==='trialBeer'){
+        const result=event({type:'gift',name,gift:action==='trialBeer'?'大啤酒':'小心心',id:randomUUID()}).body;
+        if(result.ok && result.action && !result.action.queued)
+          return {...result,thanksPreview:thanksLine(name,result.action.action)};
+        return result;
+      }
       if(action==='trialCheer'){
         if(g.photo || !['一二加油','布布加油'].includes(value))return fail('input');
         // Same sender, distinct messages. Exercise the normal chat path,
@@ -166,7 +189,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
-      gifts:h.gifts,seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
+      gifts:h.gifts,thanks:thanks.status(),seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
       rejectedWhilePaused,unopenedGifts,disconnects,breaks,reconnecting:!!recovery,reconnects};
   }
   return {event,heartbeatUpdate,refresh,guard,command,status,close,

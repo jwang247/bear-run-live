@@ -92,6 +92,10 @@ html:not([data-window]) canvas#field{border-radius:20px;box-shadow:0 24px 55px #
 .row2 button{flex:1}
 #hostPanel #start{width:100%;margin-bottom:10px}
 #hostPanel #connectPanel{width:100%}
+#thanksPanel{border-top:1px solid #426153;margin-top:12px;padding-top:10px}
+#thanksPanel b{font-size:14px}
+#thanksPanel small{margin-bottom:0}
+#hostPanel #hostThanks[aria-pressed="true"]{color:#592b16;background:#ffd6a0}
 #hostPanel .brief{background:#fff4db;border-color:#ffe9bb;color:#402d20}
 #hostPanel .brief small{color:#745542}
 #hostPanel .brief strong{color:#226245}
@@ -169,6 +173,10 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
       <button id="hostGifts" data-host="gifts" hidden>开启礼物反馈</button>
       <button id="endHost" data-host="close">结束本机活动</button>
       <button id="testSignal" data-host="testSignal" hidden>模拟掉线</button>
+    </div>
+    <div id="thanksPanel" hidden>
+      <div class="statusLine"><b>公屏自动致谢 · 试用</b><button id="hostThanks" type="button" aria-pressed="false" aria-describedby="thanksState">检查公屏</button></div>
+      <small id="thanksState" role="status"></small>
     </div>
   </div>
   <div class="pad brief">

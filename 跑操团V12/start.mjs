@@ -63,6 +63,7 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         const items=track.tick(frame.rows);
         connected=true;
         health.goodReads++;
+        interactions.bindPanel?.(panelPid??0);
         interactions.heartbeatUpdate({connected:true});
         if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
         for (const item of items) interactions.event(item);

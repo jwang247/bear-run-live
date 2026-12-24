@@ -357,7 +357,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       }
       if(url.pathname==='/host'){
         requireRenderer(req);
-        const result=director.command(await readJson(req));
+        const result=await director.command(await readJson(req));
         updateSpeech();
         return send(res,result.ok?200:409,result);
       }

@@ -32,7 +32,7 @@ function desk(){
   const fetch=async(_,request)=>{
     const cmd=JSON.parse(request.body);
     if(cmd.action!=='log')calls.push(cmd);
-    return {json:async()=>({ok:true,items:[]})};
+    return {json:async()=>({ok:true,items:[],...(cmd.action==='probeThanks'?{ticket:'once'}:{})})};
   };
   const code=source.replace(/^import .*$/gm,'').replace('export function hostDesk','function hostDesk');
   const hostDesk=new Script(code+'\nhostDesk').runInNewContext({
@@ -74,6 +74,31 @@ test('切场、断流后恢复、已开启、名额已满时不沿用旧确认',
   }
 });
 
+test('主持台先只读检查，必须确认真实公屏发送，取消、掉线及切场均不沿用授权',async()=>{
+  for(const change of ['accept','cancel','drop','next']){
+    const t=desk();
+    t.frame.host.gifts=true;
+    t.director.thanks={available:true,enabled:false};
+    t.ui.status({director:t.director});
+    const button=t.el('hostThanks');
+    assert.equal(button.textContent,'检查公屏');
+    await button.onclick();
+    assert.match(t.el('confirmTitle').textContent,/真实公屏/);
+    assert.ok(t.dialog.open);
+    assert.deepEqual(t.calls.map(c=>c.action),['probeThanks']);
+    if(change==='drop')t.ui.status({director:{...t.director,breaks:1}});
+    if(change==='next')t.ui.frame({...t.frame,round:2});
+    t.close(change==='cancel'?'cancel':'accept');
+    if(change==='accept')assert.deepEqual(t.calls[1],{action:'thanks',value:'once',round:1,phase:'race'});
+    else assert.equal(t.calls.length,1);
+  }
+  const t=desk();
+  t.director.thanks={available:true,enabled:true,sending:true};
+  t.ui.status({director:t.director});
+  assert.equal(t.el('hostThanks').textContent,'关闭自动发送');
+  await t.el('hostThanks').onclick();
+  assert.deepEqual(t.calls,[{action:'thanks',value:false,round:1,phase:'race'}]);
+});
 test('主持台按赛程预计冲线时间，即使票数和整秒不变也更新米差与完赛结果',()=>{
   const {el,frame,ui}=desk();
   assert.match(el('hostHint').textContent,/20 圈共 8000 米/);

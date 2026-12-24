@@ -7,6 +7,7 @@ function deskPowers(side){
 }
 const el=id=>document.getElementById(id);
 const failures={
+  thanks_unavailable:'请先确认互动、礼物反馈和本机画面都正常。',thanks_probe:'公屏检查未通过，请看自动致谢提示。',
   review:'请先在伴侣核对未读清的礼物，再确认处理。请勿让观众重复赠送。',
   capacity:'本场或下场已满，或即将合影，暂时不能开启礼物反馈。请先核对名额和排队情况。',
   stale:'场次刚刚发生变化，请按当前场次操作。',
@@ -14,6 +15,13 @@ const failures={
   no_reader:'读取器不可用，请检查本机面板和读取权限。',input:'请核对测试昵称和口令。',unsupported_command:'没有匹配的口令。',
   unknown:'当前环节暂不支持这个操作。',closed:'本机活动已结束，重新启动程序可开新场。',invalid_identity:'请核对观众昵称。',
   action_rejected:'这次操作未执行。请看回执，别重复赠礼。',unsupported:'未执行，请检查互动回执。'
+};
+const thanksReasons={
+  permission:'没有操作权限，请检查系统辅助功能设置。',window:'请还原直播伴侣，只保留一个直播窗口，移开遮挡右侧互动区的窗口。',
+  layout:'未找到唯一的公屏输入框和发送按钮，请展开互动消息。',offline:'未确认正在直播。',
+  busy:'输入框正在使用或有草稿，请先核对。',changed:'直播窗口已变化，请重新核对账号和房间。',
+  expired:'检查或提交超时，请核对公屏。',unsupported:'本机发送工具不可用，请检查安装。',
+  failed:'操作未确认，请核对公屏和草稿。',interrupted:'互动中断或礼物需核对，恢复后需重新开启。'
 };
 const reasons={waiting:'等待连接',ready:'互动已启用',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断'};
 const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
@@ -23,7 +31,7 @@ export function hostDesk(refresh){
   // Native prompts stall the canvas and MediaRecorder on this same page.
   // A dialog leaves frame uploads running while the operator decides.
   const dialog=el('deskConfirm');
-  let pending;
+  let pending,probing=false;
   function ask(action,value,title,body,label){
     if(pending||busy||!frame||!info?.director)return;
     const {round,phase,nextSeats}=frame;
@@ -33,6 +41,8 @@ export function hostDesk(refresh){
       if(frame.host.reason==='closed'||busy)return false;
       if(action==='close')return nextSeats===frame.nextSeats&&round===frame.round;
       if(action==='input')return input==='idle'&&info.director.input===input&&reply===el('reply').value;
+      if(action==='thanks')return frame.round===round&&frame.phase===phase&&breaks===info.director.breaks&&
+        frame.host.ready&&frame.host.gifts&&info.director.thanks?.available&&!info.director.thanks.enabled;
       return frame.round===round&&frame.phase===phase&&breaks===info.director.breaks&&
         frame.host.ready&&!frame.host.gifts&&!el('hostGifts').disabled&&
         info.director.available&&info.director.output;
@@ -55,7 +65,7 @@ export function hostDesk(refresh){
   };
   async function post(value){
     const r=await fetch('/host',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(value),signal:AbortSignal.timeout(5000)});
+      body:JSON.stringify(value),signal:AbortSignal.timeout(value.action==='probeThanks'?7500:5000)});
     return r.json();
   }
   async function act(action,value,name){
@@ -77,6 +87,7 @@ export function hostDesk(refresh){
       else if(action==='trialCheer')el('hostMessage').textContent='已模拟 '+CAMP_GOAL+' 条「'+value+'」，请看应援进度。';
       else if(action==='input')el('hostMessage').textContent='已启动面板读取，请检查连接状态。';
       else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
+      if(info.preview && r.thanksPreview)el('hostMessage').textContent+=' 致谢预览（不发送）'+r.thanksPreview;
     }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
     finally{busy=false;await refresh();update();}
   }
@@ -149,6 +160,19 @@ export function hostDesk(refresh){
     el('hostGifts').disabled=busy||(!h.gifts&&(h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
     el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
     toggle('hostGifts',h.gifts);
+    const t=d.thanks;
+    el('thanksPanel').hidden=simulated||closed||d.input!=='panel'||!t;
+    if(t){
+      const checking=probing||t.checking,button=el('hostThanks');
+      button.disabled=busy||(!t.enabled&&(checking||!t.available));
+      button.textContent=t.enabled?'关闭自动发送':checking?'检查中…':'检查公屏';
+      toggle('hostThanks',t.enabled);
+      const detail=t.enabled?(t.sending?'正在提交感谢语。':'已开启，将以主播账号发到真实公屏。'):
+        checking?'只检查输入框，不发送。':thanksReasons[t.reason]?'已关闭。'+thanksReasons[t.reason]+(t.skipped?' 请检查是否留有未发草稿。':''):
+        t.available?'默认关闭。检查公屏后需再次确认才会自动发送。':'已关闭。请先启用互动和礼物反馈，并核对异常记录。';
+      const stats=t.submitted||t.skipped?' 已提交 '+t.submitted+' 条，跳过或未确认 '+t.skipped+' 条。':'';
+      el('thanksState').textContent=detail+stats;
+    }
     const seconds=Math.ceil(raceRemaining(frame));
     const clock=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
     el('raceTitle').textContent='第 '+frame.round+' 场 · '+(lobby?'热身 '+Math.ceil(frame.lobby.remaining)+' 秒':frame.phase==='race'?'预计剩余 '+clock:'合影中');
@@ -227,6 +251,27 @@ export function hostDesk(refresh){
   };
   for(const action of ['trialHeart','trialBeer'])
     el(action).onclick=()=>void act(action,undefined,el('hostName').value.trim());
+  el('hostThanks').onclick=async()=>{
+    if(info.preview||pending||busy||probing||!frame||!info.director?.thanks)return;
+    if(info.director.thanks.enabled)return act('thanks',false);
+    if(!info.director.thanks.available)return;
+    const {round,phase}=frame,{breaks}=info.director;
+    probing=true;
+    el('hostMessage').textContent='';
+    update();
+    try{
+      const r=await post({action:'probeThanks',round,phase});
+      await refresh();
+      if(!r.ok){el('hostMessage').textContent=failures[r.reason]||failures.unsupported;return;}
+      if(!r.ticket || frame.round!==round || frame.phase!==phase || breaks!==info.director.breaks ||
+         !frame.host.gifts || !info.director.thanks?.available || info.director.thanks.enabled){
+        el('hostMessage').textContent=failures.stale;return;
+      }
+      ask('thanks',r.ticket,'开启真实公屏自动致谢？',
+        '请核对直播伴侣账号和直播间，仅在平台允许时开启。程序只能识别窗口，换号或换直播间前请先关闭。\n确认后，以该主播账号公开发送类似「谢谢小熊送的小心心！」的短句。每 10 秒最多一条，同一人 30 秒内只谢一次。忙时跳过，不补发。\n暂停或掉线后自动关闭。请在 30 秒内确认。','确认自动发送');
+    }catch{el('hostMessage').textContent='未能确认公屏状态，未开启自动致谢。';}
+    finally{probing=false;update();}
+  };
   el('connectPanel').onclick=()=>{
     const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
     ask('input','panel','连接本机互动面板','仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice,'确认连接');
