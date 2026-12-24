@@ -2,7 +2,7 @@
 // and one outstanding retry, including when the local server is restarted.
 export function connectFrames(receive, lost, {open=()=>new EventSource('/events'),
     schedule=setTimeout, cancel=clearTimeout}={}){
-  let source, timer, delay=400, stalled=false;
+  let source, timer, delay=400, misses=0;
   function retry(){
     if(!source)return;
     source.onmessage=source.onerror=null;
@@ -13,12 +13,12 @@ export function connectFrames(receive, lost, {open=()=>new EventSource('/events'
     lost();
   }
   function connect(){
-    stalled=false;
+    misses=0;
     const current=source=open();
     current.onmessage=event=>{
       if(current!==source)return;
       delay=400;
-      stalled=false;
+      misses=0;
       receive(event);
     };
     current.onerror=()=>{if(current===source)retry();};
@@ -26,10 +26,9 @@ export function connectFrames(receive, lost, {open=()=>new EventSource('/events'
   connect();
   return {
     // Two checks leave room for a delayed tab to drain pending frames.
-    check(){
+    check(limit=2){
       if(!source)return;
-      if(stalled)retry();
-      else stalled=true;
+      if(++misses>=limit)retry();
     },
     close(){
       cancel(timer);

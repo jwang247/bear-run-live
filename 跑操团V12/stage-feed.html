@@ -286,12 +286,13 @@ import {captionParts,captionLabel,drawPhotoCaption} from './dialogue-caption.mjs
 import {renderer,syncWarmHearts} from './paint.mjs';
 import {stageMedia,gifts,WARMUP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
-import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
+import {VIDEO_FPS,motionClock,previewClock,outputFresh,nativeGraceMs} from './smooth-clock.mjs';
 import {connectFrames} from './stage-stream.mjs';
 import {Dialogue,reportSpeech,formatShares} from './dialogue.mjs';
 const displayTime=motionClock();
 const nativeWindow=document.documentElement.hasAttribute('data-window');
-let windowMode=nativeWindow;
+const raceLink=nativeWindow && window.webkit?.messageHandlers?.raceLink;
+let windowMode=nativeWindow,pipeDesk=false;
 const canvas=document.querySelector('#field');
 const frameButton=document.querySelector('#framing');
 function framing(narrow){
@@ -369,14 +370,21 @@ reply.onchange=async()=>{
     controls();
   }
 };
-async function receiveLine(line){
+async function receiveLine(line,voiceData){
   if(state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !stageMedia(state) ||
       !acceptsReply(line))return;
   lastSeq=line.seq;
   if(sound?.dialogue?.liveBusy)return;
   const active=ctx,version=epoch;
   let buffer=null;
-  if(line.hasAudio){
+  if(line.hasAudio && raceLink){
+    if(voiceData)try{
+      const raw=atob(voiceData);
+      const bytes=new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+      buffer=await active.decodeAudioData(bytes.buffer);
+    }catch{}
+  }else if(line.hasAudio){
     for(let attempt=0;attempt<2 && !buffer && version===epoch && state.commentary?.seq===line.seq;attempt++){
       try{
         const r=await fetch('/commentary.wav?seq='+line.seq,{signal:AbortSignal.timeout(160)});
@@ -603,6 +611,7 @@ async function updateRelay(){
     const screenOpen=!!screenWindow&&!screenWindow.closed&&!!screenVideo&&!screenVideo.paused;
     coach.status({...data,screenOpen});
     windowMode=nativeWindow||!!data.windowMode;
+    pipeDesk=!nativeWindow && !!data.windowPipe;
     el('macDesk').hidden=data.preview||windowMode;
     if(!data.preview&&!windowMode){
       if(screenWindow?.closed)closeScreen();
@@ -677,12 +686,11 @@ async function updateRelay(){
   } catch {connection.textContent='本机视频源未连接';}
   controls();
 }
-setInterval(updateRelay,1500);
-updateRelay();
+if(!raceLink){setInterval(updateRelay,1500);updateRelay();}
 let painted=0, fps=0, peak=0, sampleAt=performance.now(), lastDraw;
 // Drive canvas updates from the same audio clock used by the recorded track.
 // Timers in a background browser page may otherwise drop to one tick per second.
-let frameClock=null;
+let frameClock=null,reportDraw=null;
 async function connectFrameClock(audioContext, destination, track) {
   const src = `
     class VideoClock extends AudioWorkletProcessor {
@@ -725,6 +733,7 @@ async function connectFrameClock(audioContext, destination, track) {
     node.port.postMessage(0);
     if(track && track.readyState==='live') track.requestFrame();
     draw(event.data);
+    reportDraw?.();
   };
   clearInterval(timer);
   frameClock=node;
@@ -744,9 +753,13 @@ function releaseFrameClock(){
 function draw(frameIndex,stamp){
   if (!state) return;
   const now=performance.now();
-  if(stageMedia(state) && !outputFresh(received,now))lostFeed();
+  // Keep a playing voice intact on a short delay. The meter and all
+  // new replies still require fresh frames, never a grace-period sample.
+  const mediaFresh=outputFresh(received,now) ||
+    (nativeWindow && now>=received && now-received<nativeGraceMs);
+  if(stageMedia(state) && !mediaFresh)lostFeed();
   const t=displayTime(state,received,stamp??now,frameIndex);
-  const online=stageMedia(state) && outputFresh(received,now);
+  const online=stageMedia(state) && mediaFresh;
   if(!online && sound?.dialogue?.liveBusy)discardReply();
   const display=online?state:{...state,source:{...state.source,connected:false,reconnecting:false}};
   let caption=sound?.dialogue?.caption();
@@ -797,7 +810,7 @@ function receiveFrame(e){
     const id=crypto.randomUUID();
     begin(id).catch(()=>{ if(sourceId===id) setTimeout(()=>location.reload(),3000); });
   }
-  void receiveLine(state.commentary);
+  void receiveLine(state.commentary,state.voiceData);
 };
 function lostFeed(){
   discardReply();
@@ -814,8 +827,15 @@ function lostFeed(){
   status.value='正在重新连接游戏';
   controls();
 }
-const feed=connectFrames(receiveFrame,lostFeed);
-setInterval(()=>feed.check(),2500);
+if(raceLink){
+  window.bearReceive=data=>receiveFrame({data});
+  raceLink.postMessage({type:'ready'});
+}else{
+  const feed=connectFrames(receiveFrame,lostFeed);
+  // The desk is a controller, not a source of native frames. Do not
+  // tear down its only session during a few seconds of TCP congestion.
+  setInterval(()=>feed.check(pipeDesk?6:2),2500);
+}
 // Optional handover on the mirror desk. Preload sound with a real user
 // gesture. Never terminate another encoder or send frames while it is live.
 async function waitForRelease(id){
@@ -862,7 +882,8 @@ async function begin(id,standby=false){
   }
   // Publish to the event handler only once the music source is ready.
   originalBg=audio.bg;
-  audio.dialogue=new Dialogue(audio,mirrored?null:reportSpeech);
+  const progress=raceLink?(seq,seconds)=>raceLink.postMessage({type:'speech',data:{seq,seconds}}):reportSpeech;
+  audio.dialogue=new Dialogue(audio,mirrored?null:progress);
   audio.dialogue.setVolume(Number(dialogueVolume.value));
   audio.onMusicError=()=>{if(sound===audio){originalBg=null;musicStatus();}};
   sound=audio;
@@ -872,22 +893,30 @@ async function begin(id,standby=false){
     starting=false;
     // The window displays the canvas and plays its soundtrack directly.
     // Report only aggregate health to the local server. No second encoder.
-    let busy=false,high=0,at=0;
-    setInterval(async()=>{
+    let busy=false,high=0,at=0,lastSample=-Infinity;
+    // WebKit can throttle background timers to 1 Hz. Sample on completed
+    // audio-clocked draws instead, so a hidden window keeps its real cadence.
+    const measure=async()=>{
+      const now=performance.now();
+      if(now-lastSample<40)return;
+      lastSample=now;
       meter.getFloatTimeDomainData(buffer);
       for(const value of buffer)high=Math.max(high,Math.abs(value));
-      if(busy || performance.now()-at<300 || !frameClock || ctx.state!=='running')return;
-      at=performance.now();
+      if(busy || now-at<300 || !frameClock || ctx.state!=='running')return;
+      at=now;
       if(!outputFresh(lastDraw,at)||!outputFresh(received,at))return;
       busy=true;
       const gap=audio.dialogue.voiceGap;
       const stats={fps,peak:+high.toFixed(4),gap:Number.isFinite(gap)?gap:120,accepted,spoken,presenterSpoken};
       high=0;
       try{
-        await fetch('/window-meter',{method:'POST',headers:{'Content-Type':'application/json'},
+        if(raceLink)raceLink.postMessage({type:'meter',data:stats});
+        else await fetch('/window-meter',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify(stats),signal:AbortSignal.timeout(900)});
       }catch{}finally{busy=false;}
-    },50);
+    };
+    if(raceLink)reportDraw=measure;
+    else setInterval(measure,50);
     return;
   }
   const stream=canvas.captureStream(0);

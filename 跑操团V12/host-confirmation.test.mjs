@@ -16,7 +16,7 @@ test('视频控制页不使用会阻塞画面采集的浏览器弹框',()=>{
 });
 
 // Exercise the actual desk handlers with the same module bindings as the stage.
-function desk(){
+function desk({now=Date.now,status}={}){
   const calls=[],elements=new Map();
   function el(id){
     if(!elements.has(id))elements.set(id,{
@@ -29,15 +29,16 @@ function desk(){
   gifts.dataset.host='gifts';
   el('hostPanel').querySelectorAll=()=>[gifts];
   dialog.showModal=()=>{assert.ok(!dialog.open);dialog.open=true};
-  const fetch=async(_,request)=>{
+  const fetch=async(path,request)=>{
+    if(path==='/status')return {json:status};
     const cmd=JSON.parse(request.body);
     if(cmd.action!=='log')calls.push(cmd);
     return {json:async()=>({ok:true,items:[],...(cmd.action==='probeThanks'?{ticket:'once'}:{})})};
   };
   const code=source.replace(/^import .*$/gm,'').replace('export function hostDesk','function hostDesk');
   const hostDesk=new Script(code+'\nhostDesk').runInNewContext({
-    document:{getElementById:el,documentElement:{hasAttribute:()=>false}},
-    fetch,AbortSignal,isCharmed,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
+    document:{createElement:()=>({dataset:{}}),getElementById:el,documentElement:{hasAttribute:()=>false}},
+    fetch,Date:{now},AbortSignal,isCharmed,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
   });
   const ui=hostDesk(()=>{});
   const frame={round:1,phase:'race',players:[],distance:0,elapsed:0,host:{ready:true,gifts:false}};
@@ -189,4 +190,37 @@ test('主持台按赛程预计冲线时间，即使票数和整秒不变也更�
   ui.frame({...frame,camps:{...camps,finished:true,winner:'yi',
     yi:{...camps.yi,meters:8000},bu:{...camps.bu,meters:7984,boost:0}},phase:'photo',remaining:0});
   assert.match(el('campStats').textContent,/8000米.*7984米.*一二率先冲线/);
+});
+
+test('Mac 短时输出中断后只续跑原场，礼物沿用原确认，绝不自动授权公屏',async()=>{
+  for(const mode of ['on','off','paused','closed','newDesk','changed','expired','unread','unavailable','noReads','newRound','stale','preview','nativeGrace']){
+    let now=1000,x;
+    const t=desk({now:()=>now,status:async()=>({...x,
+      room:{phase:'race',round:mode==='newRound'?2:1},
+      director:{...x.director,ready:true,reason:'ready',gifts:false,notices:{unclear:mode==='unread'?1:0}}})});
+    const tick=(ready,n)=>{
+      const reason=ready?'ready':(['paused','closed'].includes(mode)?mode:'output');
+      const gifts=ready&&mode!=='off';
+      t.ui.frame({...t.frame,host:{...t.frame.host,ready,reason,gifts}});
+      x={windowMode:true,windowGraceMs:mode==='nativeGrace'?5000:undefined,preview:mode==='preview',windowReady:mode!=='stale',ageMs:5,source:{connected:true},
+         reader:{goodReads:mode==='noReads'?1:n,failures:!ready&&mode==='changed'?1:0},
+         director:{...t.director,breaks:ready?0:1,disconnects:0,ready,reason,gifts,available:mode!=='unavailable'}};
+      t.ui.status(x);
+    };
+    if(mode!=='newDesk')tick(true,1);
+    now+=mode==='expired'?18000:1600;
+    tick(false,2);assert.equal(t.calls.length,0);
+    now+=1500;tick(false,3);tick(false,3);
+    await new Promise(done=>setImmediate(done));
+    const expected=mode==='on'?['open','gifts']:['off','unread','newRound'].includes(mode)?['open']:[];
+    assert.deepEqual(t.calls.map(c=>c.action),expected,mode);
+    if(mode==='on'){
+      // The next interruption comes before the first normal polling tick.
+      x.director.breaks=2;
+      now+=900;x.reader.goodReads++;t.ui.status(x);
+      now+=900;x.reader.goodReads++;t.ui.status(x);
+      await new Promise(done=>setImmediate(done));
+      assert.deepEqual(t.calls.map(c=>c.action),['open','gifts','open','gifts']);
+    }
+  }
 });

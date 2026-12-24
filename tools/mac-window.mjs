@@ -24,7 +24,8 @@ try{
   await ready;
   openDesk(8810);
   const program=fileURLToPath(new URL('../.mac-runtime/BearStage.app/Contents/MacOS/BearStage',import.meta.url));
-  player=spawn(program,[],{stdio:'inherit'});
+  player=spawn(program,['--direct'],{stdio:['pipe','pipe','inherit']});
+  stage.attachWindow(player);
   process.once('SIGINT',quit);
   process.once('SIGTERM',quit);
   console.log('Mac 竖屏 · 在直播伴侣中添加窗口「跑操团竖屏」，使用系统扬声器采集音乐和对白。');

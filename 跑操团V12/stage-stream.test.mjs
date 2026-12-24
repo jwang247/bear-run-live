@@ -25,3 +25,16 @@ test('断开或连续无帧后仅重建一条消息流，丢弃旧回调，恢�
   stream.close();
   assert.equal(task,null);
 });
+
+test('直连竖屏的控制页允许本机连接短暂阻塞，恢复帧清空计数，持续中断仍重连',()=>{
+  let source,lost=0;
+  const s=connectFrames(()=>{},()=>lost++,{open:()=>source={close(){}},schedule:()=>0});
+  source.onmessage(1);
+  for(let i=0;i<5;i++)s.check(6);
+  source.onmessage(2);
+  for(let i=0;i<5;i++)s.check(6);
+  assert.equal(lost,0);
+  s.check(6);
+  assert.equal(lost,1);
+  s.close();
+});

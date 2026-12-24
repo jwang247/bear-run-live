@@ -5,6 +5,7 @@ export const VIDEO_FPS = 45;
 
 // An audio packet alone isn't evidence that the canvas is still rendering.
 export const outputTimeoutMs=1200;
+export const nativeGraceMs=5000;
 export function outputFresh(last,now){
   return Number.isFinite(last) && now>=last && now-last<outputTimeoutMs;
 }

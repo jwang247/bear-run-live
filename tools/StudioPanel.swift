@@ -211,16 +211,36 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
             }
         }
     }
+    // Once the first chat arrives, only the empty gift hint is left.
+    // Relearn only an aligned pair during a live broadcast. A chat string
+    // matching the hint must never turn a populated group into a gift zone.
+    func emptyGiftPane(_ g: CGRect) -> Bool {
+        guard scan.liveButtons == 1, scan.startButtons == 0,
+              abs(g.midX-label.box.midX) < g.width else { return false }
+        let visible = scan.pieces.filter {
+            g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) &&
+            !($0.image && $0.text == "高级消息")
+        }
+        guard visible.count == 1, let hint = visible.first, !hint.image,
+              hint.text == "展示本场直播的礼物消息" else { return false }
+        return abs(hint.box.midX-g.midX) <= g.width*0.20
+    }
     // Both empty placeholders disappear in a populated live room.
     // Require a real gift-icon image in an upper pane with a complete
     // receipt, and a distinct aligned comments pane directly below.
     if pair == nil {
         var candidates: [(CGRect,CGRect)] = []
         for g in zones where g.minY - label.box.maxY < 80 && !contains(g,chatHeaders) {
-            guard !accessibleGifts(scan.pieces,g,locate:true).isEmpty else { continue }
+            let empty = emptyGiftPane(g)
+            guard empty || !accessibleGifts(scan.pieces,g,locate:true).isEmpty else { continue }
             for c in zones where validZones(g,c,win) && !contains(c,giftHeaders) {
                 guard !scan.pieces.contains(where: { $0.image && $0.text=="gift-icon" &&
                     c.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }) else {continue}
+                if empty {
+                    guard abs(g.minX-c.minX) <= 2, abs(g.maxX-c.maxX) <= 2,
+                          scan.pieces.contains(where: { !$0.image && !ignored.contains($0.text)
+                              && c.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }) else { continue }
+                }
                 if !candidates.contains(where: { $0.0 == g && $0.1 == c }) { candidates.append((g,c)) }
             }
         }
@@ -723,6 +743,20 @@ if args.contains("--self-test") {
     s.pieces = [part(314,"互动消息"),part(492,"A：送出墨镜")]
     precondition(feeds(s,w,1)["connected"] as? Bool == false)
     s.pieces += [part(390,"展示本场直播的礼物消息"),part(494,"展示本场直播的评论互动消息")]
+    precondition(feeds(s,w,1)["connected"] as? Bool == true)
+    let arriving = Scan()
+    let placeholder = Piece(box:CGRect(x:950,y:390,width:160,height:18),text:"展示本场直播的礼物消息",image:false)
+    arriving.groups = [g,c,g,c]
+    arriving.pieces = [part(314,"互动消息"),placeholder,part(485,"甲：送出墨镜")]
+    precondition(feeds(arriving,w,21)["connected"] as? Bool == false)
+    arriving.liveButtons=1
+    let cold = feeds(arriving,w,21)["rows"] as? [JSON]
+    precondition(cold?.count == 1 && cold?.first?["area"] as? String == "chat")
+    arriving.groups.append(CGRect(x:900,y:461,width:260,height:190))
+    precondition(feeds(arriving,w,22)["connected"] as? Bool == false)
+    arriving.groups=[g,c]
+    arriving.pieces.append(part(414,"评论：送出鲜花"))
+    precondition(feeds(arriving,w,23)["connected"] as? Bool == false)
     precondition(feeds(s,w,1)["connected"] as? Bool == true)
     var newRoom = BroadcastBoundary()
     var ledger = GiftWindow()

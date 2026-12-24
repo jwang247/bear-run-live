@@ -6,7 +6,7 @@ const fail=reason=>({ok:false,reason});
 const ok={ok:true};
 const lostIdentity=new Set(['app_changed','broadcast_ended','login','permission']);
 // Keep the real source and output checks independent of audience activity.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, thanksAdapter}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, windowGrace=()=>false, clear, clock=Date.now, thanksAdapter}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'idle':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
@@ -44,8 +44,10 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function guard(){
     if(h.ready){
-      if(!preview&&!output())pause('output');
-      else if(!linked()){
+      if(!preview&&!output()){
+        if(windowGrace())interruptInput();
+        else pause('output');
+      }else if(!linked()){
         if(preview&&!testOffline)interactions.heartbeatUpdate({connected:true});
         else interruptInput();
       }
@@ -59,7 +61,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     if(!value.connected){
       interruptInput();
       if(lostIdentity.has(value.reason))resetRoom();
-    }else if(recovery && linked()){
+    }else if(recovery && linked() && (preview || output())){
       // Never accept the first page after a reconnect as fresh input.
       if(!recovery.baseline)recovery.baseline=true;
       else{

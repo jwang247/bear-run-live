@@ -192,7 +192,7 @@ test('Native window requires the local reader and excludes previews and mirror s
     assert.throws(()=>createStage({...mode,windowMode:true}));
 });
 
-test('画面停更后，面板在线或下一次窗口上报均不能恢复礼物与互动', {skip:!mac}, async t=>{
+test('Mac 短时上报延迟只暂停收礼，两次新读取后恢复，持续停更仍需手动确认', {skip:!mac}, async t=>{
   let now=0,panel;
   const stage=createStage({localPanel:true,windowMode:true,outputClock:()=>now,
     readerFactory(r){panel=r;return ()=>{};},
@@ -215,10 +215,29 @@ test('画面停更后，面板在线或下一次窗口上报均不能恢复礼�
   now=1200;
   const stale=await status();
   assert.equal(stale.windowReady,false);
-  assert.equal(stale.director.reason,'output');
-  assert.equal(stale.director.available,true);
+  assert.equal(stale.director.reason,'ready');
+  assert.equal(stale.director.reconnecting,true);
+  assert.equal(stale.director.giftPending,true);
+  assert.equal(stale.director.available,false);
   assert.equal(stale.director.gifts,false);
-  assert.equal(stale.commentary.mode,'off');
+  assert.equal(stale.commentary.mode,'chat');
+  assert.equal(stage.interactions.game.snapshot().paused,false);
+  const read=()=>panel.heartbeatUpdate({connected:true});
+  read();read();
+  assert.equal((await status()).director.gifts,false);
+  now=4999;
+  await meter();
+  assert.equal((await status()).director.ready,true);
+  read();
+  assert.equal((await status()).director.gifts,false);
+  read();
+  const live=await status();
+  assert.equal(live.director.gifts,true);
+  assert.equal(live.director.breaks,0);
+  now+=5000;
+  const stopped=await status();
+  assert.equal(stopped.director.reason,'output');
+  assert.equal(stopped.commentary.mode,'off');
   assert.equal(stage.interactions.game.snapshot().paused,true);
   await meter();
   assert.equal((await status()).director.ready,false);
@@ -227,7 +246,7 @@ test('画面停更后，面板在线或下一次窗口上报均不能恢复礼�
   assert.equal((await status()).director.gifts,false);
   await command('gifts',true);
   // No status query in the gap. The first returning packet must check it.
-  now+=1500;
+  now+=5000;
   await meter();
   const recovered=await status();
   assert.equal(recovered.windowReady,true);
@@ -504,4 +523,47 @@ test('主持人四个时段均保持原音高 1.25 倍，原速缓存重算，�
     assert.ok(Math.abs(crossings/seconds-440)<2);
     assert.deepEqual(readFileSync(join(source,name(clips[0].text))),normal);
   }
+});
+
+test('Mac 竖屏管道独立于 HTTP 传输，数据须来自实际窗口，真实断开仍停止', {skip:!mac},async t=>{
+  let now=0,panel;
+  const {stage,origin}=await setup(t,{localPanel:true,windowMode:true,outputClock:()=>now,
+    readerFactory(r){panel=r;return ()=>{};},
+    commentaryOptions:{voice:{close(){},warm(){},render:async()=>null},api:{used:0}}});
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
+  stage.attachWindow(child);
+  assert.throws(()=>stage.attachWindow(child));
+  const send=msg=>child.stdout.write(JSON.stringify(msg)+'\n');
+  const meter={fps:45,peak:.51,gap:4,accepted:0,spoken:0};
+  const snap=()=>fetch(origin+'/status').then(r=>r.json());
+  const desk=await fetch(origin+'/events');
+  t.after(()=>desk.body.cancel());
+  const post=(path,obj)=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json',
+    'user-agent':path==='/window-meter'?'BearStage/1':'Host'},body:JSON.stringify(obj)});
+  const command=async(action,value)=>assert.equal((await post('/host',{action,value,phase:'lobby',round:1})).status,200);
+  send({type:'meter',data:meter});
+  assert.equal((await snap()).windowReady,false);
+  const first=once(child.stdin,'data');
+  send({type:'ready'});
+  assert.equal(JSON.parse(String((await first)[0])).round,1);
+  assert.equal((await post('/window-meter',meter)).status,400);
+  send({type:'meter',data:{...meter,peak:-1}});
+  assert.equal((await snap()).windowReady,false);
+  send({type:'meter',data:meter});
+  await command('input','panel');panel.heartbeatUpdate({connected:true});
+  await command('open');await command('gifts',true);
+  for(let i=0;i<32;i++){
+    now+=330;
+    send({type:'meter',data:meter});
+    if(i%2===0)panel.heartbeatUpdate({connected:true});
+  }
+  const x=await snap();
+  assert.ok(x.windowPipe && x.windowReady && x.director.ready && x.director.gifts);
+  assert.equal(x.director.breaks,0);
+  assert.equal(x.peak,.51);
+  child.stdout.end();
+  await once(child.stdin,'finish');
+  const off=await snap();
+  assert.ok(!off.windowPipe && !off.windowReady && !off.director.ready && !off.director.gifts);
+  assert.equal(off.director.reason,'output');
 });

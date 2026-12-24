@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import {createInterface} from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import {giftImages} from './gameplay/gifts.mjs';
@@ -9,7 +10,7 @@ import {LIMIT} from './gameplay/game.mjs';
 import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
-import { VIDEO_FPS, outputFresh } from './smooth-clock.mjs';
+import { VIDEO_FPS, outputFresh, nativeGraceMs } from './smooth-clock.mjs';
 import {createMirror} from './mirror.mjs';
 import {createDirector} from './director.mjs';
 
@@ -163,7 +164,16 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     const now=outputClock();
     return outputFresh(lastPacket,now) && (windowMode || !!encoder && outputFresh(lastEncoded,now));
   };
-  const activeStage=()=>viewers.size>0&&(!localPanel||emitting());
+  // The native window paints separately from its status upload. A late
+  // upload can suspend intake without destroying an otherwise live race.
+  const windowGraceMs=nativeGraceMs;
+  const windowGrace=()=>{
+    if(!windowMode||!desks.size||viewers.size<=desks.size||lastPacket===null)return false;
+    const gap=outputClock()-lastPacket;
+    return gap>=0 && gap<windowGraceMs;
+  };
+  const hasMedia=()=>emitting()||windowGrace();
+  const activeStage=()=>viewers.size>0&&(!localPanel||hasMedia());
   let session = '';
   let encoderWarning = '';
   let telemetry = {};
@@ -184,14 +194,14 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
-    connected:()=>team.host.ready && (preview?activeStage():emitting())});
+    connected:()=>team.host.ready && (preview?activeStage():hasMedia())});
   if(preview)narrator.setMode('local');
   const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
-    output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
+    windowGrace,output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
 
   function updateSpeech(){
     if(!localPanel)return;
-    const active=!muted && team.host.ready && desks.size && emitting();
+    const active=!muted && team.host.ready && desks.size && hasMedia();
     narrator.setMode(active?replyPreference:'off');
   }
 
@@ -200,6 +210,78 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     // Inspect the old timestamp before replacing it. Never re-arm on receipt.
     director?.guard();
     lastPacket=outputClock();
+  }
+
+  function acceptMeter(info){
+    if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
+      return false;
+    markOutput();
+    updateSpeech();
+    narrator.voiceGap=Math.min(120,info.gap);
+    telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted,
+      ...(Number.isSafeInteger(info.presenterSpoken)&&info.presenterSpoken>=0&&info.presenterSpoken<=info.spoken?
+        {presenterSpoken:info.presenterSpoken}:{})};
+    return true;
+  }
+  function acceptProgress(record){
+    if(!Number.isSafeInteger(record?.seq)||record.seq<1||
+       !Number.isFinite(record.seconds)||record.seconds<=0||record.seconds>16.05||
+       Object.keys(record).length!==2)return false;
+    narrator.progress(record.seq,record.seconds);
+    return true;
+  }
+
+  // Only mac-window.mjs owns these streams. No HTTP client can use them to
+  // impersonate an active renderer. Desk controls stay on the loopback server.
+  let direct=null;
+  function attachWindow(child){
+    if(!windowMode || direct)throw Error('invalid_window');
+    const {stdin:pipe,stdout}=child;
+    const messages=createInterface({input:stdout,crlfDelay:Infinity});
+    const close=()=>{
+      if(direct!==player)return;
+      direct=null;
+      viewers.delete(player);
+      messages.close();
+      lastPacket=null;
+      director.guard();
+      if(!pipe.destroyed)pipe.end();
+    };
+    let lastAudio;
+    const player={
+      get writableNeedDrain(){return pipe.writableNeedDrain;},
+      get destroyed(){return pipe.destroyed||pipe.writableEnded;},
+      write(snapshot){
+        const line=snapshot.commentary;
+        if(line?.hasAudio && line.seq!==lastAudio){
+          const bytes=narrator.audio(String(line.seq));
+          if(bytes){
+            lastAudio=line.seq;
+            snapshot.voiceData=Buffer.from(bytes).toString('base64');
+          }
+        }
+        pipe.write(JSON.stringify(snapshot)+'\n');
+      },
+      end:close
+    };
+    direct=player;
+    pipe.on('error',close);
+    stdout.on('error',close);
+    messages.once('close',close);
+    child.once('close',close);
+    messages.on('line',line=>{
+      if(direct!==player||line.length>1024)return;
+      let msg;
+      try{msg=JSON.parse(line);}catch{return;}
+      if(msg?.type==='ready'){
+        lastAudio=undefined;
+        viewers.add(player);
+        frame(player);
+      }else if(viewers.has(player)){
+        if(msg?.type==='meter')acceptMeter(msg.data);
+        if(msg?.type==='speech')acceptProgress(msg.data);
+      }
+    });
   }
 
   function stopEncoder() {
@@ -265,9 +347,11 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       // A replacement encoder can warm up against the real outgoing stage
       // while the original reader alone processes events. Never mix two teams.
       const incoming=upstream?.();
-      res.write('data: ' + JSON.stringify(incoming?.frame ?? { ...team.snapshot(), source,waiting,
+      const snapshot=incoming?.frame ?? { ...team.snapshot(), source,waiting,
         ...(windowMode?{singleChat:narrator.mode==='chat'}:{}),
-        liveReplies:narrator.mode!=='off',commentary:narrator.frame() }) + '\n\n');
+        liveReplies:narrator.mode!=='off',commentary:narrator.frame() };
+      if(res===direct)direct.write(snapshot);
+      else res.write('data: ' + JSON.stringify(snapshot) + '\n\n');
       if(!incoming?.frame)interactions.markFrame();
     }
   }
@@ -323,10 +407,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         if(mirror || upstream?.()?.frame || url.search)throw reject(403,'no_local_playback');
         if(windowMode && !req.headers['user-agent']?.includes('BearStage/1'))throw reject(403,'player_required');
         const record=await readJson(req);
-        if(!Number.isSafeInteger(record?.seq)||record.seq<1||
-           !Number.isFinite(record.seconds)||record.seconds<=0||record.seconds>16.05||
-           Object.keys(record).length!==2)throw reject(400,'invalid_playback');
-        narrator.progress(record.seq,record.seconds);
+        if(direct || !acceptProgress(record))throw reject(400,'invalid_playback');
         res.writeHead(204).end();
         return;
       }
@@ -343,14 +424,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         requireRenderer(req);
         if(!req.headers['user-agent']?.includes('BearStage/1') || !viewers.size)throw reject(403,'player_required');
         const info=await readJson(req);
-        if(!info || !['peak','fps','gap','accepted','spoken'].every(k=>Number.isFinite(info[k]) && info[k]>=0))
-          throw reject(400,'invalid_meter');
-        markOutput();
-        updateSpeech();
-        narrator.voiceGap=Math.min(120,info.gap);
-        telemetry={fps:Math.min(120,info.fps),peak:Math.min(1,info.peak),spoken:info.spoken,accepted:info.accepted,
-          ...(Number.isSafeInteger(info.presenterSpoken)&&info.presenterSpoken>=0&&info.presenterSpoken<=info.spoken?
-            {presenterSpoken:info.presenterSpoken}:{})};
+        if(direct || !acceptMeter(info))throw reject(400,'invalid_meter');
         res.writeHead(204).end();
         return;
       }
@@ -448,7 +522,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(localPanel?{replyPreference}:{}),
-          ...(windowMode?{windowMode:true,windowReady:emitting()}:{}),
+          ...(windowMode?{windowMode:true,windowReady:emitting(),windowGraceMs,windowPipe:!!direct&&viewers.has(direct)}:{}),
           ...(!windowMode&&!preview?{encodedAgeMs:lastEncoded===null?null:outputClock()-lastEncoded}:{}),
           ageMs: lastPacket===null ? null : outputClock() - lastPacket, encoder: encoder?.pid ?? null, encoderWarning,
         });
@@ -499,6 +573,9 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     }
   });
   server.requestTimeout = 15_000;
+  // The desk polls every 1.5s. Allow a stalled loopback socket to drain
+  // before expiring its HTTP keep-alive, without extending media freshness.
+  if(windowMode)server.keepAliveTimeout=15_000;
   server.once('listening', () => {
     if(follower)void follower.start();
     let previous = performance.now(), ticks = 0;
@@ -540,7 +617,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     return closed;
   }
 
-  return { server, stop, interactions };
+  return { server, stop, interactions, attachWindow };
 }
 
 export async function check() {

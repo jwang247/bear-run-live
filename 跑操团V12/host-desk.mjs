@@ -91,6 +91,72 @@ export function hostDesk(refresh){
     }catch{el('hostMessage').textContent='状态未确认，请先核对当前队伍和回执。';}
     finally{busy=false;await refresh();update();}
   }
+  // A desk can update mid-stream while an older server is still running.
+  // Once the server handles short gaps itself, never undo its hard stop.
+  // Never persist permission across a reload, a reader change or a long outage.
+  let armed, stable, restoring=false, generation=0, recoveries=0;
+  function cancelResume(){
+    armed=stable=undefined;
+    generation++;
+  }
+  function recoverWindow(x){
+    const d=x.director, r=x.reader, h=frame?.host, now=Date.now();
+    if(!x.windowMode||x.windowGraceMs||x.preview||x.mirror||document.documentElement.hasAttribute('data-window')||
+       !h||!r||d?.input!=='panel'||!Number.isSafeInteger(r.goodReads)||
+       !Number.isSafeInteger(r.failures)||!Number.isSafeInteger(d.breaks)||
+       !Number.isSafeInteger(d.disconnects)||!d.available||d.reconnecting||
+       !x.source?.connected||h.reason==='paused'||h.reason==='closed'||
+       d.reason==='paused'||d.reason==='closed')return cancelResume();
+    if(restoring||busy||probing||pending)return;
+    const fresh=d.output&&x.windowReady&&x.ageMs>=0&&x.ageMs<700;
+    if(d.ready&&h.ready&&d.reason==='ready'&&h.reason==='ready'){
+      if(fresh){
+        armed={at:now,reads:r.goodReads,failures:r.failures,breaks:d.breaks,
+          disconnects:d.disconnects,gifts:d.gifts===true};
+        stable=undefined;
+      }
+      return;
+    }
+    if(!armed||d.reason!=='output'||h.reason!=='output'||d.ready||h.ready)return;
+    if(now-armed.at>15000||now<armed.at||r.failures!==armed.failures||
+       d.disconnects!==armed.disconnects||d.breaks!==armed.breaks+1||
+       r.goodReads<armed.reads)return cancelResume();
+    if(!fresh){stable=undefined;return;}
+    // A single fresh report after a stall is insufficient. Require two
+    // distinct meter reports and new successful reads from the same panel.
+    const meter=now-x.ageMs;
+    if(!stable){stable={meter,reads:r.goodReads};return;}
+    if(meter-stable.meter<500||r.goodReads<=stable.reads)return;
+    const prior=armed, epoch=generation;
+    const {round,phase}=frame;
+    armed=stable=undefined;
+    restoring=true;
+    void (async()=>{
+      try{
+        const opened=await post({action:'open',round,phase});
+        if(!opened.ok||epoch!==generation)return;
+        // Another stall can arrive before the next 1.5s status poll.
+        // Count this completed open, but never invent a fresh permission.
+        recoveries++;
+        armed={...prior,at:Date.now(),reads:r.goodReads,breaks:d.breaks};
+        if(!prior.gifts)return;
+        const check=await (await fetch('/status',{signal:AbortSignal.timeout(2200)})).json();
+        const current=check.director;
+        if(generation!==epoch)return;
+        if(!current?.ready&&current?.reason==='output')return;
+        if(!current?.ready||current.reason!=='ready'||current.gifts||
+           current.input!=='panel'||current.disconnects!==prior.disconnects||
+           current.breaks!==prior.breaks+1||check.reader?.failures!==prior.failures||
+           !check.windowReady||check.ageMs>=700||!check.source?.connected||!current.available||
+           !current.output||current.reconnecting||current.notices?.unclear||current.notices?.check||
+           check.room?.round!==round||check.room?.phase!==phase||check.nextFull||
+           check.giftWindow==='next'||check.count>=LIMIT||pending||busy)return cancelResume();
+        const resumed=await post({action:'gifts',value:true,round,phase});
+        if(!resumed.ok&&resumed.reason!=='paused')cancelResume();
+      }catch{ /* The normal status poll shows the authoritative state. */ }
+      finally{restoring=false;void refresh();}
+    })();
+  }
   function drawLog(seq){
     if(reading||seq===prior)return;
     reading=true;
@@ -145,6 +211,8 @@ export function hostDesk(refresh){
       !live&&!d.available?'请检查互动面板和读取权限。':
       stopped?'画面和面板已接通，请点「恢复互动」。礼物反馈需重新开启。':
       live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':routine;
+    if(info.windowMode&&armed&&h.reason==='output'&&d.output&&d.available)
+      el('hostHint').textContent='画面已接通，正在核对连续画面和互动面板。';
     el('inputSelect').hidden=simulated||closed||d.input==='external';
     el('connectPanel').hidden=d.input!=='idle';
     el('connectPanel').disabled=busy;
@@ -153,7 +221,7 @@ export function hostDesk(refresh){
       reconnecting&&issue==='login'?'请重新登录直播伴侣，并核对账号及互动开关。':
       reconnecting&&issue==='permission'?'请恢复读取权限，再核对礼物和致谢开关。':
       reconnecting?'正在重试，请保持伴侣的互动消息区展开。':
-      d.available?'本机面板已连接':'面板未接通，请检查授权与面板是否展开。';
+      d.available?'本机面板已连接'+(recoveries?' · 已自动续跑 '+recoveries+' 次':''):'面板未接通，请检查授权与面板是否展开。';
     for(const button of panel.querySelectorAll('[data-host]'))button.disabled=busy||closed;
     panel.querySelector('[data-host="dismiss"]').disabled=!live||busy;
     el('hostOpen').hidden=live||closed;
@@ -291,6 +359,7 @@ export function hostDesk(refresh){
   };
   for(const b of panel.querySelectorAll('[data-host]'))b.onclick=()=>{
     const key=b.dataset.host;
+    if(['pause','close','open','gifts'].includes(key))cancelResume();
     if(key==='dismiss')return void act(key,info.director.notices.version);
     if(key==='close')return ask('close',undefined,'结束本机活动',(frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
       '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。','确认结束');
@@ -305,11 +374,19 @@ export function hostDesk(refresh){
   };
   // Always retain the newest state for commands. Only repaint the desk when
   // a displayed value changes, not on every fractional stride or gesture.
-  let lastView;
+  let lastView,checking=false,lastCheck=0;
   function onFrame(s){
     frame=s;
     const h=s.host;
     if(!h)return;
+    if(h.reason==='paused'||h.reason==='closed')cancelResume();
+    // Browser background timers may be throttled. Only during recovery,
+    // use the incoming state stream to request a fresh status measurement.
+    if(armed&&h.reason==='output'&&!restoring&&!checking&&!busy&&Date.now()-lastCheck>=800){
+      checking=true;
+      lastCheck=Date.now();
+      Promise.resolve(refresh()).finally(()=>{checking=false;});
+    }
     const view=[s.round,s.phase,s.venue,s.trackShape,s.singleChat,s.players.length,
       Math.ceil(s.lobby?.remaining??raceRemaining(s)),Math.floor(s.distance),s.jumpsThisRound,
       s.nextSeats,s.nextFull,s.waiting,s.giftWindow,h.ready,h.reason,h.reviewGifts,h.gifts,
@@ -321,5 +398,5 @@ export function hostDesk(refresh){
     lastView=view;
     update();
   }
-  return {frame:onFrame,status(x){info=x;update();}};
+  return {frame:onFrame,status(x){info=x;recoverWindow(x);update();}};
 }

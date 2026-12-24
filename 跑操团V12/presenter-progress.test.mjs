@@ -81,11 +81,11 @@ test('语音进度只算音频时钟累计秒数，跳过预留时间、纯字�
 
 test('独立竖屏播放器保留服务端语句编号，控制台不重复播放或计时',async()=>{
   const page=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
-  const handler=page.match(/^async function receiveLine\(line\)[\s\S]*?^}/m)[0];
+  const handler=page.match(/^async function receiveLine\([^)]*\)[\s\S]*?^}/m)[0];
   const {ctx,d,reports}=fixture();
   const line={...dynamic,seq:781,kind:'ai'};
   const requests=[];
-  const env={stageMedia,ctx,performance,AbortSignal,received:10,state:{...scene,commentary:line},
+  const env={stageMedia,ctx,performance,AbortSignal,atob,raceLink:null,received:10,state:{...scene,commentary:line},
     recorder:null,nativeWindow:false,frameClock:{},sound:{dialogue:d},outputFresh:()=>true,
     acceptsReply:()=>true,lastSeq:0,epoch:0,spoken:0,accepted:0,presenterSpoken:0,
     async fetch(url){requests.push(url);return {ok:true,arrayBuffer:async()=>url}}};
@@ -101,6 +101,21 @@ test('独立竖屏播放器保留服务端语句编号，控制台不重复播�
   assert.deepEqual(requests,['/commentary.wav?seq=781']);
   assert.deepEqual(reports,[[781,clip.duration]]);
   assert.equal(env.presenterSpoken,1);
+  // The Mac pipe sends audio on the first frame only. Repeated snapshots
+  // cannot replay the same line, and no local HTTP round trip is needed.
+  d.update(scene,ctx.currentTime);
+  env.raceLink={};
+  const next=env.state.commentary={...line,seq:782};
+  let decoded;
+  ctx.decodeAudioData=async bytes=>{decoded=Array.from(new Uint8Array(bytes));return clip;};
+  await receive(next,'AQID');
+  await receive(next);
+  ctx.currentTime+=3;
+  d.active.source.onended();
+  assert.deepEqual(decoded,[1,2,3]);
+  assert.deepEqual(requests,['/commentary.wav?seq=781']);
+  assert.deepEqual(reports,[[781,clip.duration],[782,clip.duration]]);
+  assert.equal(env.presenterSpoken,2);
 });
 
 test('试听页仅回传实际播出的序号和累计秒数，断线立即结算，旧音频不再播放',async t=>{
