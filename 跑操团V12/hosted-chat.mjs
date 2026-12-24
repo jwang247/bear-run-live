@@ -107,9 +107,11 @@ function campVote(g,cmd,action,notify){
   // yield to the seek clue. Never send two answers for one cheer.
   const {camp,status,triggered,votes}=result;
   g.activities.respond(g,camp==='yi'?'一二加油':'布布加油');
-  const name=factionName[camp];
+  const name=factionName[camp],runner=g.ids.get(cmd.uid);
+  const otherLane=runner && runner.camp!==camp;
   const text=triggered?name+'凑够'+CAMP_GOAL+'票啦，'+(g.lobby?'开跑时加速！':'加速冲呀！'):
-    status==='joined'?'欢迎加入'+name+'，应援算你一票！':
+    otherLane&&status!=='same'?'这票投给'+name+'，小熊仍跟着'+factionName[runner.camp]+'跑。':
+    status==='joined'?'你为'+name+'投了一票，谢谢应援！':
     status==='switched'?'这票投给'+name+'，之前的票保留。':
     name+'再加一票，还差'+votesLeft(votes)+'票加速。';
   // Keep all votes, but leave the mic free between the welcome and milestones.
@@ -147,7 +149,9 @@ function campLine(g,uid,action){
   }
   if(action==='campRules')return '可重复投，每满'+CAMP_GOAL+'票加速'+CAMP_SECONDS+'秒，先跑完'+RACE_LAPS+'圈就赢。';
   if(action==='campBoost')return '加速满'+CAMP_SECONDS+'秒多跑'+CAMP_EXTRA_METERS+'米，保留优势，对手也能加速追。';
-  if(action==='campRunner')return '选派是免费应援，不会生成跟跑小熊。';
+  if(action==='campRunner')return '选派是免费应援，不会生成跟跑小熊，也不会换跑道。';
+  if(action==='campLane')return giftUnavailable(g)?'加油只投票，已跟跑的小熊不会换道。':
+    '跟跑后加油只投票。大啤酒换熊换道，牵手跟队长换道。';
   return g.photo?'合影结束就能重新选派啦。':campHelp;
 }
 const photoEntry='本场已入队的小熊，跑完一起合影。';
@@ -242,11 +246,11 @@ export function answer(g,cmd,action,intent,notify){
   };
   switch(action){
     case 'campYi':case 'campBu':return campVote(g,cmd,action,notify);
-    case 'campVotes':case 'campBoost':case 'campMembers':case 'campProgress':case 'campStatus':case 'campLead':case 'campRules':case 'campRunner':
+    case 'campVotes':case 'campBoost':case 'campMembers':case 'campProgress':case 'campStatus':case 'campLead':case 'campRules':case 'campRunner':case 'campLane':
       return reply(campLine(g,uid,action));
     case 'roundNumber':return reply('现在是第'+g.round+'场，'+(room?'正在集合。':g.photo?'正在合影。':'跑操中。'));
     case 'campHelp':return reply(campLine(g,uid,action),'help','freePlay');
-    case 'giftCamp':return reply('礼物不加应援票，团队效果按送出时的阵营算，换派也不转移。');
+    case 'giftCamp':return reply('礼物不加应援票，团队效果按送出时小熊的跑道算，换派也不转移。');
     case 'powerHelp':return reply('鲜花是氮气，墨镜和闪耀星辰是坐骑，三种都能让本队加速。');
     case 'debuffHelp':return reply('抖音的水枪让对方减速5秒，玫瑰的香蕉皮让对方减速3秒。');
     case 'attackHelp':return reply('水枪和香蕉皮取较强的，连续减速6秒后，接下来4秒减速减半。');

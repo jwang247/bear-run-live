@@ -141,8 +141,12 @@ test('每派两只陪跑计入队列，4 位观众单列、5 位双列，换派�
   check(5,4);
   g.tick(WARMUP);
   g.camps.pick('小叶','bu');
+  check(5,4);
+  gift(g,'小叶','大啤酒');
   check(4,5);
   g.camps.pick('小叶','yi');
+  check(4,5);
+  gift(g,'小叶','大啤酒');
   check(5,4);
 });
 
@@ -153,7 +157,7 @@ test('同一个昵称频繁换派，旧位置不会带着新熊形穿过另一�
     gift(g,'星星');g.tick(WARMUP);g.tick(4);
     const slots=new Map();
     for(const side of ['yi','bu','yi','bu','yi']){
-      g.camps.pick('星星',side);
+      if(g.players[0].camp!==side)gift(g,'星星','大啤酒');
       for(const dt of [0,.016,.12,.25]){
         g.tick(dt);
         const s=snap(g);
@@ -172,7 +176,7 @@ test('公主抱无同派观众时搭档颜色跟随发起者，队长仍各领�
   const g=new LobbyGame({preview:true,runningOrder});
   gift(g,'小晴','爱你呦');g.tick(WARMUP);g.tick(2);
   for(const camp of ['yi','bu']){
-    g.camps.pick('小晴',camp);
+    if(g.players[0].camp!==camp)gift(g,'小晴','大啤酒');
     const s=snap(g);
     const {group}=teamScene(s,s.now,s.front,new Map());
     const actor=group.find(a=>a.feature==='hug');

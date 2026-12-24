@@ -36,6 +36,7 @@ export class TrackActivity {
   reset(){
     this.active=null;
     this.highlight=null;
+    this.raceQuietUntil=0;
     this.resetDuet();
   }
   // Keep only the latest confirmed moment, without a name or any chat text.
@@ -92,6 +93,8 @@ export class TrackActivity {
         .map(item=>({...item,valid:moment.valid}));
     }
     if(!pool?.length)pool=kind==='event'?events.map(script=>({script,valid:moment.valid})):bearTopics(g,kind);
+    // Let the bears chat about something else straight after a live call.
+    if(g.now<this.raceQuietUntil)pool=pool.filter(item=>!item.milestone);
     const unused=({script})=>!this.history.has(key(script));
     let fresh=pool.filter(unused);
     // Long races can exhaust the course anecdotes. Keep the same

@@ -76,7 +76,7 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
             lines[lines.count-1].append(p)
         } else { lines.append([p]) }
     }
-    var bodies: [(index: Int, node: CFTypeRef, cheer: Bool)] = []
+    var bodies: [(index: Int, node: CFTypeRef)] = []
     var result: [JSON] = []
     for line in lines {
         var items = line.sorted { $0.box.minX < $1.box.minX }
@@ -91,20 +91,19 @@ func rows(_ parts: [Piece], _ frame: CGRect, _ area: String) -> [JSON] {
             items.removeFirst()
         }
         guard items.count <= 45, items.first?.image == false else { continue }
-        if area == "chat", items.count == 3, ["：", ":"].contains(items[1].text),
-           !items[1].image, !items[2].image, let node = items[2].node {
-            let cheer = items[2].text.range(of: #"^(?:一二|布布)加油[！!]*$"#,options:.regularExpression) != nil
-            bodies.append((result.count,node,cheer))
+        if area == "chat", items.count >= 3, ["：", ":"].contains(items[1].text),
+           !items[1].image, let node = items.dropFirst(2).first(where: { !$0.image })?.node {
+            bodies.append((result.count,node))
         }
         result.append(["area": area, "structured": true, "parts": items.map { $0.text },
                        "images": items.indices.filter { items[$0].image }])
     }
-    // Keep existing handling for timed rows, jump commands and gifts.
+    // The shared parser alone decides what counts as a cheer, including
+    // messages split across text and emoji nodes. Positions are hints only
+    // for those votes. An empty key marks history above the first scan.
     let positions = chatWindow.positions(bodies.map { $0.node })
-    for (body,position) in zip(bodies,positions).reversed() where body.cheer {
-        // A row revealed above the first scan predates this reader.
-        if position < 0 { result.remove(at:body.index) }
-        else { result[body.index]["key"] = chatWindow.prefix + String(position) }
+    for (body,position) in zip(bodies,positions) {
+        result[body.index]["cheerKey"] = position < 0 ? "" : chatWindow.prefix + String(position)
     }
     return result
 }
@@ -735,7 +734,7 @@ if args.contains("--self-test") {
     let baseline = sample([4,5,6],"一二加油")
     let history = sample([3,4,5],"一二加油")
     var frames: [[JSON]] = []
-    for text in ["一二加油","布布加油！"] {
+    for text in ["一二加油","布布加油！","一二 队加油❤️","[比心] 布 布派 加 油！"] {
         chatWindow = ChatWindow()
         for n in 1...12 { frames.append(sample(Array(max(1,n-2)...n),text)) }
         frames.append(sample([9,10,11],text)) // scroll back

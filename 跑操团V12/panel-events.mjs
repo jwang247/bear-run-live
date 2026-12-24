@@ -1,7 +1,7 @@
 import {giftRule,receivedGift,gifts} from './gameplay/gifts.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {JUMP_TEXT, cleanChatText, cleanNickname, stripUnsafeText} from './gameplay/game.mjs';
-import {chatCandidate, classify, hostedCommand, silentComment} from './intents.mjs';
+import {chatCandidate, cheerEmote, classify, hostedCommand, silentComment} from './intents.mjs';
 const clean = value => typeof value === 'string' ? stripUnsafeText(value.replace(/[\r\n\t\u2028\u2029]+/gu,' ')).trim() : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,28);
 const ignored = /^(?:展示本场直播的(?:礼物|评论互动)消息|互动消息|说点什么.*|发送|系统消息|系统通知|平台公告|进入直播间|关注了主播|赞了主播|管理员|礼物消息|评论消息|全部消息)$/u;
@@ -131,6 +131,19 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
     });
     if(keep.length!==row.parts.length)row={...row,parts:keep};
   }
+  // Some AX images are labelled 爱心 instead of [爱心]. Only treat a
+  // known picture in the delimited body as an emote, never a sender or
+  // ordinary typed word. The standalone cheer rule still checks all text.
+  if(conversation && row.area==='chat' && row.structured===true && Array.isArray(row.images) &&
+     row.images.length && /^[:：]$/u.test(clean(row.parts[1]))){
+    const parts=row.parts.slice();
+    for(const index of row.images){
+      if(!Number.isInteger(index)||index<2||index>=parts.length)continue;
+      const tag='['+clean(parts[index])+']';
+      if(cheerEmote.test(tag))parts[index]=tag;
+    }
+    row={...row,parts};
+  }
   // Preserve words inside a comment. Dropping a fragment such as “发送”
   // would otherwise change an explanation into a literal vote or jump.
   let parts=stripMeta(row.parts.map(clean).filter(p => p && ((conversation && row.area==='chat') || !ignored.test(p) ||
@@ -139,7 +152,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
   const line=parts.join(' ').replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/u,'');
   if(row.area==='chat'){
     // Do not turn pasted control characters into a literal action or ballot.
-    if(conversation && row.parts.some(p=>typeof p==='string' && stripUnsafeText(p)!==p.normalize('NFC')))return;
+    if(conversation && raw.parts.some(p=>typeof p==='string' && stripUnsafeText(p)!==p.normalize('NFC')))return;
     let name, text;
     // An @ mention, emoji or nickname can span several accessibility nodes.
     // Preserve spaces inside each fragment without inventing any between nodes.
@@ -239,10 +252,14 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         let rowKey=stableChat && typeof row.key==='string'
           ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1')
           : visible?'time:'+clean(row.parts[0]):row.key;
+        const cheer=stableChat && ['campYi','campBu'].includes(hostedCommand(action.text)?.action);
+        if(cheer && !rowKey && typeof row.cheerKey==='string'){
+          if(!row.cheerKey)continue;
+          rowKey=row.cheerKey;
+        }
         // Multiple cheers can arrive in one second. Count only identical
         // visible cheers in that second, not unrelated rows above them.
-        const timedCheer=stableChat && /^time:\d{1,2}:\d{2}:\d{2}$/u.test(rowKey) &&
-          ['campYi','campBu'].includes(hostedCommand(action.text)?.action);
+        const timedCheer=cheer && /^time:\d{1,2}:\d{2}:\d{2}$/u.test(rowKey);
         const bucket=timedCheer?rowKey+'|'+fingerprint:fingerprint;
         const nth=occurrences.get(bucket)||0;
         occurrences.set(bucket,nth+1);

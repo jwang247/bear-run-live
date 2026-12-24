@@ -83,12 +83,13 @@ export class Dialogue {
     bed.setTargetAtTime(1,end+.08,.20);
   }
   offerLive({seq,speaker,text,buffer,kind,seconds,fact,thanks,welcome,duet=false,room=false,
-    presenter=false,dynamicPresenter=false}={}){
+    presenter=false,dynamicPresenter=false,photo=false}={}){
     const now=this.ctx.currentTime, window=this.liveWindow;
     const host=speaker==='主持人';
     const fixed=kind==='local' && duet===true && !thanks && !welcome && !fact;
+    if(photo && !(host && fixed && !room && presenter===true && dynamicPresenter===true && window?.finished))return false;
     if(host && !fixed && !(presenter===true && dynamicPresenter===true))return false;
-    if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(room?'lobby':'run') ||
+    if(this.liveBusy || !this.level || this.audio.voiceMuted || this.audio.mode!==(photo?'photo':room?'lobby':'run') ||
        !window || now-window.at>1.2 || (this.ctx.state && this.ctx.state!=='running') ||
        (!host && !['一二','布布'].includes(speaker)) || !['ai','local'].includes(kind) ||
        typeof text!=='string' || !text.trim() || text.length>48) return false;
@@ -118,7 +119,7 @@ export class Dialogue {
       gain.connect(this.volume);
       source.start(at);
     }
-    const reply={seq,reported:0,kind,at,end,gain,source,lines,photo:false,room,presenter:host&&presenter===true,
+    const reply={seq,reported:0,kind,at,end,gain,source,lines,photo,room,presenter:host&&presenter===true,
       duet:kind==='local' && duet===true,welcome:kind==='local' && welcome===true,
       thanks:kind==='local' && thanks===true, fact:kind==='local' && !buffer ? fact : undefined};
     if(!voiced){
@@ -166,8 +167,9 @@ export class Dialogue {
   }
   update(s,at){
     const lobby=this.audio.mode==='lobby';
+    const finished=this.audio.mode==='photo' && s.album?.camps?.finished===true && s.photoUntil>s.now;
     if(!this.level || this.audio.voiceMuted || s.paused || !s.source?.connected ||
-       !s.host?.ready || (!lobby && this.audio.mode!=='run')){
+       !s.host?.ready || (!lobby && !finished && this.audio.mode!=='run')){
       this.reset();
       return;
     }
@@ -175,10 +177,9 @@ export class Dialogue {
     this.progress(now);
     if(this.active && now>=this.active.end+.14)this.active=null;
     if(this.overlay && now>=this.overlay.end)this.overlay=null;
-    // Only a live reply can open the mic. The race and the photo may
-    // interrupt a reply, but no audio survives a phase change.
-    const left=lobby?(s.lobby?.remaining??30):raceRemaining(s);
-    this.liveWindow={at,roundEnd:at+left-.16,
+    // Each phase has its own deadline. Result speech ends before the next warm-up.
+    const left=finished?s.photoUntil-s.now:lobby?(s.lobby?.remaining??30):raceRemaining(s);
+    this.liveWindow={at,finished,roundEnd:at+left-.16,
       seconds:Math.max(0,Math.ceil(left-1e-8)),count:s.players.length,
       lap:Math.min(RACE_LAPS,Math.floor(s.distance+1e-8)+1),jumps:s.jumpsThisRound??0};
   }

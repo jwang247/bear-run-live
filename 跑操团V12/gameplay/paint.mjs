@@ -1,3 +1,5 @@
+import {clockInBeijing} from './beijing-clock.mjs';
+export {clockInBeijing};
 import {createTrackHud,icon} from './track-hud.mjs';
 import {teamCamera,visibleTeamArea} from './team-camera.mjs';
 import {coachDesk} from './coach.mjs';
@@ -8,44 +10,32 @@ import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
 import {playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
 import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
-import {drawBear,teamPainter} from './bears.mjs';
-import {drawRaceLanes,drawNitro,drawPeels} from './race-effects.mjs';
-import {sprintRibbon,teamDisc,captainBadge} from './camp-effects.mjs';
-import {campStyle,drawBadges,drawName,fitName} from './nametags.mjs';
+import {teamPainter} from './bears.mjs';
+import {drawAlbum} from './race-album.mjs';
+import {drawRaceLanes,drawNitro,drawPeels,drawPowerTrails} from './race-effects.mjs';
+import {drawGiftArrival} from './gift-arrival.mjs';
+import {sprintRibbon,teamDisc,captainBadge,drawCaptainCheer} from './camp-effects.mjs';
+import {campStyle,drawBadges} from './nametags.mjs';
 import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules} from './game.mjs';
-import {trackScale,trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,text,box,grad,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {trackScale,trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
-const forest='#193f2b';
 const rand=seeded(8283);
 const drops=Array.from({length:138},()=>({x:rand()*W,y:rand()*H,r:rand(),v:rand()+.55}));
 
-// Keep wall time independent of the cached scenery and the simulation clock.
-const beijing=new Intl.DateTimeFormat('zh-CN',{
-  timeZone:'Asia/Shanghai',hourCycle:'h23',numberingSystem:'latn',
-  hour:'2-digit',minute:'2-digit',second:'2-digit'
-});
-let lastSecond,wallText;
-export function clockInBeijing(ms=Date.now()){
-  const second=Math.floor(ms/1000);
-  if(second!==lastSecond){
-    wallText=beijing.format(ms);
-    lastSecond=second;
-  }
-  return wallText;
-}
 export function liveNotice(c,s,ms=Date.now()) {
   hostMast(c,s,clockInBeijing(ms));
 }
 
 // The clue belongs to a moving pacer, not the fixed prompt above the track.
 const clues={star:'#9a5106',heart:'#c43862',sun:'#d56b08',flower:'#8a3cac'};
-function drawClue(c,cue,anchor,obstacles,view){
+function drawClue(c,cue,anchor,obstacles,view,zoom){
   if(!anchor||!cue||!Object.hasOwn(clues,cue.mark))return;
   const {mark,age}=cue,ink=clues[mark],beat=Math.sin((age||0)*6);
   const {x,y,dir}=anchor;
+  const pad=19+3/zoom;
   let best,penalty=Infinity;
   for(const [dx,dy] of [[dir*41,0],[-dir*41,0],[0,-26],[dir*28,-24],[-dir*28,-24]]){
-    const cx=clamp(x+dx,view.left+19,view.right-19),cy=clamp(y+dy,view.top+19,view.bottom-19);
+    const cx=clamp(x+dx,view.left+19,view.right-19),cy=clamp(y+dy,view.top+pad,view.bottom-pad);
     let cost=Math.abs(cx-x-dx)+Math.abs(cy-y-dy);
     for(const o of obstacles){
       const w=15+o.w/2-Math.abs(o.x-cx),h=16+o.h/2-Math.abs(o.y-cy);
@@ -326,6 +316,7 @@ export function teamScene(s,t,front,slots) {
 export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   const view=visibleTeamArea(camera);
   const warmup=atStart(s)&&ready(s);
+  if(!atStart(s))drawPowerTrails(c,s,group,front,t);
   for(const a of group)if(a.boostAngle!=null)sprintRibbon(c,a,t,front,s.trackShape);
   const drink=ready(s)&&(atStart(s)?s.lobby.drinkUntil:s.coachDrinkUntil)>t;
   const cue=activityCue(s);
@@ -374,55 +365,18 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   drawPeels(c,s,group,t,icon);
   drawJets(c,jets,t);
   // Reserve the positions of all runners before laying out the two badges.
-  for(const {a,top} of captains){
-    const captain=captainBadge(c,a,top,view,obstacles);
-    if(cue?.target===a.p.id)anchor=captain;
+  for(const captain of captains){
+    const {a,top}=captain;
+    captain.badge=captainBadge(c,a,top,view,obstacles,camera.scale);
+    if(cue?.target===a.p.id)anchor=captain.badge;
   }
-  drawClue(c,cue,anchor,obstacles,view);
-  drawBadges(c,tags,obstacles,view,camera.scale);
+  drawClue(c,cue,anchor,obstacles,view,camera.scale);
+  const labels=drawBadges(c,tags,obstacles,view,camera.scale);
+  if(ready(s)&&!atStart(s)&&!s.host.reviewGifts&&!cue?.mark)
+    drawCaptainCheer(c,s,captains,view,camera.scale,labels);
 }
 
-export function portrait(album) {
-  const c=layer();
-  const {players,round}=album;
-  c.fillStyle=grad(c,0,H,'#85d4fd','#fdfbdd','#ceec76','#9fd44e'); c.fillRect(0,0,W,H);
-  for(const [x,y,r] of [[0,105,58],[55,133,51],[490,56,61],[426,83,37]]) oval(c,x,y,r,r*.65,'#ffffffe0');
-  box(c,23,52,494,856,30,'#fffdf4df','#fff',5,9);
-  text(c,(album.venue?venueFor(album.venue).name:'一二布布')+' · 毕业合照',270,117,34,410,forest,900);
-  const recap=Number.isInteger(album.laps) ?
-    '第 '+round+' 场  ·  '+players.length+' 位队员  ·  跑完 '+album.laps+' 圈' :
-    '第 '+round+' 场    /    '+players.length+' 位小伙伴';
-  const stats=[];
-  if(Number.isInteger(album.jumps)&&album.jumps>0)stats.push('跳跃 '+album.jumps+' 次');
-  text(c,!players.length?'第 '+round+' 场  ·  观众入队 0 人':recap,270,stats.length?154:162,19,420,'#718056');
-  if(stats.length)text(c,stats.join('  ·  '),270,180,17,420,forest,900);
-  // Give a first-time or small team a proper close-up without inserting
-  // extra runners into the real participants' graduation picture.
-  const small=players.length<=4;
-  const cols=small&&players.length===1?1:Math.min(7,Math.max(2,Math.ceil(Math.sqrt(players.length*.88))));
-  const rows=Math.ceil(players.length/cols);
-  const cw=448/cols,rh=Math.min(small?346:175,520/Math.max(1,rows));
-  const names=players.map(p=>fitName(c,p.name,cw-6,small?20:14,4,Math.min(small?60:46,rh*.49)));
-  const caption=Math.max(15,...names.map(n=>n.height));
-  const h=Math.min(cw*.8,rh*.63,rh-caption-5);
-  players.forEach((p,i)=>{
-    const row=Math.floor(i/cols), count=Math.min(cols,players.length-row*cols);
-    const x=270+((i%cols)-(count-1)/2)*cw,y=460+(row-(rows-1)/2)*rh-caption/2;
-    ground(c,x,y,h);drawBear(c,x,y,h,{pose:'photo',camp:p.camp,white:p.white,time:i*.82,dir:x>270?-1:1});
-    drawName(c,names[i],x,y+h*.51+3+names[i].height/2,campStyle[p.camp]?.ink??'#2a2119');
-  });
-  if (!players.length) {
-    drawBear(c,194,444,171,{pose:'photo',time:1.8});
-    drawBear(c,345,444,171,{pose:'photo',white:true,dir:-1,time:2.6});
-  }
-
-  const random=seeded(round);
-  for(let i=0;i<55;i++) {
-    const x=random()*W,y=random()*H;
-    if(x<45||x>495||y<86||y>862) oval(c,x,y,3,8,['#f69676','#fffefa','#ffa8ba','#f5c632'][i%4],random()*TAU);
-  }
-  return c.canvas;
-}
+export {drawAlbum as portrait};
 
 // Cache the moving lanes separately from the fixed skyline and foreground.
 // Fade just the ends of the track into the same landscape, under the HUD.
@@ -465,7 +419,9 @@ export function renderer(canvas) {
     lastRound=s.round;lastTime=t;
     if(s.photoUntil>s.now && s.album) {
       camera=undefined;
-      if(lastPhoto!==s.album.round) {photoImage=portrait(s.album);lastPhoto=s.album.round;}
+      // A reconnected preview can reuse a round number with a different result.
+      const photoKey=[s.album.round,s.album.at,s.album.camps?.winner].join('/');
+      if(lastPhoto!==photoKey) {photoImage=drawAlbum(s.album);lastPhoto=photoKey;}
       paintAlbum(c,photoImage);
       paintShade(c,'photo');
       c.save();playSpace(c,photoCam);
@@ -477,6 +433,7 @@ export function renderer(canvas) {
       liveNotice(c,s);
       return;
     }
+    if(photoImage)photoImage=lastPhoto=undefined;
     const v=venueFor(s.venue);
     const id=v.key+'/'+s.trackShape;
     if(courseId!==id){
@@ -496,6 +453,6 @@ export function renderer(canvas) {
     c.restore();
     liveNotice(c,s);
     drawHud(c,s,s.distance,t,caption);
-    drawCoach(c,s,t);
+    if(!drawGiftArrival(c,s,t))drawCoach(c,s,t);
   };
 }

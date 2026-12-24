@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pawWindow,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
+import {leadPanel,campPanel} from './gameplay/host-display.mjs';
+import {giftPanel,pawWindow,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
 import {menu,header} from './gameplay/track-hud.mjs';
 import {launchMode} from './start.mjs';
@@ -20,8 +21,13 @@ test('手机裁切保留完整跟拍区、熊爪窗及等比居中合影',()=>{
     top:pawWindow.y,bottom:pawWindow.y+pawWindow.height};
   assert.ok(Math.abs(photo.left+photo.right-540)<1e-7);
   assert.equal(teamFrame.left+teamFrame.right,540);
-  assert.ok(teamFrame.right-teamFrame.left>=400 && teamFrame.bottom-teamFrame.top>=400);
-  assert.ok(teamFrame.top>185 && teamFrame.bottom<paw.top);
+  assert.ok(teamFrame.right-teamFrame.left>=400 && teamFrame.bottom-teamFrame.top>=365);
+  assert.ok(teamFrame.top>185 && teamFrame.bottom<leadPanel.y);
+  assert.ok(leadPanel.y+leadPanel.h<campPanel.y && campPanel.y+campPanel.h<giftPanel.y);
+  assert.ok(giftPanel.x>paw.right);
+  for(const crop of screens)for(const {x,y,w,h} of [leadPanel,campPanel]){
+    assert.ok(inside({left:x,top:y,right:x+w,bottom:y+h},crop));
+  }
   assert.deepEqual(phoneCrop(1080,1920),{left:0,right:540});
   assert.deepEqual(phoneCrop(9,20),{left:54,right:486});
   for(const crop of screens)for(const area of [photo,teamFrame,paw])assert.ok(inside(area,crop));

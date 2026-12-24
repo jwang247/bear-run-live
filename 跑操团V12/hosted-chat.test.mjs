@@ -377,6 +377,8 @@ test('一二和布布各自保留礼物牵手位，公主抱仍优先选择空�
   assert.equal(team.find(p=>p.id===a.id).mate,-1);
   assert.equal(team.find(p=>p.id===b.id).mate,-2);
   chat('一二加油',d.name);
+  assert.equal(d.camp,'bu');
+  gift('大啤酒',d.name);
   gift('爱你呦',c.name);
   assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
   chat('怎么和一二牵手');assert.match(latest(),/天鹅之梦/);

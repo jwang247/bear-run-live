@@ -6,7 +6,7 @@ import {oval,grad,layer,seeded} from './field.mjs';
 export const photoCam=Object.freeze({x:64.8,y:116,scale:.76});
 // Leave the bottom 81 logical pixels clear for phone controls.
 const lowerEdge=879;
-export const giftPanel=Object.freeze({x:282,y:lowerEdge-226,width:196,height:226});
+export const giftPanel=Object.freeze({x:272,y:lowerEdge-226,width:206,height:226});
 export const pawWindow=Object.freeze({deskX:68,deskWidth:116,y:784,height:69,radius:13});
 export function playSpace(c,f){
   c.translate(f.x,f.y);

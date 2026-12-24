@@ -108,7 +108,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
   function hostedReply(command,text,special) {
     const {uid,name}=command;
     // A camp name or a cheer identifies the side, not the narrator.
-    const preferred=/^(一二|布布)(?:派|加油(?!鸭))/u.test(text)?undefined:addressedRole(text);
+    const preferred=['campYi','campBu'].includes(special?.action)||/^(一二|布布)(?:[派队]|加油(?!鸭))/u.test(text)?undefined:addressedRole(text);
     const respond=preferred?(input,...args)=>notify({...input,preferred},...args):notify;
     if(special?.action==='play'||text==='一二'||text==='布布'){
       const message=game.activities.respond(game,special?.cheer?special.cheer+'加油':text);

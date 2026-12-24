@@ -1,8 +1,8 @@
 import {clamp,mix,trackCenterY,W} from './field.mjs';
 
 // Screen coordinates. The narrowest supported centre crop is 432 × 960.
-// Leave room for the speech row above and the gift list below.
-export const teamFrame=Object.freeze({left:62,right:478,top:190,bottom:590});
+// Keep the speech row above and the race gap above the vote panel clear.
+export const teamFrame=Object.freeze({left:62,right:478,top:187,bottom:556});
 const {left,right,top,bottom}=teamFrame;
 const inset=28,maxZoom=1.04;
 const halfWidth=33,halfHeight=28,labelHeight=27;
@@ -10,9 +10,9 @@ const midX=(left+right)/2,midY=(top+bottom)/2;
 
 // On a straight the far side of the infield is often off-screen. Use
 // spare space to show more of the inside, preserving the full tail inset.
-function aimAtInfield(lo,hi,centre,extent,scale){
+function aimAtInfield(lo,hi,centre,extent,scale,pad=inset){
   const mid=(lo+hi)/2;
-  const spare=Math.max(0,((extent-2*inset)/scale-(hi-lo))/2);
+  const spare=Math.max(0,((extent-2*pad)/scale-(hi-lo))/2);
   // Limit the shift in screen pixels, independently of the track radius.
   const bias=Math.min(spare,25/scale);
   return mid+clamp((centre-mid)*.1,-bias,bias);
@@ -45,10 +45,15 @@ export function teamCamera(group,previous,dt=0) {
     aimT=Math.min(aimT,trail.y-halfHeight-labelHeight);
     aimB=Math.max(aimB,trail.y+halfHeight);
   }
-  const target=Math.min(maxZoom,(right-left-2*inset)/(aimR-aimL),(bottom-top-2*inset)/(aimB-aimT));
+  // Use the spare margin for the standings strip with a small pack.
+  // At wide zoom, keep a full screen-space margin beyond the last file.
+  const maxScale=Math.min(maxZoom,(right-left-2*inset)/(aimR-aimL));
+  const wideScale=Math.min(maxScale,(bottom-top-2*inset)/(aimB-aimT));
+  const verticalPad=clamp(32-22*wideScale,12.5,inset);
+  const target=Math.min(maxScale,(bottom-top-2*verticalPad)/(aimB-aimT));
   let scale=target;
   let x=aimAtInfield(aimL,aimR,W/2,right-left,target);
-  let y=aimAtInfield(aimT,aimB,trackCenterY,bottom-top,target);
+  let y=aimAtInfield(aimT,aimB,trackCenterY,bottom-top,target,verticalPad);
   if(previous && dt>=0 && dt<1){
     const pan=1-Math.exp(-dt/.18);
     x=mix((midX-previous.x)/previous.scale,x,pan);

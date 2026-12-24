@@ -132,6 +132,44 @@ test('试听页仅回传实际播出的序号和累计秒数，断线立即结�
   assert.deepEqual(reports,[{mode:'same-origin',method:'POST',body:{seq:2,seconds:.5}}]);
 });
 
+test('试听从跑操切到合影能听到实时战报，下一次热身不重播',async t=>{
+  const ctx=new AudioClock(),fetched=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.startsWith('/commentary'))fetched.push(url);
+    return {ok:true,arrayBuffer:async()=>url};
+  });
+  const before=globalThis.AudioContext;
+  globalThis.AudioContext=class{constructor(){return ctx}};
+  t.after(()=>{if(before)globalThis.AudioContext=before;else delete globalThis.AudioContext;});
+  const button={hidden:false,setAttribute(){},addEventListener(k,fn){this[k]=fn}};
+  const trial=previewAudio(button);
+  t.after(()=>trial.stop());
+  const g=new LobbyGame({preview:true});
+  const update=commentary=>trial.update({...g.snapshot(),source:{connected:true,preview:true},commentary});
+  g.tick(g.lobby.remaining);
+  g.tick(g.remaining-.1);
+  update();
+  await button.click();
+  await flush();
+  ctx.currentTime+=.1;
+  g.tick(g.remaining);
+  update();
+  assert.equal(g.phase,'photo');
+  const finish={...dynamic,photo:true,duet:true,text:'两队同时冲线！'};
+  for(let i=0;i<8;i++){ctx.currentTime+=.1;g.tick(.1);update(i===7?finish:undefined);}
+  await flush();
+  ctx.currentTime+=.15;
+  g.tick(.15);update(finish);
+  assert.equal(trial.caption()?.text,finish.text);
+  assert.equal(trial.caption()?.photo,true);
+  ctx.currentTime+=8;
+  g.tick(8);
+  assert.equal(g.phase,'lobby');
+  update(finish);
+  assert.equal(trial.caption(),null);
+  assert.deepEqual(fetched,['/commentary.wav?seq=2']);
+});
+
 test('主持字幕只显示台词，控制台依主持、一二、布布排序',()=>{
   for(const elapsed of [0,60,75,301,570])for(const clip of [fixed,dynamic,{...dynamic,kind:'ai'}]){
     const output=[];

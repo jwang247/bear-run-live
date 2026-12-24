@@ -11,6 +11,8 @@ import {approvedTalk,nextTalk,presenterAnswer} from './track-talk.mjs';
 import {VenueMemory,isVenue,venueFacts,venueOptions} from './venue-voice.mjs';
 import {raceRemaining} from './gameplay/game.mjs';
 import {sharedAnswer} from './hosted-chat.mjs';
+import {RaceCalls} from './race-calls.mjs';
+import {welcomeAt} from './gameplay/beijing-clock.mjs';
 
 // Keep one viewer reply in flight. It can be prepared during the current
 // ambient line, but must leave time for WAV fetch, decoding and playback.
@@ -20,7 +22,7 @@ const counters=new Set(['time','count','lapCount','jumpCount']);
 const featuredGifts=new Set(['玫瑰','鲜花','抖音','加油鸭','爱你呦','墨镜','闪耀星辰']);
 const durableGifts=new Set(['小心心','墨镜','闪耀星辰']);
 const phase=g=>g.elapsed<12?'start':raceRemaining(g)<=14?'end':'running';
-const secondsLeft=g=>Math.max(0,g.lobby?.remaining??raceRemaining(g));
+const secondsLeft=g=>Math.max(0,g.photo?g.photoUntil-g.now:g.lobby?.remaining??raceRemaining(g));
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 const mergeMs=900, maxWaitMs=4500, maxViewers=64;
 
@@ -71,6 +73,8 @@ export class Commentary {
     this.retryPresenterAt=0;
     this.lastRunCue=0;
     if(presenter?.dynamic && game.activities){
+      this.calls=new RaceCalls();
+      this.nextWelcome=game.now+60;
       game.activities.roleShares=()=>this.balance.share();
       game.activities.presenterShare=()=>this.canHost()?(this.balance.share()?.主持人 ?? .5):null;
     }
@@ -117,6 +121,7 @@ export class Commentary {
     if(mode!=='off')this.warm();
   }
   clear(){
+    this.calls?.reset(this.game);
     if(this.game.activities?.duet)this.game.activities.resetDuet();
     this.current=null;
     this.group=null;
@@ -142,10 +147,13 @@ export class Commentary {
       if(!g.host.gifts || g.host.notices.unclear ||
         (position && g[position]!==g.ids.get(token.gift.uid)?.id))return false;
     }
-    if(token.duet && (token.duet!==g.activities.duet || !g.activities.isCurrent(g,token.duet) || !g.activities.enabled ||
-       g.host.notices.unclear))return false;
+    if(token.duet){
+      if(!g.activities.enabled||g.host.notices.unclear)return false;
+      const live=token.duet.valid?token.duet.valid(g):g.activities.isCurrent(g,token.duet);
+      if(!live)return false;
+    }
     return !token.expired && this.mode!=='off' && !this.blocked() &&
-      !g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
+      !!token.photo===!!g.photo && !!token.room===!!g.lobby && (!token.venue || token.venue===g.venue) &&
       g.round===token.round &&
       (!token.sky || token.sky===g.weather) && this.now()<token.until;
   }
@@ -256,10 +264,47 @@ export class Commentary {
       until:now+14500});
     return true;
   }
+  // Space greetings on the running game clock, but read the wall clock only
+  // when the speaker is free. Never queue a time for later playback.
+  welcome(){
+    const g=this.game,a=g.activities;
+    if(!this.calls||g.now<this.nextWelcome||g.lobby||g.elapsed<30||secondsLeft(g)<45||
+       !a.enabled||a.active||a.highlight||a.since<2||g.now<a.raceQuietUntil||
+       g.host.notices.unclear||this.voiceGap<6)return false;
+    if(!this.canHost()&&!(g.preview&&this.voice.enabled===false))return false;
+    const now=this.now(),minute=Math.floor(now/60000);
+    // Leave room for synthesis and playback before the minute changes.
+    if((minute+1)*60000-now<15000)return false;
+    const turn={speaker:'主持人',text:welcomeAt(now),timeWelcome:true,
+      valid:()=>Math.floor(this.now()/60000)===minute&&!this.calls.pending&&!this.group&&!a.active&&!a.highlight};
+    this.nextWelcome=g.now+15; // Back off if the turn is cancelled during synthesis.
+    a.resetDuet();
+    this.start({duet:turn,round:g.round,until:now+6800});
+    return true;
+  }
   guide(){
-    const g=this.game,turn=g.activities?.duet;
-    if(turn?.offered||this.busy||this.mode==='off'||this.blocked())return;
+    const g=this.game;
+    if(this.mode==='off'||this.blocked()){
+      this.calls?.reset(g);
+      return;
+    }
+    // Keep watching changes of lead while a viewer has the mic. Only a
+    // validated race result may use the eight-second group-photo window.
+    this.calls?.observe(g);
+    if(this.busy)return;
+    if(this.calls?.pending){
+      const call=this.calls.take(g);
+      if(call && (this.canHost() || (g.preview&&this.voice.enabled===false))){
+        g.activities.resetDuet();
+        this.start({duet:call,photo:g.photo,round:g.round,until:this.now()+6800});
+        return;
+      }
+      if(this.calls.pending)return;
+    }
+    const turn=g.activities?.duet;
+    if(g.photo||turn?.offered)return;
     if(!turn){
+      if(this.welcome())return;
       if(!this.presenter||this.voice.enabled===false)return;
       const now=this.now();
       if(this.presenter.dynamic){
@@ -449,7 +494,7 @@ export class Commentary {
     let audio;
     const renderAt=this.now();
     const synthesize=!immediate && !captionOnly && this.voice.enabled!==false;
-    if(!synthesize && speaker==='主持人')speaker=this.balance.pick({host:false});
+    if(!synthesize && speaker==='主持人' && !job.duet?.race && !job.duet?.timeWelcome)speaker=this.balance.pick({host:false});
     if(synthesize && speaker==='主持人'){
       const remaining=()=>Math.min(job.until-this.now(),(secondsLeft(g)-playbackMargin)*1000);
       const timeoutMs=Math.floor(Math.min(job.duet?6500:9000,remaining()-100));
@@ -492,6 +537,7 @@ export class Commentary {
     // Recheck the remaining time after any handoff from the ambient line.
     const duration=seconds+playbackMargin;
     if(!Number.isFinite(seconds)||seconds<=0||duration>secondsLeft(g)||
+        (job.duet?.timeWelcome && this.now()%60000+duration*1000>=60000)||
         (bytes && this.voiceGap<seconds+.15)){
       this.stats.discarded++;
       return;
@@ -499,15 +545,19 @@ export class Commentary {
     const now=this.now();
     const line={speaker,text,kind,hasAudio:!!bytes,seconds,seq:++this.seq,
       ...(speaker==='主持人'?{presenter:true,dynamicPresenter:true}:{}),
-      ...(job.duet?{duet:true}:{}),...(immediate?{fact}:{}),...(job.room?{room:true}:{}),
+      ...(job.duet?{duet:true}:{}),...(job.photo?{photo:true}:{}),...(immediate?{fact}:{}),...(job.room?{room:true}:{}),
       ...(gift?.greet?{welcome:true}:gift?{thanks:true}:{})};
     this.balance.offer(line);
-    this.current={round:job.round,room:job.room,line,turn:job.duet,bytes,prepareMs,until:now+duration*1000};
+    this.current={round:job.round,room:job.room,photo:job.photo,line,turn:job.duet,bytes,prepareMs,until:now+duration*1000};
     if(job.members?.size>1){
       this.stats.groupReplies++;
       this.stats.groupViewers+=job.members.size;
     }
-    if(job.duet)job.duet.published=!this.presenter?.dynamic || this.voice.enabled===false;
+    if(job.duet){
+      job.duet.published=!this.presenter?.dynamic || this.voice.enabled===false;
+      if(job.duet.race)g.activities.raceQuietUntil=g.now+18;
+      if(job.duet.timeWelcome)this.nextWelcome=g.now+300;
+    }
     else if(job.single){
       job.published=true;
       this.stats.chats++;

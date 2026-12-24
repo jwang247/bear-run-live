@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {tracker} from './panel-events.mjs';
+import {createInteractions} from './events.mjs';
 
 const reader=()=>tracker({seed:'camp-panel',conversation:true,singleChat:true});
 const row=(...parts)=>({area:'chat',structured:true,parts});
@@ -11,6 +12,26 @@ const stamped={
 };
 
 for(const [system,stamp] of Object.entries(stamped)){
+  test(system+' 分片表情、空格应援可连续计票，重读不算新票，票到十时仍保持原跟跑熊',()=>{
+    const scan=reader(),io=createInteractions(()=>0,null,()=>{},false,()=>true);
+    io.heartbeatUpdate({connected:true});
+    io.game.host.open();
+    io.game.host.control('gifts',true);
+    scan.tick([]);
+    const now='17:05:09';
+    const [first]=scan.tick([stamp(row('小熊','：','一','二 加','油❤️'),now,0)]);
+    assert.equal(io.event(first).body.intent,'campYi');
+    assert.ok(io.event({type:'gift',name:first.name,uid:first.uid,gift:'小心心'}).body.ok);
+    const runner=structuredClone(io.game.players[0]);
+    const batch=Array.from({length:10},(_,i)=>stamp(row('小熊','：','布布',' 队 加 ','油','[加油]'),now,i));
+    for(const vote of scan.tick(batch))assert.equal(io.event(vote).body.intent,'campBu');
+    assert.deepEqual(scan.tick(batch),[]);
+    assert.deepEqual(io.game.players,[runner]);
+    const {bu}=io.game.camps.snapshot();
+    assert.equal(bu.votes,10);
+    assert.equal(bu.boost,8);
+  });
+
   test(system+' 同秒多条同名应援只发新增行，滚动改行号、重读和重连不重放',()=>{
     const scan=reader();
     const at=(rows,clock='17:05:09')=>rows.map((r,i)=>stamp(r,clock,i));
@@ -34,6 +55,24 @@ for(const [system,stamp] of Object.entries(stamped)){
     assert.deepEqual(read(at([a,a,a],'17:05:10')),[]);
   });
 }
+
+test('评论正文中的图片表情只接受明确标记的常用图标，不能把相同的文字、提问或未知图片删掉',()=>{
+  const scan=reader(),io=createInteractions(()=>0,null,()=>{},false,()=>true);
+  io.heartbeatUpdate({connected:true});
+  io.game.host.open();
+  scan.tick([]);
+  const rows=[
+    {...row('桃桃','：','一二 加油','爱心'),images:[3]},
+    {...row('桃桃','：','玫瑰','布布 加油'),images:[2]},
+    row('桃桃','：','一二 加油','爱心'),
+    {...row('桃桃','：','一二 加油','问号'),images:[3]},
+    {...row('桃桃','：','布布 加油','badge'),images:[3]}
+  ];
+  for(const event of scan.tick(rows))io.event(event);
+  const {yi,bu}=io.game.camps.snapshot();
+  assert.deepEqual([yi.votes,bu.votes],[1,1]);
+  assert.equal(io.game.players.length,0);
+});
 
 test('无时钟面板逐行新增十次应援，重复扫描同一行不重放，点赞通知不计入',()=>{
   const scan=reader(),input=[],events=[];

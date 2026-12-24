@@ -97,7 +97,9 @@ export function giftHeading(s,t=0){
 
 // Two mirrored score ribbons. The outer portraits and the lane colours
 // identify the teams, even when a gift changes a runner's costume.
-export const campPanel={x:62,y:594,w:416,h:54};
+export const campPanel=Object.freeze({x:62,y:592,w:416,h:56});
+export const leadPanel=Object.freeze({x:121,y:558,w:298,h:32});
+export const voteFace=key=>({x:key==='yi'?86:454,y:campPanel.y+19});
 function teamPortrait(c,x,y,r,white){
   c.save();
   oval(c,x,y,r,r,'#fffaf0');
@@ -126,35 +128,75 @@ export function lanePowers(a){
   return {slow,quick,ride};
 }
 
-function campSide(c,key,votes,seconds,mode,ahead,power){
-  const {label,ink,rim,cheer}=teams[key],yi=key==='yi';
-  const x=yi?64:312,face=yi?85:455;
+// The leading lane comes from the finish calculation. Vote totals and
+// temporary animations never enter the metre display.
+export function leadBoard(c,lead,metres,mode){
+  const {y,h}=leadPanel,cy=y+h/2;
+  const side=teams[lead],warm=mode==='warm';
+  const badge=side?side.ink:green;
+  const distance=metres>0?metres+'米':'不足1米';
+  const label=side?side.label.slice(0,-1)+'领先':warm?'赛前应援 · 先攒加速':'两队并跑';
+  const digits=metres>0?String(metres).length*16+25:91;
+  const width=side?Math.max(192,148+digits):warm?234:170;
+  const left=270-width/2;
+  // A thin double pinstripe stays readable over snow, sand and both lanes.
+  box(c,left,y,width,h,17,badge,'#fff9e6',2.5,2);
+  for(const sign of [-1,1]){
+    const edge=270+sign*width/2;
+    for(let i=0;i<2;i++){
+      const x=edge+sign*(9+9*i),d=8-i*2;
+      c.beginPath();c.moveTo(x+4*sign,cy-d);c.lineTo(x-2*sign,cy);c.lineTo(x+4*sign,cy+d);
+      c.lineCap=c.lineJoin='round';
+      c.lineWidth=6;c.strokeStyle='#fffcdf';c.stroke();
+      c.lineWidth=3.5;c.strokeStyle=side?.rim??green;c.stroke();
+    }
+  }
+  if(side){
+    const start=270-(27+85+5+digits)/2;
+    crown(c,start+11,cy,-.14);
+    text(c,label,start+27,cy,21,85,'#fffefa',900,'left');
+    text(c,distance,start+117,cy,metres>0?25.5:21, digits,'#ffe56b',900,'left');
+  }else{
+    text(c,label,270,cy,warm?19:21,width-44,'#fff9db',900);
+    for(const sign of [-1,1]){
+      const x=270+sign*(width/2-17);
+      oval(c,x,cy,5.5,5.5,sign<0?teams.yi.bright:teams.bu.bright);
+      c.strokeStyle='#fff';c.lineWidth=1.5;c.stroke();
+    }
+  }
+}
+
+function campSide(c,key,votes,seconds,mode,power){
+  const {ink,rim,cheer}=teams[key],yi=key==='yi';
+  const x=yi?64:308,face=voteFace(key);
   const open=mode==='open'||mode==='warm';
   const active=open && (seconds>0 || !!power);
   const slowed=power?.includes('↓');
   const y=campPanel.y+2;
-  box(c,x,y,164,50,15,rim,active?slowed?'#b8ffff':'#ffdc43':'',2.5);
-  teamPortrait(c,face,y+25,17.5,yi);
-  if(ahead)crown(c,face+(yi?-8:8),y+10,yi?-.36:.36);
-  const start=yi?106:318;
+  box(c,x,y,168,52,15,rim,active?slowed?'#b8ffff':'#ffdc43':'',2.5);
+  teamPortrait(c,face.x,face.y,14,yi);
+  text(c,votes+'票',face.x,y+41,13.5,39,'white',850);
+  const start=yi?108:313;
   if(!open){
-    text(c,label,start+28,y+25,18,56,'white',900);
-    text(c,votes+'票',start+91,y+25,19,53,'white',900);
+    text(c,yi?'一二':'布布',start+59,y+25,19,80,'white',900);
     return;
   }
-  // The command and the accumulated score never disappear during a sprint.
-  const part=votes%CAMP_GOAL,score=start+96;
-  text(c,cheer,start+37,y+14,19,75,'white',900);
-  text(c,votes+'票',score,y+14,16,41,'white',900);
+  // A separate instruction on each side makes it clear which four
+  // characters to type. The command stays visible during all effects.
+  box(c,start,y+5,40,20,6,'#fffaf1');
+  text(c,'发弹幕',start+20,y+15,12.8,37,ink,850);
+  text(c,cheer,start+81,y+15,19,76,'white',900);
+  const part=votes%CAMP_GOAL;
   if(active){
-    box(c,start,y+26,75,20,8,slowed?'#d0fcff':'#ffed8a');
-    text(c,power||(mode==='warm'?'蓄力':'加速')+seconds+'秒',start+37.5,y+36,15,69,slowed?'#16437c':'#73360b',900);
+    box(c,start,y+28,77,20,8,slowed?'#d0fcff':'#ffed8a');
+    text(c,power||(mode==='warm'?'蓄力':'加速')+seconds+'秒',start+38.5,y+38,15,72,slowed?'#16437c':'#73360b',900);
   }else{
-    box(c,start,y+29,75,13,6,ink);
+    box(c,start,y+31,77,14,6,ink);
+    const unit=71/CAMP_GOAL;
     for(let i=0;i<CAMP_GOAL;i++)
-      box(c,start+3+i*7,y+31,5.8,9,2,i<part?'#ffdf45':'#ffffff59');
+      box(c,start+3+i*unit,y+33,unit-1.25,10,2,i<part?'#ffdf45':'#ffffff59');
   }
-  text(c,part+'/'+CAMP_GOAL,score,y+35,14,40,'white',850);
+  text(c,part+'/'+CAMP_GOAL,start+98,y+38,14.4,39,'white',850);
 }
 
 // Never round a runner still short of the line up to the full course.
@@ -163,9 +205,9 @@ export function raceStanding(camps,photo=false){
   const name=key=>teams[key].label.slice(0,-1);
   if(photo){
     if(!camps.finished)return '提前合影';
-    return camps.winner?name(camps.winner)+'率先冲线':'两派同时冲线';
+    return camps.winner?name(camps.winner)+'率先冲线':'两队同时冲线';
   }
-  if(!camps.lead)return '两派并跑';
+  if(!camps.lead)return '两队并跑';
   const gap=wholeMeters(camps.gap);
   return name(camps.lead)+'领先'+(gap||'不足1')+'米';
 }
@@ -174,28 +216,28 @@ export function raceStanding(camps,photo=false){
 function finalScore(c,tally){
   box(c,62,-18,416,36,18,paper,'',1,2);
   for(const [key,face,center] of [['yi',80,145],['bu',460,395]]){
-    const team=teams[key],won=tally.winner===key;
+    const team=teams[key],won=tally.finished && tally.winner===key;
     const ink=won?'white':team.ink;
     box(c,key==='yi'?64:338,-16,138,32,16,won?team.rim:team.tint);
     teamPortrait(c,face,0,13,key==='yi');
     if(won)crown(c,face,-10,key==='yi'?-.25:.25);
-    text(c,team.label,center-28,0,15,45,ink,850);
+    text(c,key==='yi'?'一二队':'布布队',center-28,0,15,45,ink,850);
     text(c,wholeMeters(tally[key].meters)+'米',center+23,0,16,55,ink,900);
   }
   text(c,raceStanding(tally,true),270,0,18,126,teams[tally.winner]?.ink??green,900);
 }
 
-export function campBoard(c,yi,bu,mode,yiSeconds,buSeconds,lead,yiPower,buPower){
+export function campBoard(c,yi,bu,mode,yiSeconds,buSeconds,yiPower,buPower){
   const {x,y,w,h}=campPanel;
   box(c,x,y,w,h,17,paper,'',1,3);
-  campSide(c,'yi',yi,yiSeconds,mode,lead==='yi',yiPower);
-  campSide(c,'bu',bu,buSeconds,mode,lead==='bu',buPower);
+  campSide(c,'yi',yi,yiSeconds,mode,yiPower);
+  campSide(c,'bu',bu,buSeconds,mode,buPower);
   if(mode==='paused'){
-    text(c,'应援暂停',270,y+27,16,76,green,900);
+    text(c,'应援暂停',270,y+28,16,70,green,900);
   }else{
-    text(c,'免费发弹幕',270,y+10,13,76,green,800);
-    text(c,CAMP_GOAL+'票加速',270,y+27,17,76,'#442c1c',900);
-    text(c,'可重复投',270,y+44,13,76,green,800);
+    text(c,'免费应援',270,y+11,14,70,green,800);
+    text(c,CAMP_GOAL+'票加速',270,y+28,16,70,'#442c1c',900);
+    text(c,'可重复发',270,y+45,13.5,70,green,800);
   }
 }
 

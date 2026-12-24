@@ -77,8 +77,12 @@ test('Mac 三行无时间评论窗连续同名加油可过第十票，重扫、�
   const program=fileURLToPath(new URL('../.mac-runtime/StudioPanel',import.meta.url));
   const {stdout}=await promisify(execFile)(program,['--cheer-fixture'],{timeout:5000});
   const {frames,baseline,history,jump,other}=JSON.parse(stdout);
-  assert.deepEqual(history,baseline.slice(0,2));
-  assert.equal(frames.length,32);
+  const {tracker}=await import('../跑操团V12/panel-events.mjs');
+  const scan=tracker({conversation:true});
+  assert.deepEqual(history.slice(1),baseline.slice(0,2));
+  assert.deepEqual(scan.tick(baseline),[]);
+  assert.deepEqual(scan.tick(history),[]);
+  assert.equal(frames.length,64);
   for(const row of [...jump,...other])assert.equal(row.key,undefined);
   const {stage}=await setup(t);
   const io=stage.interactions;
@@ -88,20 +92,21 @@ test('Mac 三行无时间评论窗连续同名加油可过第十票，重扫、�
   const send=(rows,connected=true)=>fake.stdout.write(JSON.stringify({connected,rows})+'\n');
   try{
     send([]);
-    for(const [offset,side] of [[0,'yi'],[16,'bu']]){
+    for(const [offset,side] of [[0,'yi'],[16,'bu'],[32,'yi'],[48,'bu']]){
+      const before=io.game.snapshot().camps[side].votes;
       for(let i=0;i<16;i++){
         const rows=frames[offset+i];
         assert.equal(rows.length,Math.min(3,i+1));
         send(rows);
         send(rows);
         const tally=io.game.snapshot().camps[side];
-        assert.equal(tally.votes,i===15?14:Math.min(12,i+1));
-        assert.equal(tally.boost>0,i>=9);
+        assert.equal(tally.votes,before+(i===15?14:Math.min(12,i+1)));
+        assert.equal(tally.boost,8*Math.floor(tally.votes/10));
       }
     }
     send([],false);
-    send(frames[15]);send(frames[15]);
-    assert.equal(io.summary().interaction.comments,28);
+    send(frames[63]);send(frames[63]);
+    assert.equal(io.summary().interaction.comments,56);
     assert.equal(io.summary().interaction.gifts,0);
   }finally{finish()}
 });

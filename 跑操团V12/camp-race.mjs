@@ -1,7 +1,7 @@
 import {standings,CAMP_GOAL,CAMP_SECONDS,ROUND,clearTimers} from './gameplay/race-course.mjs';
 
-// Each new comment is a vote. Remember the latest side separately so switching
-// lanes never removes points already earned. Only totals leave this module.
+// Support and lane are separate. The latest choice seeds a new runner's
+// first lane. Once on the track, only gift actions can change that lane.
 const maxSupporters=5000;
 const newSide=()=>({members:0,votes:0});
 
@@ -26,9 +26,6 @@ export class CampRace {
       side.members++;
       this.#choices.set(uid,camp);
     }
-    // A handhold or beer may have moved the runner since the last vote.
-    const runner=this.#game.ids.get(uid);
-    if(runner)this.#game.setRunnerCamp(runner,camp);
     const votes=++side.votes,triggered=votes%CAMP_GOAL===0;
     if(triggered){
       const lane=this.#game.course[camp];

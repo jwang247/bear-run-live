@@ -167,4 +167,6 @@ export function drawBadges(c,tags,obstacles,view,zoom) {
     drawName(c,layout,x+(tag.companion?6:0),y,(leader&&!high)||solid?'white':badge?.ink??'#282019');
   }
   c.restore();
+  // Optional cheers yield to the final positions of all names and bodies.
+  return {placed,obstacles,scale};
 }

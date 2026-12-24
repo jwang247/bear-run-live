@@ -2,9 +2,9 @@
 // never scales the timer, captions, scores or gift labels.
 import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
-import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL} from './game.mjs';
+import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL,teamRules} from './game.mjs';
 import {giftImages,gifts} from './gifts.mjs';
-import {atStart,campBoard,campPanel,lanePowers,giftHeading,raceStanding,ready,wholeMeters} from './host-display.mjs';
+import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,giftHeading,ready,wholeMeters} from './host-display.mjs';
 import {campStyle} from './nametags.mjs';
 import {venueFor} from './venues.mjs';
 import {giftPanel} from './phone-stage.mjs';
@@ -25,8 +25,8 @@ export function icon(c,key,x,y,w){
 export const clock=secs=>[Math.floor(Math.ceil(secs)/60),Math.ceil(secs)%60].map(v=>String(v).padStart(2,'0')).join(':');
 
 const forest='#193f2b';
-function progressPaw(c,amount,team,warm){
-  const x=163,y=123.5,width=181;
+function progressPaw(c,amount,team,warm,racing){
+  const x=163,y=123.5,width=racing?298:181;
   const pos=amount*width;
   box(c,x,y-4,width,8,4,'#e2e7d9');
   if(pos>0)box(c,x,y-4,Math.max(8,pos),8,4,team?.rim??'#46a070');
@@ -77,8 +77,8 @@ export function header(c,s,progress,time){
   text(c,'一二布布跑操团',194,96,20,140,forest,900);
   text(c,count+'只小熊一起跑',313,96,13.7,90,'#49614f',750);
 
-  // Keep the score and the lap markers on their own line, above speech.
-  progressPaw(c,amount,team,warm);
+  // The gap lives with the cheers. Reserve the second line for lap progress.
+  progressPaw(c,amount,team,warm,racing);
   if(warm){
     const seconds=Math.max(1,Math.ceil(s.lobby.remaining));
     const urgent=live && seconds<=10;
@@ -103,12 +103,12 @@ export function header(c,s,progress,time){
       lapFlag(c,78,115.5);
       text(c,finalLap?'最后一圈':lap+'/'+RACE_LAPS+'圈',122,123,15.5,58,finalLap?'#a33421':forest,850);
     }
-    text(c,racing?raceStanding(s.camps):venueFor(s.venue).name,413,123,16,112,team?.ink??green,900);
+    if(!racing)text(c,venueFor(s.venue).name,413,123,16,112,green,900);
     finishDistance(c,progress,live,finalLap);
   }
 }
 
-const menuItems=['heart','love','swan','flowers','hug','water','emperor','tycoon','beer','candy','rose','popper']
+const menuItems=['heart','love','swan','flowers','hug','beer','candy','popper','rose','water','emperor','tycoon']
   .map(key=>gifts.find(rule=>rule.icon===key));
 function drawGiftHeading(c,title){
   const {x,y,width}=giftPanel;
@@ -125,15 +125,32 @@ function drawGiftHeading(c,title){
   text(c,lead,start,titleY,13,lead.length*unit,'#a03039',900,'left');
   text(c,title.slice(lead.length),start+lead.length*unit,titleY,13,(title.length-lead.length)*unit,'#6e4628',750,'left');
 }
+// Shorthand leaves a full second line for the target and the time.
+// The directions and durations come from the same rules as the simulation.
+const props={water:'水枪',rose:'香蕉皮',popper:'氮气',emperor:'龙轿',tycoon:'跑车'};
 function drawGifts(c){
   const {x:left,y:top,width:w,height:h}=giftPanel;
   box(c,left,top,w,h,15,paper,'#fff8dc',1.4,3);
+  const column=(w-4)/2;
   menuItems.forEach(({gift,icon:key,action},i)=>{
-    const x=left+2+(i%2)*96,y=top+43+33*Math.floor(i/2);
-    if(i%2)box(c,x,y-12,1,24,.5,'#efe7d4');
-    icon(c,key,x+16,y,key==='water'?26:23);
-    text(c,gift,x+31,y-7.1,12.8,60,i===0?pink:'#785e49',550,'left');
-    text(c,action,x+31,y+7.1,action.length===5?12.4:13.7,62,i===0?pink:'#213c2a',850,'left');
+    const x=left+2+(i%2)*column,y=top+43+33*Math.floor(i/2);
+    const rule=teamRules[key],slow=rule?.rate<0;
+    const ink=slow?'#ae2a35':'#086049';
+    const start=x+26,available=column-29;
+    if(rule)box(c,x+1,y-15.5,column-2,31,6,slow?'#ffe6df':'#e1f6e5');
+    if(i%2&&!rule)box(c,x,y-12,1,24,.5,'#efe7d4');
+    icon(c,key,x+13.5,y,key==='water'?24:22);
+    if(!rule){
+      text(c,gift,start,y-7.1,12.8,available,i===0?pink:'#785e49',650,'left');
+      text(c,action,start,y+7.1,13.8,available,i===0?pink:'#213c2a',850,'left');
+      return;
+    }
+    const tag=props[key],tagWidth=tag.length*11+4;
+    text(c,gift,start,y-7.2,13,available-tagWidth-2,'#352e25',800,'left');
+    const tagX=start+available-tagWidth;
+    box(c,tagX,y-13.6,tagWidth,13.4,4,slow?'#ffcfc3':'#b8e9c9');
+    text(c,tag,tagX+2,y-7.1,11.5,tagWidth-4,ink,800,'left');
+    text(c,(slow?'对方减速':'本队加速')+rule.seconds+'秒',start,y+7.2,13.4,available,ink,900,'left');
   });
 }
 
@@ -198,7 +215,6 @@ export function voteFeedback(){
   return (c,s,t,mode)=>{
     const {yi,bu}=s.camps;
     const skip=!last||last.round!==s.round||last.mode!==mode||mode==='paused'||t<last.t;
-    const y=campPanel.y+campPanel.h/2;
     for(const key of ['yi','bu']){
       const total=s.camps[key].votes;
       if(skip||total<last[key])hits[key]=null;
@@ -209,13 +225,13 @@ export function voteFeedback(){
       const hit=hits[key];
       if(!hit || t-hit.at>.85)continue;
       const u=(t-hit.at)/.85,pop=Math.sin(Math.min(1,u*2.5)*Math.PI);
-      const x=key==='yi'?85:455,team=campStyle[key];
+      const {x,y}=voteFace(key),team=campStyle[key];
       c.save();
       c.globalAlpha=clamp((1-u)*4);
-      const r=17+2.4*pop;
+      const r=14+1.6*pop;
       oval(c,x,y,r,r,hit.crossed?'#ffe95b':team.ink);
       c.lineWidth=2;c.strokeStyle='#fffdf2';c.stroke();
-      text(c,'+'+hit.delta,x,y,17+3*pop,32,hit.crossed?'#6e3608':'white',900);
+      text(c,'+'+hit.delta,x,y,15+2*pop,28,hit.crossed?'#6e3608':'white',900);
       c.restore();
     }
     last={round:s.round,mode,t,yi:yi.votes,bu:bu.votes};
@@ -239,6 +255,7 @@ export function createTrackHud(){
     gifts:cached(giftPanel.x-8,giftPanel.y-8,giftPanel.width+16,giftPanel.height+16,drawGifts),
     heading:cached(giftPanel.x-1,giftPanel.y-1,giftPanel.width+2,27,drawGiftHeading),
     bubble:cached(65,144,410,46,drawBubble),
+    lead:cached(leadPanel.x-5,leadPanel.y-4,leadPanel.w+10,leadPanel.h+9,leadBoard),
     camps:cached(campPanel.x-5,campPanel.y-4,campPanel.w+10,campPanel.h+9,campBoard),
   };
   let hintStart;
@@ -253,7 +270,11 @@ export function createTrackHud(){
       const mode=!ready(s)?'paused':atStart(s)?'warm':'open';
       // Only whole seconds are visible. Keep frame-by-frame timer changes
       // out of the cache key, even when both teams are boosting.
-      panels.camps(c,yi.votes,bu.votes,mode,Math.ceil(yi.boost),Math.ceil(bu.boost),camps.lead,
+      // A changing distance must not repaint the two portraits.
+      if(Number.isFinite(camps.gap) && (!atStart(s)||mode==='warm')){
+        panels.lead(c,atStart(s)?null:camps.lead,wholeMeters(camps.gap),mode);
+      }
+      panels.camps(c,yi.votes,bu.votes,mode,Math.ceil(yi.boost),Math.ceil(bu.boost),
         laneStatus(yi,s.now),laneStatus(bu,s.now));
       votes(c,s,t,mode);
     }

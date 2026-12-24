@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test,{after} from 'node:test';
 import {createTrackHud,voteFeedback} from './gameplay/track-hud.mjs';
-import {photoResult} from './gameplay/host-display.mjs';
+import {campPanel,leadPanel,photoResult} from './gameplay/host-display.mjs';
 import {standings,LAP_METERS,WARMUP} from './gameplay/game.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
@@ -50,17 +50,24 @@ function checkSlots(board){
   }
 }
 
+function readLead(lines){
+  const strip=lines.filter(l=>l.top>teamFrame.bottom&&l.bottom<campPanel.y);
+  assert.ok(strip.every(l=>l.top>=leadPanel.y && l.bottom<=leadPanel.y+leadPanel.h));
+  checkSlots(strip);
+  return strip.map(l=>l.value).join('');
+}
+
 test('应援显示口令、总票和本轮进度，双派加速与解说可同时展示',()=>{
   for(const [yi,bu,a,b] of [[0,0,0,0],[9,1,0,0],[10,13,7.8,3.01],[12345,87654,16,.1]]){
     const lines=capture({...frame,camps:tally(yi,bu,a,b)});
     for(const value of ['6只小熊一起跑','这场大家跑得真快。','未开启礼物，暂勿送礼']){
       assert.ok(lines.some(l=>l.value===value),value);
     }
-    const board=lines.filter(l=>l.top>teamFrame.bottom&&l.bottom<giftPanel.y);
-    const side=(command,votes,seconds)=>[command,votes+'票',
+    const board=lines.filter(l=>l.top>campPanel.y&&l.bottom<giftPanel.y);
+    const side=(command,votes,seconds)=>[votes+'票','发弹幕',command,
       ...(seconds?['加速'+Math.ceil(seconds)+'秒']:[]),votes%10+'/10'];
     assert.deepEqual(board.map(l=>l.value),[...side('一二加油',yi,a),...side('布布加油',bu,b),
-      '免费发弹幕','10票加速','可重复投']);
+      '免费应援','10票加速','可重复发']);
     checkSlots(board);
   }
 });
@@ -74,7 +81,7 @@ test('热身满票显示蓄力，断线暂停时不提示加油，旧版没有�
     const lines=capture({...warm,...patch});
     assert.ok(lines.some(l=>l.value==='应援暂停'));
     assert.ok(lines.some(l=>l.value==='21票'));
-    assert.ok(!lines.some(l=>/免费发弹幕|加油$|蓄力/.test(l.value)));
+    assert.ok(!lines.some(l=>/发弹幕|免费应援|加油$|蓄力/.test(l.value)));
   }
   for(const camps of [undefined,{yi:{members:1},bu:{members:2}}]){
     assert.ok(!capture({...frame,camps}).some(l=>/免费弹幕|NaN|undefined/.test(l.value)));
@@ -82,12 +89,14 @@ test('热身满票显示蓄力，断线暂停时不提示加油，旧版没有�
 });
 
 test('赛中领先按实时米数显示，未攒满十票的票数差不产生领先，终点不多报一圈',()=>{
-  for(const [yi,bu,status,lap,left] of [[400,400,'两派并跑','2/20圈',7600],[416,400,'一二领先16米','2/20圈',7584],
+  for(const [yi,bu,status,lap,left] of [[400,400,'两队并跑','2/20圈',7600],[416,400,'一二领先16米','2/20圈',7584],
     [400,400.2,'布布领先不足1米','2/20圈',7600],[400,832,'布布领先432米','3/20圈',7168],
+    [5200,3189,'一二领先2011米','14/20圈',2800],
     [8000,7999.99,'一二领先不足1米','最后一圈',0]]){
     const lines=capture({...frame,camps:tally(10,19,0,0,yi,bu),remaining:1.9},false,Math.max(yi,bu)/LAP_METERS);
     const top=lines.filter(l=>l.top>78&&l.bottom<139);
-    assert.deepEqual(top.map(l=>l.value),['一二布布跑操团','6只小熊一起跑',lap,status,'距终点',String(left),'米']);
+    assert.deepEqual(top.map(l=>l.value),['一二布布跑操团','6只小熊一起跑',lap,'距终点',String(left),'米']);
+    assert.equal(readLead(lines),status);
     checkSlots(top);
   }
 });
@@ -97,8 +106,9 @@ test('冲刺翻牌按领先队距离进入第16圈，最后400米换成最后一
     [7600,['最后一圈']],[7999.99,['最后一圈']]]){
     const lines=capture({...frame,camps:tally(10,0,0,0,m,m-16)},false,m/LAP_METERS);
     const top=lines.filter(l=>l.top>78&&l.bottom<139);
-    assert.deepEqual(top.map(l=>l.value),['一二布布跑操团','6只小熊一起跑',...lapText,'一二领先16米',
+    assert.deepEqual(top.map(l=>l.value),['一二布布跑操团','6只小熊一起跑',...lapText,
       '距终点',String(Math.ceil(8000-m)),'米']);
+    assert.equal(readLead(lines),'一二领先16米');
     assert.ok(lines.some(l=>l.value==='这场大家跑得真快。'));
     checkSlots(top);
   }
@@ -133,7 +143,7 @@ test('双熊标题不随比赛切换或最长赛况移动，长屏满员时计�
     brand??=title;
     assert.deepEqual(title,brand);
     assert.ok(lines.some(l=>l.value==='57只小熊一起跑'));
-    if(!patch.lobby)assert.ok(lines.some(l=>l.value==='一二领先1120米'));
+    if(!patch.lobby)assert.equal(readLead(lines),'一二领先1120米');
     const panel=lines.filter(l=>l.top<144);
     assert.ok(panel.every(l=>l.top>78&&l.bottom<139));
     checkSlots(panel);
@@ -141,23 +151,23 @@ test('双熊标题不随比赛切换或最长赛况移动，长屏满员时计�
 });
 
 test('合影按封存的冲线结果显示双方米数，计票不判胜负，手动提前合影不判冲线',()=>{
-  for(const [yi,bu,result] of [[8000,8000,'两派同时冲线'],[8000,7984,'一二率先冲线'],
+  for(const [yi,bu,result] of [[8000,8000,'两队同时冲线'],[8000,7984,'一二率先冲线'],
     [7999.99,8000,'布布率先冲线'],[1100,800,'提前合影']]){
     const album={players:[],camps:tally(10,19,0,0,yi,bu)};
     const lines=capture({...frame,album,camps:tally(6,6),photoCaption:true},true);
     const board=lines.filter(l=>l.top>85&&l.bottom<photoCam.y+52*photoCam.scale);
-    assert.deepEqual(board.map(l=>l.value),['一二派',Math.floor(yi)+'米','布布派',Math.floor(bu)+'米',result]);
+    assert.deepEqual(board.map(l=>l.value),['一二队',Math.floor(yi)+'米','布布队',Math.floor(bu)+'米',result]);
     checkSlots(board);
     assert.ok(!lines.some(l=>l.value.includes('免费发弹幕')));
     if(result==='提前合影')assert.ok(!lines.some(l=>/冲线|获胜|赢得|完成跑操/.test(l.value)));
   }
 });
 
-test('应援条只在可见票数、整秒、领先方或阶段改变时重绘',t=>{
+test('领先米数和应援条分开缓存，改变距离不重画两边的头像',t=>{
   const original=globalThis.document;
   t.after(()=>{if(original)globalThis.document=original;else delete globalThis.document;});
-  let draws=0;
-  const c=new Proxy({fillText(label){if(label==='一二加油')draws++;}},
+  let draws=0,changes=0;
+  const c=new Proxy({fillText(label){if(label==='一二加油')draws++;if(label.endsWith('领先')||label==='两队并跑')changes++;}},
     {get:(obj,key)=>obj[key]??(()=>{})});
   globalThis.document={createElement:()=>({getContext:()=>c})};
   const paint=createTrackHud();
@@ -168,9 +178,11 @@ test('应援条只在可见票数、整秒、领先方或阶段改变时重绘',
     paint(c,{...frame,lobby:lobby&&{remaining:1},camps:tally(votes,0,boost,0)},1,1);
     assert.equal(draws,expected);
   }
-  for(const [yi,bu,expected] of [[20,19,6],[22,19,6],[22,22,7],[22,24,8]]){
+  changes=0;
+  for(const [yi,bu,expected] of [[20,19,1],[20.2,19,1],[22,19,2],[22,22,3],[22,24,4]]){
     paint(c,{...frame,camps:tally(11,0,0,0,yi,bu)},1,1);
-    assert.equal(draws,expected);
+    assert.equal(draws,5);
+    assert.equal(changes,expected);
   }
 });
 

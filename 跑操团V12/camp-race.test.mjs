@@ -166,7 +166,7 @@ test('最后一秒起冲按实际到达时间截断，礼物跨场与预计冲�
   assert.equal(g.players.length,1);
 });
 
-test('热身蓄力、跨圈超越和个人换派都不丢路程',()=>{
+test('热身蓄力、跨圈超越和大啤酒换道都不丢路程',()=>{
   const g=round();
   cheer(g,'yi',280);
   gift(g,'茶茶');
@@ -175,6 +175,9 @@ test('热身蓄力、跨圈超越和个人换派都不丢路程',()=>{
   assert.equal(g.camps.snapshot().gap,448);
   const laps=g.players[0].stats.laps;
   g.camps.pick('茶茶','bu');
+  assert.equal(g.players[0].camp,'yi');
+  gift(g,'茶茶','大啤酒');
+  assert.equal(g.players[0].camp,'bu');
   g.tick(.01);
   assert.equal(g.players[0].stats.laps,laps);
   assert.equal(g.camps.snapshot().gap,448);
@@ -205,7 +208,7 @@ test('应援独立于席位，礼物连送和未选派的自动跟队不产生�
   assert.doesNotMatch(JSON.stringify(g.snapshot().camps),/viewer|p0/);
 });
 
-test('应援跟跑同色，牵手随队长换道，换熊换道按奇偶计算，不改应援记录',()=>{
+test('应援选初始队，之后只投票不会松手换道。牵手和啤酒仍可换熊，不改应援记录',()=>{
   const g=round();
   const beer=count=>g.dispatch({type:'gift',uid:'v',name:'小鹿',gift:'大啤酒',count});
   g.camps.pick('v','bu');
@@ -225,16 +228,14 @@ test('应援跟跑同色，牵手随队长换道，换熊换道按奇偶计算�
   assert.deepEqual(votes(g),[0,1]);
   assert.equal(g.camps.choice('v'),'bu');
   assert.equal(g.camps.pick('v','bu').status,'same');
-  check('bu');
-  assert.equal(g.yiMate,0);
+  check('yi');
+  assert.equal(g.yiMate,p.id);
   gift(g,'v','送你花花');
   g.camps.pick('v','bu');
   assert.equal(g.buMate,p.id);
   g.camps.pick('v','yi');
-  check('yi');
-  assert.equal(g.buMate,0);
-  gift(g,'v','送你花花');
   check('bu');
+  assert.equal(g.buMate,p.id);
   assert.deepEqual(votes(g),[1,3]);
   g.tick(WARMUP);g.tick(ROUND);
   assert.equal(g.album.players[0].white,false);
@@ -256,12 +257,17 @@ test('换道保留领队、载具和无冲突的公主抱，任一方离队改�
     assert.equal(hug.partner,g.ids.get('b').id);
     g.tick(2);
     g.camps.pick(switcher,'bu');
+    assert.equal(hug.partner,g.ids.get('b').id);
+    gift(g,switcher,'大啤酒');
     assert.ok(g.effects.includes(hug));
     assert.equal(hug.partner,-1000-hug.id);
     assert.equal(hug.until,until);
     assert.equal(g.players.length,3);
     gift(g,'c','加油鸭');
     g.camps.pick('c','yi');
+    assert.equal(g.ids.get('c').camp,'bu');
+    gift(g,'c','大啤酒');
+    assert.equal(g.ids.get('c').camp,'yi');
     assert.equal(g.leader,g.ids.get('c').id);
     for(const [label,kind] of [['闪耀星辰','tycoon'],['墨镜','emperor']]){
       gift(g,'c',label);
@@ -281,8 +287,11 @@ test('香蕉和水枪都只选择对方队员，换道后不再被误伤，受�
       .concat(g.effects.find(e=>e.kind==='water')?.targets??[]);
     assert.deepEqual(targets(),[2]);
     g.camps.pick('2','yi');
-    assert.deepEqual(targets(),[]);
     g.camps.pick('1','bu');
+    assert.deepEqual(targets(),[2]);
+    gift(g,'2','大啤酒');
+    assert.deepEqual(targets(),[]);
+    gift(g,'1','大啤酒');
     g.tick(WARMUP);g.tick(6);
     assert.equal(g.camps.snapshot().lead,'yi');
     assert.equal(g.camps.snapshot().gap,name==='玫瑰'?6:20);
@@ -327,7 +336,7 @@ test('高并发只保留有限身份，满员时已有用户仍可换派，独�
   assert.equal(g.camps.pick('new','bu').ok,true);
 });
 
-test('试玩两派、同昵称换派跟跑经过真实事件链，拒绝正式台模拟',async t=>{
+test('试玩支持带表情的加油，入场后改投只记票不换道，拒绝正式台模拟',async t=>{
   const preview=createStage({preview:true});
   t.after(()=>preview.stop());
   preview.server.listen(0,'127.0.0.1');
@@ -340,12 +349,12 @@ test('试玩两派、同昵称换派跟跑经过真实事件链，拒绝正式�
   assert.equal((await send('room',{kind:'campPair'})).ok,true);
   assert.deepEqual(g.players.map(p=>p.camp),['yi','bu']);
   assert.deepEqual(counts(g),[1,1]);
-  assert.equal((await send('host',{action:'record',value:'布布加油'})).ok,true);
+  assert.equal((await send('host',{action:'record',value:'布布  加油❤️'})).intent,'campBu');
   assert.equal(g.players.length,2);
   assert.equal((await send('host',{action:'trialHeart'})).ok,true);
   assert.equal(g.players[2].camp,'bu');
-  assert.equal((await send('host',{action:'record',value:'一二加油'})).ok,true);
-  assert.equal(g.players[2].camp,'yi');
+  assert.equal((await send('host',{action:'record',value:'[比心]一二队 加油！'})).intent,'campYi');
+  assert.equal(g.players[2].camp,'bu');
   assert.deepEqual(counts(g),[2,1]);
   assert.equal(preview.interactions.summary().hearts.joined,3);
   assert.equal(preview.interactions.summary().interaction.comments,4);
@@ -354,7 +363,11 @@ test('试玩两派、同昵称换派跟跑经过真实事件链，拒绝正式�
   assert.deepEqual(votes(g),[12,2]);
   assert.deepEqual(counts(g),[2,1]);
   assert.equal(g.camps.snapshot().yi.boost,CAMP_SECONDS);
+  assert.equal(g.players[2].camp,'bu');
   assert.equal(preview.interactions.summary().interaction.comments,14);
+  assert.equal((await send('host',{action:'trialBeer'})).ok,true);
+  assert.equal(g.players[2].camp,'yi');
+  assert.deepEqual(votes(g),[12,2]);
   assert.equal((await send('host',{action:'trialCheer',value:'一二'})).ok,false);
   assert.equal(g.players.length,3);
   const io=createInteractions(()=>20);
@@ -363,6 +376,7 @@ test('试玩两派、同昵称换派跟跑经过真实事件链，拒绝正式�
   io.game.host.open();
   const fail=director.command({round:1,phase:'lobby',action:'trialHeart',name:'小西'});
   assert.equal(fail.reason,'preview_only');
+  assert.equal(director.command({round:1,phase:'lobby',action:'trialBeer',name:'小西'}).reason,'preview_only');
   const cheer=director.command({round:1,phase:'lobby',action:'trialCheer',name:'小西',value:'布布加油'});
   assert.equal(cheer.reason,'preview_only');
   assert.deepEqual(votes(io.game),[0,0]);

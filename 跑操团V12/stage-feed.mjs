@@ -31,8 +31,8 @@ expose(root,['host-desk.mjs','smooth-clock.mjs','stage-stream.mjs','dialogue.mjs
 expose(audioAssets,['audio/running.mp3']);
 expose(game,[
   ...['host-display','coach','coach-cues','phone-stage','preview-audio','venues','summer-art','winter-art',
-    'background','bears','camp-effects','effects','field','game','gifts','nametags','paint','rides','score',
-    'race-course','race-effects','sound','team-camera','track-hud'].map(name=>name+'.mjs'),
+    'background','bears','beijing-clock','camp-effects','effects','field','game','gifts','nametags','paint','rides','score',
+    'race-album','race-course','race-effects','gift-arrival','sound','team-camera','track-hud'].map(name=>name+'.mjs'),
   ...Object.values(giftImages),
 ]);
 const search = ['../', '../试播工具/'].map(path => new URL(path, root));

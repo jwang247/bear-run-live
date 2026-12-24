@@ -136,13 +136,13 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       // acknowledge members, rejected arrivals and next-round reservations.
       if(g.players.length>=LIMIT||nextFull||giftWindow==='next')return fail('capacity');
     }
-    if(action==='record'||action==='trialHeart'||action==='trialCheer'){
+    if(action==='record'||action==='trialHeart'||action==='trialBeer'||action==='trialCheer'){
       if(!preview)return fail('preview_only');
       if(typeof cmd.name!=='string')return fail('input');
       const name=cleanNickname(cmd.name);
       if(!name || name!==cmd.name.trim())return fail('input');
-      if(action==='trialHeart')
-        return event({type:'gift',name,gift:'小心心',id:randomUUID()}).body;
+      if(action==='trialHeart'||action==='trialBeer')
+        return event({type:'gift',name,gift:action==='trialBeer'?'大啤酒':'小心心',id:randomUUID()}).body;
       if(action==='trialCheer'){
         if(g.photo || !['一二加油','布布加油'].includes(value))return fail('input');
         // Same sender, distinct messages. Exercise the normal chat path,

@@ -103,6 +103,8 @@ html:not([data-window]) canvas#field{border-radius:20px;box-shadow:0 24px 55px #
 #hostPresets [data-camp="yi"]{color:#871339;background:#ffe1eb;font-weight:700}
 #hostPresets [data-camp="bu"]{color:#074780;background:#dbf3ff;font-weight:700}
 #hostPanel #trialHeart{font-size:13px;padding:6px 10px;color:#ffdee4;background:#603748}
+#hostPanel #trialBeer{font-size:13px;padding:6px 10px;color:#ffe79e;background:#514129}
+#trialEntry .statusLine{flex-wrap:wrap}
 #hostPanel button:disabled{opacity:.58}
 #hostPanel #hostMessage{color:#ffe19b;font-size:14px;font-weight:600}
 #deskConfirm{box-sizing:border-box;width:min(410px,92vw);padding:22px;border:1px solid #547765;border-radius:20px;background:#17392e;color:#fffaf1;box-shadow:0 16px 55px #0005}
@@ -179,7 +181,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
     <small id="guideStatus"></small>
   </div>
   <form class="pad" id="trialEntry" autocomplete="off" hidden>
-    <div class="statusLine"><b>模拟一条观众弹幕</b><button type="button" id="trialHeart">用此昵称模拟小心心</button></div>
+    <div class="statusLine"><b>模拟互动</b><button type="button" id="trialHeart">用此昵称模拟小心心</button><button type="button" id="trialBeer">用此昵称模拟大啤酒</button></div>
     <div class="formRow">
       <input id="hostName" aria-label="观众昵称" placeholder="观众昵称" maxlength="24" required>
       <input id="hostText" aria-label="弹幕口令" placeholder="弹幕口令" maxlength="48" required>
@@ -203,7 +205,7 @@ html:not([data-window]) body.phoneView canvas#field{width:min(32vh,88vw)}.desk,b
   <div class="bar"><h3 id="roomTitle">准备集合</h3><span id="roomValue"></span></div>
   <small id="roomTip">正在连接操场…</small>
   <div class="actions">
-    <button data-room="photo" hidden>跳到合影</button>
+    <button data-room="photo" hidden>提前合影</button>
     <button class="primary" data-room="heart" hidden>模拟小心心</button>
     <button data-room="generic" hidden>模拟纸飞机</button>
     <button data-room="jump" hidden>小熊跳一下</button>
@@ -421,7 +423,7 @@ function roomDesk(){
   el('roomTitle').textContent=photo?'全队合影':venueFor(state.venue).name;
   for(const id of ['listen','listenTip','localLine'])el(id).hidden=!preview;
   if(preview){
-    if(!state.commentary||photo){demoCue=null;el('localLine').textContent='';}
+    if(!state.commentary||photo!==!!state.commentary.photo){demoCue=null;el('localLine').textContent='';}
     else if(demoCue?.seq!==state.commentary.seq){
       const line=state.commentary;
       demoCue={...line,at:performance.now(),parts:captionParts(line.text)};
@@ -432,7 +434,7 @@ function roomDesk(){
   const course=state.trackShape==='square'?'方形跑道':'椭圆跑道';
   el('roomTip').textContent=photo?'合影后回到起跑线，重新热身 '+WARMUP+' 秒。':course+' · '+
     (r?(preview?'热身 '+WARMUP+' 秒后自动开跑，可用模拟礼物测试入队。':'热身 '+WARMUP+' 秒后自动开跑，热身期间不消耗礼物特效时间。'):
-      preview?'可模拟互动，也可以提前合影。':'可发「我在」找小熊，发「累了」喝口水。');
+      preview?'冲线后给冠军戴皇冠。提前合影不计胜负。':'可发「我在」找小熊，发「累了」喝口水。');
   el('raceTrials').hidden=el('raceTrialTip').hidden=!preview||photo;
   const keys=photo?['heart','generic']:['jump','hello','heart','generic','sameQuestion',...(r?[]:['photo'])];
   for(const b of document.querySelectorAll('[data-room]')){

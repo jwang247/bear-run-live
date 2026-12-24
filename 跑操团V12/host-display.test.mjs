@@ -13,7 +13,7 @@ globalThis.Image=class {};
 globalThis.Path2D=class {};
 after(()=>{delete globalThis.Path2D});
 const {menu,header}=await import('./gameplay/track-hud.mjs');
-const {teamCamera}=await import('./gameplay/team-camera.mjs');
+const {teamCamera,teamFrame}=await import('./gameplay/team-camera.mjs');
 const {liveNotice,cast,startingLine,portrait,drawTeam,teamScene,syncWarmHearts}=await import('./gameplay/paint.mjs');
 delete globalThis.Image;
 
@@ -113,12 +113,18 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
 function fixedList(panel){
   assert.doesNotMatch(panel.text,/跑操口令|队员定位|给熊喝水|查看进度|一起跳跃|同意@|邀请 /);
   const rows=panel.labels.filter(l=>l.y>giftPanel.y+25 && l.y<giftPanel.y+giftPanel.height);
+  const powers={
+    '墨镜':['龙轿','本队加速60秒'],'闪耀星辰':['跑车','本队加速60秒'],
+    '鲜花':['氮气','本队加速6秒'],'抖音':['水枪','对方减速5秒'],'玫瑰':['香蕉皮','对方减速3秒'],
+  };
   for(const {gift,action} of gifts){
     const labels=rows.filter(({label})=>label===gift);
     assert.equal(labels.length,1,gift);
-    const {x,y}=labels[0];
-    assert.ok(panel.labels.some(l=>l.x===x && l.y>y && l.y<y+19 &&
-      l.label===action),action);
+    const {x,y,w}=labels[0],power=powers[gift];
+    if(power)assert.ok(rows.some(l=>l.label===power[0] && Math.abs(l.y-y)<1 &&
+      l.x>x+w && l.x+l.w<=x+73),gift);
+    assert.ok(rows.some(l=>l.x===x && l.y>y && l.y<y+19 &&
+      l.label===(power?.[1]??action)),action);
   }
   inFrame(panel);
   return rows;
@@ -130,11 +136,12 @@ test('右下角十二种礼物的名称和玩法全程固定，候跑、礼物�
   s.host.gifts=true;
   assert.ok(giftsActive(s));
   const positions=fixedList(board(s));
-  assert.equal(positions.length,24);
+  assert.equal(positions.length,29);
   assert.ok(positions.every(l=>l.x>=282 && l.x+l.w<=478));
   assert.deepEqual(positions.slice(4,8).map(l=>l.label),['天鹅之梦','和一二牵手','送你花花','和布布牵手']);
-  assert.equal(new Set(positions.map(l=>l.x)).size,2);
-  assert.equal(new Set(positions.map(l=>l.y)).size,12);
+  const names=positions.filter(l=>gifts.some(row=>row.gift===l.label));
+  assert.equal(new Set(names.map(l=>l.x)).size,2);
+  assert.equal(new Set(names.map(l=>Math.round(l.y))).size,6);
   for(const [flags,hint] of [
     [{},'任意礼物都可以加入跑操哦！'],
     [{gifts:false},'未开启礼物，暂勿送礼'],
@@ -698,7 +705,7 @@ test('无人入队的热身与开跑都可递水，寻物图标跟随两只领�
       const activity={...seek,target,mark:['star','heart','sun','flower'][i%4],age:i*.2};
       const {x,y,r}=trace({...live,trackShape,activity},i/48).clue;
       assert.ok(x-r>=crop.left && x+r<=crop.right);
-      assert.ok(y-r>189 && y+r<616);
+      assert.ok(y-r>teamFrame.top+2 && y+r<teamFrame.bottom-2);
     }
   }
   const carried={...live,players:[{id:1,name:'小树',row:0,lane:0}],effects:[{kind:'hug',partner:-1,id:1,at:41,until:49}]};

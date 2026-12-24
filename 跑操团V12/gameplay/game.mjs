@@ -96,6 +96,7 @@ export class Game {
     this.paused = false;
     this.weather = 'sun';
     this.feed = [];
+    this.entrances = [];
     this.effects = [];
     this.leader = this.leadUntil = this.yiMate = this.buMate = 0;
     this.album = null;
@@ -316,6 +317,13 @@ export class Game {
     // whistle lets a late arrival finish its leap without restarting it.
     if(isNew && this.lobby && kind==='heart')p.warmHeartAt=t-this.lobby.remaining;
     teamGift(this.course,p.camp,kind,n);
+    // Mirror the lane's post-stack timer. Only the latest speedup has a
+    // close-up, even if the previous gift lasts longer on the track.
+    if(teamRules[kind]?.rate>0){
+      const lane=this.course[p.camp];
+      const until=t+(kind==='popper'?lane.nitro:lane.ride);
+      this.entrances=[{id:p.id,name:p.name,camp:p.camp,kind,at:t,until}];
+    }
     const position=rule.position;
     if(position==='yiMate' || position==='buMate')
       this.setRunnerCamp(p,position==='yiMate'?'yi':'bu');
@@ -375,6 +383,7 @@ export class Game {
   event(value) {
     if (value==='photo') {
       this.jump=null;
+      this.entrances=[];
       this.photoUntil=this.now+PHOTO;
       this.album={round:this.round, weather:this.weather, at:this.now,
         jumps:this.jumpsThisRound,laps:Math.floor(this.distance+1e-8),
@@ -404,6 +413,7 @@ export class Game {
     this.round++;
     this.course=startCourse();
     this.elapsed=this.distance=this.photoUntil=this.leader=this.leadUntil=this.yiMate=this.buMate=0;
+    this.entrances=[];
     this.effects=[];
     this.album=null;
     this.feed=[];
@@ -450,6 +460,7 @@ export class Game {
         if (p) {p.stats.falls++; p.fall=e.until;}
       }
       this.effects=this.effects.filter(e=>e.until>this.now);
+      if(this.entrances[0]?.until<=this.now)this.entrances=[];
       for (const p of this.players) {
         p.stats.laps=Math.floor(this.course[p.camp].meters/LAP_METERS-p.since+1e-8);
       }
@@ -463,6 +474,6 @@ export class Game {
       effects,feed,photoUntil,album,front,distance,jump,jumpsThisRound,previousRace}=this;
     return {...this.nextInfo(),remaining:this.remaining,lapSeconds:LAP,jump,jumpsThisRound,previousRace,
       now,elapsed,round,paused,auto:false,demo:false,weather,players,leader,leadUntil,yiMate,buMate,
-      effects,feed,photoUntil,album,front,distance};
+      effects,feed,photoUntil,album,front,distance,entrances:this.entrances};
   }
 }

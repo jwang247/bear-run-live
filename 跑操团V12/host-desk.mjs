@@ -72,6 +72,7 @@ export function hostDesk(refresh){
         el('hostText').value='';
         el('hostMessage').textContent=r.intent==='singleChat'?'单句聊天已接收，正在准备回复，请稍后查看互动回执。':'已处理，具体结果请看互动回执。';
       }else if(action==='trialHeart')el('hostMessage').textContent=r.action?.queued?'测试小熊已排入下场。':'已模拟小心心，可发「找我」查看位置。';
+      else if(action==='trialBeer')el('hostMessage').textContent=r.action?.queued?'测试小熊已排入下场。':'已模拟大啤酒。小熊换道，应援票不变。';
       else if(action==='trialCheer')el('hostMessage').textContent='已模拟 '+CAMP_GOAL+' 条「'+value+'」，请看应援进度。';
       else if(action==='input')el('hostMessage').textContent='已启动面板读取，请检查连接状态。';
       else if(action==='close')el('hostMessage').textContent='只结束了本机活动，公开直播须在直播伴侣结束。';
@@ -222,7 +223,8 @@ export function hostDesk(refresh){
   el('trialEntry').onsubmit=e=>{
     e.preventDefault();void act('record',el('hostText').value,el('hostName').value.trim());
   };
-  el('trialHeart').onclick=()=>void act('trialHeart',undefined,el('hostName').value.trim());
+  for(const action of ['trialHeart','trialBeer'])
+    el(action).onclick=()=>void act(action,undefined,el('hostName').value.trim());
   el('connectPanel').onclick=()=>{
     const notice=el('reply').value==='chat'?'\n单句聊天已开启。筛选通过的当前一句将发至 DeepSeek，按量计费。可切换本机问答关闭。':'';
     ask('input','panel','连接本机互动面板','仅在平台允许本机读取时启用。将读取直播伴侣面板中的可见评论和礼物，礼物反馈需另行开启。'+notice,'确认连接');

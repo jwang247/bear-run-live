@@ -14,7 +14,9 @@ function scene(onCue){
   const g=io.game;
   g.host.open();
   const chat=(text,uid='tea',id)=>{
-    const row=parseRow({area:'chat',structured:true,parts:['小茶','：',text.slice(0,1),text.slice(1)]},
+    const cut=text.codePointAt(0)>0xffff?2:1;
+    const chunks=/\s/u.test(text[cut])?[text]:[text.slice(0,cut),text.slice(cut)];
+    const row=parseRow({area:'chat',structured:true,parts:['小茶','：',...chunks]},
       {conversation:true,singleChat:false});
     assert.equal(row?.text,text);
     return io.event({...row,uid,...(id?{id}:{})}).body;
@@ -95,13 +97,45 @@ test('旧口令和问法给出新玩法说明，寻物、比心、普通鼓劲�
   assert.match(last(),/重复投.*10票.*8秒/);
   assert.equal(chat('不要加入一二派').intent,'decline');
   g.tick(WARMUP);
-  for(const text of ['加油','一二比个心','布布派加油','找找','一二','布布'])chat(text);
+  for(const text of ['加油','一二比个心','找找','一二','布布'])chat(text);
   assert.deepEqual(count(),[0,0]);
   assert.equal(g.players.length,0);
   assert.deepEqual(offers,[]);
 });
 
-test('跟跑分道不自动计票，发言选派后小熊跟随，票数不同也能同时冲线，换场清零',()=>{
+test('整句加油兼容常用表情、空格和队名，不走模型，重复事件只投一次',()=>{
+  const {g,chat,cues,offers,count}=scene();
+  g.tick(WARMUP);
+  const cheers=[
+    ['campYi',['一二加油❤️','[比心]一 二 队 加油！','一二　加 油[鼓掌]','💪🏽一二派加油🫶🏼','一二 加油！！！']],
+    ['campBu',['布布 加油','布 布加 油👍','布布派加油','布布队加油！','🌟 布布 加油 [爱心]']]
+  ];
+  let n=0;
+  for(const [action,messages] of cheers)for(const message of messages){
+    const id='vote'+(++n);
+    assert.equal(chat(message,id,id).intent,action,message);
+    assert.equal(chat(message,id,id).ignored,'duplicate');
+  }
+  assert.deepEqual(count(),[5,5]);
+  assert.equal(g.players.length,0);
+  assert.equal(cues.length,10);
+  assert.ok(cues.every(({cue})=>!cue.preferred));
+  assert.deepEqual(offers,[]);
+});
+
+test('引用、问句、否定、并列和礼物名称即使有装饰也不投票',()=>{
+  const {io,g,count}=scene();
+  g.tick(WARMUP);
+  for(const text of ['“一二加油”','发「布布加油」','一二队加油？','布布加油❓','一二加油？❤️',
+    '布布加油会换道吗','一二加油吗','一二加油[不要]','不要布布加油','一二加油👎',
+    '给一二加油','布布加油鸭','一二加油布布加油','一二加油！一二加油！','一二加油[布布]','一二[加油]']){
+    io.event({type:'chat',name:'小茶',uid:'a',text});
+    assert.deepEqual(count(),[0,0],text);
+  }
+  assert.equal(g.players.length,0);
+});
+
+test('入场前可以选队，跟跑后加油只投票，票数不同也能同时冲线，换场清零',()=>{
   const {io,g,chat,count,last}=scene();
   g.host.control('gifts',true);
   const gift=(uid,gift)=>io.event({type:'gift',uid,gift,name:'小茶'}).body;
@@ -109,10 +143,12 @@ test('跟跑分道不自动计票，发言选派后小熊跟随，票数不同�
   assert.deepEqual(count(),[0,0]);
   chat('我在哪个阵营','a');
   assert.match(last(),/还没选派/);
-  for(let i=0;i<3;i++)chat('布布加油','a');
+  chat('布布加油','a');
+  assert.match(last(),/投给布布派.*仍跟着一二派/);
+  for(let i=0;i<2;i++)chat('布布加油','a');
   chat('一二加油','b');
   gift('b','纸飞机');
-  assert.deepEqual(g.players.map(p=>p.camp),['bu','yi']);
+  assert.deepEqual(g.players.map(p=>p.camp),['yi','yi']);
   chat('一二加油','a');
   assert.deepEqual(g.players.map(p=>p.camp),['yi','yi']);
   assert.deepEqual(count('members'),[2,0]);
@@ -172,8 +208,10 @@ test('询问跟跑或应援时说明两者，旧礼物问法仍可用，提问�
     assert.equal(chat(q,'a').intent,'campStatus');
     assert.match(last(),/支持的是一二派.*跟着布布派跑/);
   }
-  assert.equal(chat('怎么换道','a').intent,'campHelp');
-  assert.match(last(),/一二加油.*布布加油/);
+  for(const text of ['怎么换道','怎么换队','一二加油能换熊吗','加油会松手吗']){
+    assert.equal(chat(text,'a').intent,'campLane');
+    assert.match(last(),/加油只投票.*大啤酒.*牵手/);
+  }
   for(const q of ['大啤酒','怎么换性别','换熊换道']){
     assert.equal(chat(q,'a').intent,'beer');
     assert.match(last(),/换熊换道/);
@@ -192,6 +230,7 @@ test('主持通道先念昵称，忙时照常计票且不补排语音',async t=>
   chat('一二加油','a');chat('布布加油','b');
   await settle();
   assert.equal(heard.length,1);
-  assert.match(heard[0],/^小茶，欢迎加入一二派/);
+  assert.match(heard[0],/^小茶，你为一二派投了一票/);
+  assert.doesNotMatch(heard[0],/还差/);
   assert.deepEqual(count(),[1,1]);
 });

@@ -8,10 +8,11 @@ import {localQuestion} from './track-questions.mjs';
 // These retired game commands must never reach the conversational model.
 const retired=new Set(['救布布','再飞高点','慢走','保持原速','正常跑','常速','窗帘','沙发','纸箱','一二','布布']);
 // Match camp questions before generic joining and runner counts.
-// Only a literal camp cheer counts as a vote.
+// Only a standalone camp cheer counts as a vote.
 function campQuestion(q){
   if(/^(?:我|我[的家]小熊)(?:现在)?(?:跟(?:着)?谁跑|在(?:哪(?:个|条)?(?:队|派|跑道)|哪边跑)|跟(?:着)?哪(?:一|个)?(?:派|队)跑)$/u.test(q))return 'campStatus';
-  if(/^(?:我(?:的小熊)?)?(?:怎么|怎样|如何|能不能|可以)(?:换道|换跑道|换队)吗?$/u.test(q))return 'campHelp';
+  if(/^(?:我(?:的小熊)?)?(?:怎么|怎样|如何|能不能|可以|想|要)?(?:换道|换跑道|换队|换熊)(?:吗|么)?$/u.test(q) ||
+     /(?:加油|投票|应援|弹幕).*(?:换道|换跑道|换队|换熊|松手)/u.test(q))return 'campLane';
   if(/^(?:我的阵营|我(?:现在)?(?:支持谁|选了谁|(?:是|在|属于|支持|选了|加入了)哪(?:一|个)?(?:派|队|边|阵营)的?)|我(?:是|在)(?:一二派|布布派)吗)$/u.test(q))return 'campStatus';
   const which=/^(?:现在|目前|本场|这场)?(?:哪(?:一|个)?(?:派|阵营|队|边)|谁)(?:在|跑得|的)?(领先|赢了|人多|支持者多|票多|票数多|应援多|快|前面)了?$/u.exec(q);
   if(which){
@@ -23,7 +24,7 @@ function campQuestion(q){
   if(/^(?:(?:一二|布布)(?:派|加油)?|应援)?加速(?:一次)?(?:能?多跑(?:几|多少)米|有什么用|效果是什么|结束(?:之?后)?(?:会被追上|会回去|还领先)吗)$/u.test(q))return 'campBoost';
   if(/^(?:(?:一二|布布)派?(?:怎么|如何|怎样)|(?:怎么|如何|怎样)(?:帮|给|让)(?:一二|布布)派?)加速$/u.test(q))return 'campHelp';
   if(/^(?:这场)?比赛(?:怎么赢|规则|怎么算赢)$/u.test(q))return 'campRules';
-  if(!/(?:一二派|布布派|(?:一二|布布)加油(?!鸭)|阵营|应援|选派|换派|两派)/u.test(q) ||
+  if(!/(?:(?:一二|布布)(?:队|派|加油(?!鸭))|阵营|应援|选派|换派|两派)/u.test(q) ||
      /(?:不想|不愿|不要|取消|拒绝|送出|赠送|送了)/u.test(q))return;
   if(/(?:多少人|几个人|几人|人数)$/u.test(q))return 'campMembers';
   if(/(?:还差|还要|还需要)(?:多少|几)票/u.test(q))return 'campProgress';
@@ -32,7 +33,7 @@ function campQuestion(q){
   if(/(?:跟跑|跑步|入队|上跑道|有小熊|我的小熊|没有我|找不到我)(?:吗|么)?$/u.test(q))return 'campRunner';
   if(/(?:规则|怎么玩|怎么赢|怎么算|怎么领先|有什么用|加分|加速|加速多久|计分|算分|重复投票?|投几次)吗?$/u.test(q))return 'campRules';
   if(/(?:加入|换派|换到|改投|切换|选派|我选|支持|怎么|如何|怎样|免费|要钱|要礼物|是什么|能换|可以换)/u.test(q) ||
-      /^(?:一二派|布布派|一二加油|布布加油|阵营|应援)(?:吗|么)?$/u.test(q))return 'campHelp';
+      /^(?:(?:一二|布布)(?:[队派](?:加油)?|加油)|阵营|应援)(?:吗|么)?$/u.test(q))return 'campHelp';
 }
 // These are how-to questions, never guesses, votes or proof of a gift.
 // Match them before broad phrases like “怎么玩”, “进队” and “几个人”.
@@ -72,13 +73,25 @@ function activityQuestion(text){
      /^(?:那个|这个)?(?:图标|星星|小花|太阳|爱心)(?:应该|要)?(?:怎么找|在哪找|在哪里找|跟着谁)$/u.test(q) ||
      /^(?:我|我们|大家|观众)?(?:也|还)?(?:可以|能不能|能|想|怎么(?:才能)?|如何|可不可以)(?:玩|参加|试试)?(?:找找|寻物|找(?:星星|图标|小花|太阳|爱心))(?:吗|不)?$/u.test(spectator))return 'seekHelp';
 }
+// Douyin may expose an emote as a picture label, a bracketed tag or Unicode.
+// Only whitelist known tags. Removing arbitrary bracketed text would turn
+// e.g. “[不要]一二加油” into an unintended vote.
+export const cheerEmote=/^\[(?:爱心|红心|小心心|比心|比心手势|心|加油|加油鸭|鼓掌|点赞|赞|强|666|撒花|玫瑰|鲜花|抱抱|抱抱你|呲牙|捂脸|大笑|笑哭|可爱|耶|开心|打call|给力|欢呼|火焰)\]$/iu;
+function cheerSide(text){
+  if(!text.includes('加')||!text.includes('油')||/[?？❓❔⁉🤔🧐👎❌❎🚫🙅⛔]/u.test(text))return;
+  const plain=text.replace(/\[[^\[\]]{1,12}\]/gu,tag=>cheerEmote.test(tag)?'':tag)
+    .replace(emoji,'').replace(/[❤♥\p{Zs}]/gu,'');
+  return /^(一二|布布)[队派]?加油[！!~～。]*$/u.exec(plain)?.[1];
+}
+
 // Signup words are local help requests only. No chat creates a runner.
 export function hostedCommand(text) {
-  if (typeof text!=='string' || text.length>32 || silentComment(text)) return;
+  if (typeof text!=='string' || text.length>120 || silentComment(text)) return;
   // Only a standalone cheer casts a vote. 一二/布布 remain seek answers.
   // Match before stripping punctuation or a name from read-only questions.
-  const side=/^(一二|布布)加油[！!]*$/u.exec(text)?.[1];
+  const side=cheerSide(text);
   if(side)return {action:side==='一二'?'campYi':'campBu'};
+  if(text.length>32)return;
   const question=text.replace(/^(?:主持人|教练)[，, ]?/u,'');
   // Addressing the host is allowed on read-only questions. The gesture,
   // ballot and movement commands must still be sent literally.
@@ -91,8 +104,6 @@ export function hostedCommand(text) {
 }
 function matchCommand(text){
   if(text==='找找')return {action:'play'};
-  const cheer=/^(一二|布布)派加油[！!]?$/u.exec(text);
-  if(cheer)return {action:'play',cheer:cheer[1]};
   if(retired.has(text))return {action:'retired'};
   // Only address the sender's screened public nickname. Never interpret
   // words after a request as a name or read an account identifier aloud.

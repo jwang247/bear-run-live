@@ -1,6 +1,6 @@
 // All lane artwork is painted in track space, underneath names and runners.
 // A lane owns the animation even when its original sender has switched sides.
-import {trackBounds,track,clipCampTrack,laneRail,box,oval,clamp,mix,TAU} from './field.mjs';
+import {trackBounds,track,clipCampTrack,laneRail,box,oval,clamp,mix,ease,TAU} from './field.mjs';
 import {campLane,LAP_METERS,RACE_LAPS} from './game.mjs';
 
 function line(c,stroke,width){
@@ -79,6 +79,53 @@ function arrows(c,u,lane,shape,t){
   c.restore();
 }
 
+// Moving ceremonial standards on the red carpet, or twin comets running
+// down opposite edges of the violet speedway. All paths follow the bend.
+function standard(c,p,t){
+  c.save();c.translate(p.x,p.y);c.rotate(.11*Math.sin(5*t));
+  c.beginPath();c.moveTo(-9,12);c.lineTo(-9,-14);c.lineTo(11,-14);
+  line(c,'#a63e0d',4);line(c,'#ffe681',2);
+  c.beginPath();c.moveTo(-7,-12);c.lineTo(9,-12);
+  c.lineTo(9,6);c.lineTo(1+2*Math.sin(7*t),13);c.lineTo(-7,6);c.closePath();
+  c.fillStyle='#b11924';c.fill();line(c,'#ffe372',1.5);
+  star(c,1,-2,6,'#ffec85');
+  oval(c,-9,-15,2.8,2.8,'#fff4bd');c.restore();
+}
+function comet(c,u,lane,shape,sign,t){
+  let last;
+  for(let i=0;i<=10;i++){
+    const k=i/10,p=track(u-.031*k,0,lane+sign*(.417+.08*Math.sin(5*k+t*4)),shape);
+    if(!i){
+      star(c,p.x,p.y,10+Math.sin(8*t)*2,'#ffffff');
+    }else{
+      c.beginPath();c.moveTo(last.x,last.y);c.lineTo(p.x,p.y);
+      line(c,sign<0?'#02eaffb0':'#ff67e699',12-9*k);
+      line(c,'#fffaff',5-4*k);
+    }
+    last=p;
+  }
+}
+
+function nitroLane(c,u,lane,shape,t){
+  // A pair of aqua pulses converges towards the front of the peloton.
+  for(const sign of [-1,1]){
+    laneRail(c,lane+sign*.53,shape);
+    line(c,'#13558b80',12);line(c,'#15ecd9',6);line(c,'#cafff7',2);
+  }
+  for(let i=0;i<6;i++){
+    const phase=(i/6+t*.72)%1;
+    const v=u-.30+phase*.44;
+    const p=track(v,0,lane,shape),q=track(v+.001,0,lane,shape);
+    c.save();c.translate(p.x,p.y);c.rotate(Math.atan2(q.y-p.y,q.x-p.x));
+    c.globalAlpha*=Math.sin(phase*Math.PI);
+    for(const sign of [-1,1]){
+      c.beginPath();c.moveTo(-9,sign*33);c.lineTo(4,sign*18);c.lineTo(4,sign*10);
+      line(c,'#053e7a',9);line(c,'#34f8ed',6);line(c,'#fffec2',2.5);
+    }
+    c.restore();
+  }
+}
+
 export function drawRaceLanes(c,s,t){
   if(s.lobby||!s.camps)return;
   const shape=s.trackShape,sprint=s.distance>=RACE_LAPS-5,last=s.distance>=RACE_LAPS-1;
@@ -89,7 +136,7 @@ export function drawRaceLanes(c,s,t){
     const royal=a.theme==='emperor',u=a.meters/LAP_METERS;
     if(a.ride){
       // Keep the pink/blue team colour visible through the gilding.
-      c.fillStyle=royal?'#ff901c88':'#4828ae98';c.fillRect(trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
+      c.fillStyle=royal?'#f561118c':'#3721a5a8';c.fillRect(trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
       for(const sign of [-1,1]){
         laneRail(c,lane+sign*.61,shape);
         line(c,royal?'#e79421':'#653be8',10);
@@ -100,7 +147,8 @@ export function drawRaceLanes(c,s,t){
         const v=i/12+t*.022;
         if(royal){
           const p=track(v,0,lane+(i%2?.31:-.31),shape);
-          cloud(c,p.x,p.y,i%2?.83:.68);
+          if(i%3===0)standard(c,p,t+i);
+          else cloud(c,p.x,p.y,i%2?.83:.68);
         }else arrows(c,v,lane,shape,t);
         const b=track(v+.035,0,lane+Math.cos(i*7.2)*.4,shape);
         star(c,b.x,b.y,4+Math.sin(i+t*4)*2,royal?'#fffad2':'#94fcff');
@@ -108,11 +156,14 @@ export function drawRaceLanes(c,s,t){
       if(royal){
         // With a close camera the road ahead can be entirely off-screen.
         // Pass the formation every six seconds, even on very long straights.
-        const head=u-.12+t/12;
+        const head=u+.049+.058*Math.sin(t*1.62);
         dragon(c,head,lane,shape,t);
-        dragon(c,head+.5,lane,shape,t);
+        dragon(c,u-.16+t/6,lane,shape,t);
+      }else{
+        for(const sign of [-1,1])comet(c,u-.25+((t*.62+(sign<0?.5:0))%1)*.39,lane,shape,sign,t);
       }
     }
+    if(a.nitro)nitroLane(c,u,lane,shape,t);
     if(a.nitro || sprint){
       const n=a.nitro?22:last?16:10;
       c.beginPath();
@@ -122,8 +173,8 @@ export function drawRaceLanes(c,s,t){
         const p=track(v,0,l,shape),q=track(v+.009+.003*(i%3),0,l,shape);
         c.moveTo(p.x,p.y);c.lineTo(q.x,q.y);
       }
-      if(a.nitro)line(c,'#ff8427dc',6);
-      line(c,a.nitro?'#ffffab':last?'#fff7b8e8':'#fffbea94',a.nitro?3:2);
+      if(a.nitro)line(c,'#00baf9cc',7);
+      line(c,a.nitro?'#ecffff':last?'#fff7b8e8':'#fffbea94',a.nitro?3:2);
     }
     if(a.water||a.banana){
       const wet=a.water>0;
@@ -148,16 +199,81 @@ export function drawRaceLanes(c,s,t){
   }
 }
 
+// Render the wakes behind *all* runners. Screen-facing bear sprites stay
+// upright on vertical straights, so use the road tangent for the jets.
+export function drawPowerTrails(c,s,group,front,t){
+  if(!s.camps)return;
+  for(const camp of ['yi','bu']){
+    if(!s.camps[camp]?.nitro && !s.camps[camp]?.ride)continue;
+    c.save();clipCampTrack(c,camp,s.trackShape);
+    c.lineCap=c.lineJoin='round';
+    for(const a of group){
+      const {p,x,y,feature}=a;
+      if(p.camp!==camp || a.pose!=='run')continue;
+      const jet=p.nitroUntil>t,royal=feature==='emperor',car=feature==='tycoon';
+      const boost=s.camps[camp].nitro>0;
+      if(!(jet||royal||car||boost))continue;
+      const strength=jet||car||royal?1:p.pacer?.62:.34;
+      const radius=car||royal?18:jet?12:8;
+      const tail=car?.046:royal?.032:jet?.035:.014;
+      const ink=royal?'#ffac0e':car?'#bb5bff':'#00d2ea';
+      const hot=royal?'#fff590':car?'#77ffff':'#97fff5';
+      const floor=y+(a.h??a.size*.42)*.78;
+      for(const sign of [-1,1]){
+        const lane=p.lane+sign*radius/72;
+        const q=track(front,p.row,lane,s.trackShape);
+        const mid=track(front,p.row,p.lane,s.trackShape);
+        const x0=x+q.x-mid.x,y0=floor+q.y-mid.y;
+        const length=tail*(1+.09*Math.sin(t*20+sign));
+        c.beginPath();c.moveTo(x0,y0);
+        for(let i=1;i<=5;i++){
+          const b=track(front-length*i/5,p.row,lane,s.trackShape);
+          c.lineTo(x0+b.x-q.x,y0+b.y-q.y);
+        }
+        line(c,ink+'64',strength*16);line(c,ink+'ca',strength*9);
+        line(c,hot,strength*5);line(c,'#ffffff',strength*2);
+        if(strength<1)continue;
+        for(let i=0;i<5;i++){
+          const k=(i/5+t*1.5)%1;
+          const b=track(front-tail*(.4+k),p.row,lane+Math.sin(i*31)*k*.16,s.trackShape);
+          star(c,x0+b.x-q.x,y0+b.y-q.y,(1-k)*5+1,i%2?'#ffffff':hot);
+        }
+      }
+      const entry=s.entrances?.find(e=>e.id===p.id && e.camp===camp);
+      if(!entry)continue;
+      const age=t-entry.at;
+      if(age<0||age>1.35)continue;
+      c.save();c.translate(x,floor);
+      for(const delay of [0,.35]){
+        const k=ease(age-delay);
+        if(!(k>0 && k<1))continue;
+        c.globalAlpha=1-k;
+        oval(c,0,0,12+65*k,6+27*k,ink+'66');line(c,hot,4);
+        for(let j=0;j<10;j++){
+          const ang=TAU*j/10;
+          star(c,(15+54*k)*Math.cos(ang),(12+47*k)*Math.sin(ang)-k*36,3+3*k,'#fff9bf');
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+  }
+}
+
 export function drawNitro(c,a,t){
   if(a.feature||a.pose!=='run'||!(a.p.nitroUntil>t))return;
-  c.save();c.translate(a.x,a.y);c.scale(a.size/36,a.size/36);
+  c.save();c.translate(a.x,a.y);const size=Math.min(a.size,49);c.scale(size/36,size/36);
   for(const sign of [-1,1]){
-    const x=sign*12,k=3*Math.cos(t*26+sign);
-    c.beginPath();c.moveTo(x-4,10);c.lineTo(x,25+k);c.lineTo(x+4,10);
-    c.fillStyle='#ff7315';c.fill();
-    oval(c,x,13,2.7,5+k*.55,'#fff89c');
-    box(c,x-4,-3,8,15,3,'#46cef6','#274474',1.6);
-    box(c,x-3,3,6,4,1,'#fff291');
+    const k=3*Math.cos(t*24+sign);
+    c.save();c.translate(sign*14,1);c.rotate(-sign*.23);
+    for(const [w,h,fill] of [[5,29+k,'#127bd3'],[3.8,26+k,'#29ffe3'],[2.5,21+k*.8,'#ffffbe']]){
+      c.beginPath();c.moveTo(-w,10);c.quadraticCurveTo(-w,17,0,h);
+      c.quadraticCurveTo(w,17,w,10);c.fillStyle=fill;c.fill();
+    }
+    box(c,-4.5,8,9,4,1,'#152f66','#aeffff',1);
+    box(c,-4.2,-6,8.4,15,3,'#46cef6','#143d70',1.6);
+    box(c,-3.4,-3,6.8,5,1,'#0a5491');box(c,-3,-2,6,3,1,'#fff291');
+    oval(c,-1,-4.5,1.7,.8,'white');c.restore();
   }
   c.restore();
 }
