@@ -8,6 +8,8 @@ import {giftRule} from './gameplay/gifts.mjs';
 const deadlineMs=5500;
 const failure=reason=>({ok:false,reason});
 const errors=new Set(['permission','window','layout','offline','busy','expired','changed','unsupported','failed']);
+// Only a read-only recheck can be repeated, never an actual send.
+const retryableProbe=new Set(['window','layout','busy','expired']);
 const targetId=/^\d{1,10}\.\d{1,19}\.\d{1,10}$/;
 export function thanksLine(name,gift){
   const edge=/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f ]+|[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f ]+$/gu;
@@ -48,22 +50,62 @@ function nativeThanks(request,signal){
 }
 
 export function createPublicThanks({clock=Date.now,allowed,invoke=nativeThanks}){
-  let pid,active,pending,flight,reason='',submitted=0,skipped=0,next=0;
+  let pid,active,pending,flight,suspended,reason='',submitted=0,skipped=0,next=0;
   const recent=new Map(), echoes=new Map();
   const ready=()=>pid!==undefined && allowed();
-  const status=()=>({enabled:!!active,checking:flight?.op==='probe',sending:flight?.op==='send',
+  const status=()=>({enabled:!!active,suspended:!!suspended,checking:flight?.op==='probe',sending:flight?.op==='send',
     available:ready(),reason,submitted,skipped});
   function stop(why=''){
-    if(why && !flight && !active && !pending)return;
+    if(why && !flight && !active && !pending && !suspended)return;
     if(flight?.op==='send')skipped++;
-    active=pending=undefined;
+    active=pending=suspended=undefined;
     reason=why;
     const task=flight;
     flight=undefined;
     task?.controller.abort();
   }
+  // Only retain a previously confirmed window, never a pending ticket,
+  // a draft or a send. A new outage invalidates any outstanding recheck.
+  function suspend(){
+    if(suspended && !suspended.resuming)return;
+    const target=active?.target??suspended?.target;
+    stop('interrupted');
+    if(target)suspended={target,resuming:false,retryAt:0,delay:2000};
+  }
+  async function resume(){
+    if(!suspended)return;
+    suspended.resuming=true;
+    await recheck();
+  }
+  function recheck(){
+    const attempt=suspended;
+    if(!attempt?.resuming || !ready())return;
+    if(attempt.check)return attempt.check;
+    if(flight || clock()<attempt.retryAt)return;
+    attempt.check=run('probe').then(result=>{
+      if(attempt!==suspended)return;
+      attempt.check=undefined;
+      if(!result.ok){
+        if(!retryableProbe.has(result.reason))return stop(result.reason);
+        reason=result.reason;
+        attempt.retryAt=clock()+attempt.delay;
+        attempt.delay=Math.min(30000,attempt.delay*2);
+        return;
+      }
+      if(result.target!==attempt.target)return stop('changed');
+      if(!ready())return suspend();
+      suspended=undefined;
+      reason='';
+      active={target:attempt.target};
+      return active;
+    });
+    return attempt.check;
+  }
   function guard(){
-    if((active||pending||flight) && !ready())stop('interrupted');
+    if(suspended){
+      if(suspended.check && !ready())suspend();
+      else recheck();
+    }else if((active||pending||flight) && !ready())stop('interrupted');
     const now=clock();
     if(pending && pending.until<=now)pending=undefined;
     if(recent.size||echoes.size)
@@ -92,7 +134,7 @@ export function createPublicThanks({clock=Date.now,allowed,invoke=nativeThanks})
   // A successful read-only probe grants a single short confirmation window.
   // Tokens and native targets are never part of the public status response.
   async function probe(round,phase){
-    if(!ready()||active||flight)return failure('thanks_unavailable');
+    if(!ready()||active||suspended||flight)return failure('thanks_unavailable');
     reason='';
     const attempt=pending={};
     const result=await run('probe');
@@ -113,7 +155,18 @@ export function createPublicThanks({clock=Date.now,allowed,invoke=nativeThanks})
   }
   async function receipt(item,action){
     guard();
-    if(!active || item?.type!=='gift' || action?.type!=='gift' || action.queued || !item.id || !item.uid)return;
+    if(item?.type!=='gift' || action?.type!=='gift' || action.queued || !item.id || !item.uid)return;
+    if(!active && !suspended?.resuming)return;
+    if(clock()<next || recent.has(item.uid)){skipped++;return;}
+    // The first live gift may arrive in the same read as the reconnect.
+    // Wait only for this exact check. Never enqueue a burst or wait for a retry.
+    if(!active){
+      const check=suspended.check;
+      if(!check || suspended.waiting===check){skipped++;return;}
+      suspended.waiting=check;
+      const restored=await check;
+      if(!restored || restored!==active || !ready()){skipped++;return;}
+    }
     const now=clock();
     if(flight || now<next || recent.has(item.uid)){skipped++;return;}
     const session=active, text=thanksLine(item.name,action.action);
@@ -130,5 +183,5 @@ export function createPublicThanks({clock=Date.now,allowed,invoke=nativeThanks})
     }
   }
   const echo=text=>typeof text==='string' && (echoes.get(text.normalize('NFKC').trim().replace(/!$/,'！'))??0)>clock();
-  return {bindPanel,probe,confirm,stop,guard,status,receipt,echo};
+  return {bindPanel,probe,confirm,stop,suspend,resume,guard,status,receipt,echo};
 }

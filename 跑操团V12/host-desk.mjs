@@ -35,17 +35,17 @@ export function hostDesk(refresh){
   function ask(action,value,title,body,label){
     if(pending||busy||!frame||!info?.director)return;
     const {round,phase,nextSeats}=frame;
-    const {breaks,input}=info.director;
+    const {breaks,input,disconnects}=info.director;
     const reply=el('reply').value;
     pending={action,value,valid:()=>{
       if(frame.host.reason==='closed'||busy)return false;
       if(action==='close')return nextSeats===frame.nextSeats&&round===frame.round;
       if(action==='input')return input==='idle'&&info.director.input===input&&reply===el('reply').value;
-      if(action==='thanks')return frame.round===round&&frame.phase===phase&&breaks===info.director.breaks&&
-        frame.host.ready&&frame.host.gifts&&info.director.thanks?.available&&!info.director.thanks.enabled;
-      return frame.round===round&&frame.phase===phase&&breaks===info.director.breaks&&
-        frame.host.ready&&!frame.host.gifts&&!el('hostGifts').disabled&&
-        info.director.available&&info.director.output;
+      const d=info.director;
+      if(frame.round!==round||frame.phase!==phase||breaks!==d.breaks||disconnects!==d.disconnects||
+         !frame.host.ready||!d.available||!d.output||d.reconnecting)return false;
+      if(action==='thanks')return frame.host.gifts&&d.thanks?.available&&!d.thanks.enabled&&!d.thanks.suspended;
+      return !frame.host.gifts&&!d.gifts&&!d.giftPending&&!el('hostGifts').disabled;
     }};
     el('confirmTitle').textContent=title;
     el('confirmBody').textContent=body;
@@ -117,14 +117,16 @@ export function hostDesk(refresh){
     panel.dataset.live=String(live);
     if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
     el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
-    const reconnecting=h.reason==='offline'&&d.reconnecting;
-    el('hostState').textContent=reconnecting?'正在重连互动面板':reasons[h.reason]||'准备中';
+    const reconnecting=live&&d.reconnecting;
+    const issue=info.reader?.lastIssue;
+    const ended=issue==='broadcast_ended' && d.input==='panel' && !d.available;
+    el('hostState').textContent=reconnecting?'互动重连中':reasons[h.reason]||'准备中';
     const safe=el('safetyHint');
     safe.hidden=simulated||closed;
     const noClient=!info.windowMode&&!info.screenOpen&&info.ready&&info.activeClients===0;
     const stopped=!live&&h.reason!=='waiting';
-    safe.dataset.alert=String(stopped||noClient);
-    safe.textContent=reconnecting?'正在尝试恢复互动，暂勿送礼。重连后仅处理新消息。':
+    safe.dataset.alert=String(stopped||noClient||reconnecting);
+    safe.textContent=reconnecting?'暂时无法接收新互动，请勿送礼。'+(d.giftPending&&!h.reviewGifts?'连接稳定后会恢复礼物反馈。':''):
       stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
       noClient?'视频流暂无接收端，请核对伴侣预览和手机画面。':
       '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。';
@@ -136,7 +138,8 @@ export function hostDesk(refresh){
     ].filter(Boolean).join(' ');
     const routine='热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
-      reconnecting?'连续两次读取正常后自动恢复。点暂停可取消自动恢复。':
+      ended?'上一场直播已结束。返回直播伴侣主界面后会自动连接互动面板。':
+      reconnecting?'跑操和解说照常进行。连续两次读取正常后自动恢复互动。':
       !live&&!d.output?'请先启动本机画面，再连接互动消息。':
       !live&&!d.available&&info.reader?.lastIssue==='window'?'请还原直播伴侣窗口，展开互动消息，连接后点「恢复互动」。':
       !live&&!d.available?'请检查互动面板和读取权限。':
@@ -146,28 +149,37 @@ export function hostDesk(refresh){
     el('connectPanel').hidden=d.input!=='idle';
     el('connectPanel').disabled=busy;
     el('inputExplain').textContent=d.input==='idle'?'未读取直播伴侣，连接后仅处理新消息。':
+      ended?'新一场请重新确认礼物和公屏致谢。':
+      reconnecting&&issue==='login'?'请重新登录直播伴侣，并核对账号及互动开关。':
+      reconnecting&&issue==='permission'?'请恢复读取权限，再核对礼物和致谢开关。':
+      reconnecting?'正在重试，请保持伴侣的互动消息区展开。':
       d.available?'本机面板已连接':'面板未接通，请检查授权与面板是否展开。';
     for(const button of panel.querySelectorAll('[data-host]'))button.disabled=busy||closed;
     panel.querySelector('[data-host="dismiss"]').disabled=!live||busy;
-    el('hostOpen').hidden=live||closed||reconnecting;
+    el('hostOpen').hidden=live||closed;
     el('hostOpen').disabled=busy||!d.output||!d.available;
     el('hostOpen').textContent=h.reason==='waiting'?'启动自动跑操':'恢复互动';
-    el('hostPause').hidden=!live&&!reconnecting;
+    el('hostPause').hidden=!live;
     el('testSignal').hidden=!simulated;
     el('testSignal').textContent=d.available?'模拟掉线':'模拟重新连通';
     el('endHost').hidden=simulated;
+    const giftsOn=d.gifts??h.gifts;
     el('hostGifts').hidden=simulated||!live;
-    el('hostGifts').disabled=busy||(!h.gifts&&(h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
-    el('hostGifts').textContent=h.gifts?'关闭礼物反馈':'开启礼物反馈';
-    toggle('hostGifts',h.gifts);
+    el('hostGifts').disabled=busy||(!d.giftPending&&!giftsOn&&
+      (!d.available||reconnecting||h.reviewGifts||count>=LIMIT||frame.nextFull||frame.giftWindow==='next'));
+    el('hostGifts').textContent=d.giftPending?'取消恢复礼物':giftsOn?'关闭礼物反馈':'开启礼物反馈';
+    toggle('hostGifts',giftsOn);
     const t=d.thanks;
     el('thanksPanel').hidden=simulated||closed||d.input!=='panel'||!t;
     if(t){
       const checking=probing||t.checking,button=el('hostThanks');
-      button.disabled=busy||(!t.enabled&&(checking||!t.available));
-      button.textContent=t.enabled?'关闭自动发送':checking?'检查中…':'检查公屏';
+      button.disabled=busy||(!t.enabled&&!t.suspended&&(checking||!t.available||reconnecting));
+      button.textContent=t.suspended?'取消恢复致谢':t.enabled?'关闭自动发送':checking?'检查中…':'检查公屏';
       toggle('hostThanks',t.enabled);
       const detail=t.enabled?(t.sending?'正在提交感谢语。':'已开启，将以主播账号发到真实公屏。'):
+        t.suspended?(reconnecting?'已暂停发送。重连后自动核对原公屏。':
+          checking?'正在核对原公屏，通过后自动恢复致谢。':
+          '等待原公屏可用，将自动重试。'+(thanksReasons[t.reason]||'')):
         checking?'只检查输入框，不发送。':thanksReasons[t.reason]?'已关闭。'+thanksReasons[t.reason]+(t.skipped?' 请检查是否留有未发草稿。':''):
         t.available?'默认关闭。检查公屏后需再次确认才会自动发送。':'已关闭。请先启用互动和礼物反馈，并核对异常记录。';
       const stats=t.submitted||t.skipped?' 已提交 '+t.submitted+' 条，跳过或未确认 '+t.skipped+' 条。':'';
@@ -195,7 +207,7 @@ export function hostDesk(refresh){
     el('raceSummary').textContent=lobby?venueFor(frame.venue).name+' · '+(frame.trackShape==='square'?'方形':'椭圆')+'跑道':
       '本场跳跃 '+frame.jumpsThisRound+' 次 · 完成 '+Math.floor(frame.distance)+' 圈';
     el('trialEntry').hidden=!simulated||closed;
-    for(const b of el('trialEntry').querySelectorAll('input,button'))b.disabled=!live||busy;
+    for(const b of el('trialEntry').querySelectorAll('input,button'))b.disabled=!live||busy||!d.available;
     if(simulated&&!preview)el('hostName').value='试玩小熊';
     preview=simulated;
     const seeking=frame.activity?.kind==='seek';
@@ -215,7 +227,7 @@ export function hostDesk(refresh){
       const cheers=camps && frame.phase!=='photo'?['一二加油','布布加油']:[];
       if(cheers.length)words.unshift(...cheers,'哪派领先');
       function chip(word,repeat=false){
-        const b=document.createElement('button');b.type='button';b.disabled=busy||!live;
+        const b=document.createElement('button');b.type='button';b.disabled=busy||!live||!d.available;
         b.textContent=word+(repeat?' ×'+CAMP_GOAL:'');
         if(cheers.includes(word))b.dataset.camp=word==='一二加油'?'yi':'bu';
         b.onclick=repeat?()=>void act('trialCheer',word,el('hostName').value.trim()):
@@ -242,7 +254,7 @@ export function hostDesk(refresh){
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
       (d.reconnects?' · 自动恢复 '+d.reconnects+' 次':'')+
       (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
-      (d.rejectedWhilePaused?'\n暂停期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
+      (d.rejectedWhilePaused?'\n暂停或重连期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
     el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
     drawLog(closed?-2:Math.max(d.seq,h.feedback?.seq??0));
   }
@@ -253,9 +265,9 @@ export function hostDesk(refresh){
     el(action).onclick=()=>void act(action,undefined,el('hostName').value.trim());
   el('hostThanks').onclick=async()=>{
     if(info.preview||pending||busy||probing||!frame||!info.director?.thanks)return;
-    if(info.director.thanks.enabled)return act('thanks',false);
-    if(!info.director.thanks.available)return;
-    const {round,phase}=frame,{breaks}=info.director;
+    if(info.director.thanks.enabled||info.director.thanks.suspended)return act('thanks',false);
+    if(!info.director.thanks.available||info.director.reconnecting)return;
+    const {round,phase}=frame,{breaks,disconnects}=info.director;
     probing=true;
     el('hostMessage').textContent='';
     update();
@@ -264,11 +276,12 @@ export function hostDesk(refresh){
       await refresh();
       if(!r.ok){el('hostMessage').textContent=failures[r.reason]||failures.unsupported;return;}
       if(!r.ticket || frame.round!==round || frame.phase!==phase || breaks!==info.director.breaks ||
+         disconnects!==info.director.disconnects || info.director.reconnecting || info.director.thanks?.suspended ||
          !frame.host.gifts || !info.director.thanks?.available || info.director.thanks.enabled){
         el('hostMessage').textContent=failures.stale;return;
       }
       ask('thanks',r.ticket,'开启真实公屏自动致谢？',
-        '请核对直播伴侣账号和直播间，仅在平台允许时开启。程序只能识别窗口，换号或换直播间前请先关闭。\n确认后，以该主播账号公开发送类似「谢谢小熊送的小心心！」的短句。每 10 秒最多一条，同一人 30 秒内只谢一次。忙时跳过，不补发。\n暂停或掉线后自动关闭。请在 30 秒内确认。','确认自动发送');
+        '请核对直播伴侣账号和直播间，仅在平台允许时开启。程序只能识别窗口，换号或换直播间前请先关闭。\n确认后，以该主播账号公开发送类似「谢谢小熊送的小心心！」的短句。每 10 秒最多一条，同一人 30 秒内只谢一次。忙时跳过，不补发。\n断线后暂停发送，重连并核对原公屏后自动恢复。手动暂停会关闭致谢。请在 30 秒内确认。','确认自动发送');
     }catch{el('hostMessage').textContent='未能确认公屏状态，未开启自动致谢。';}
     finally{probing=false;update();}
   };
@@ -281,9 +294,14 @@ export function hostDesk(refresh){
     if(key==='dismiss')return void act(key,info.director.notices.version);
     if(key==='close')return ask('close',undefined,'结束本机活动',(frame.nextSeats?'下场还有 '+frame.nextSeats+' 席（含保留），结束会清空未执行的动作，请先核对。\n':'')+
       '结束后本机活动需要重启程序。此按钮不会在直播伴侣下播。','确认结束');
-    if(key==='gifts'&&!frame.host.gifts)return ask('gifts',true,'开启礼物反馈',
-      '请先核对账号具有相应权限，评论和礼物可正常接收。短暂读取故障自动恢复后会保留开关，手动暂停或长期中断后需重新确认。','确认开启');
-    void act(key,key==='testSignal'?!info.director.available:['gifts','guide'].includes(key)?!frame.host[key]:undefined);
+    if(key==='gifts'){
+      const d=info.director;
+      if(d.giftPending||(d.gifts??frame.host.gifts))return void act('gifts',false);
+      if(!d.available||d.reconnecting)return;
+      return ask('gifts',true,'开启礼物反馈',
+        '请先核对账号具有相应权限，评论和礼物可正常接收。互动断线期间比赛继续，重连后自动恢复礼物反馈。手动暂停后需重新确认。','确认开启');
+    }
+    void act(key,key==='testSignal'?!info.director.available:key==='guide'?!frame.host.guide:undefined);
   };
   // Always retain the newest state for commands. Only repaint the desk when
   // a displayed value changes, not on every fractional stride or gesture.

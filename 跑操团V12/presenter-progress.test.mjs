@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stageMedia} from './game.mjs';
 import {Script} from 'node:vm';
 import {setImmediate as flush} from 'node:timers/promises';
 import {Dialogue,reportSpeech,formatShares} from './dialogue.mjs';
@@ -84,7 +85,7 @@ test('独立竖屏播放器保留服务端语句编号，控制台不重复播�
   const {ctx,d,reports}=fixture();
   const line={...dynamic,seq:781,kind:'ai'};
   const requests=[];
-  const env={ctx,performance,AbortSignal,received:10,state:{...scene,commentary:line},
+  const env={stageMedia,ctx,performance,AbortSignal,received:10,state:{...scene,commentary:line},
     recorder:null,nativeWindow:false,frameClock:{},sound:{dialogue:d},outputFresh:()=>true,
     acceptsReply:()=>true,lastSeq:0,epoch:0,spoken:0,accepted:0,presenterSpoken:0,
     async fetch(url){requests.push(url);return {ok:true,arrayBuffer:async()=>url}}};
@@ -92,6 +93,7 @@ test('独立竖屏播放器保留服务端语句编号，控制台不重复播�
   await receive(line);
   assert.deepEqual(requests,[]);
   env.nativeWindow=true;
+  env.state.source={connected:false,reconnecting:true};
   await receive(line);
   await receive(line);
   ctx.currentTime+=3;

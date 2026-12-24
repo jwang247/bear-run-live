@@ -3,18 +3,18 @@
 import {isCharmed} from './race-course.mjs';
 import {box,text,oval} from './field.mjs';
 import {drawBear} from './bears.mjs';
-import {CAMP_GOAL,LIMIT,raceRemaining} from './game.mjs';
+import {stageMedia,CAMP_GOAL,LIMIT,raceRemaining} from './game.mjs';
 import {drawName,fitName,campStyle as teams} from './nametags.mjs';
 
 const green='#155743',paper='#fffdf3',red='#9f3046';
 const paused={waiting:'互动准备中',paused:'互动暂停中',closed:'本场互动已结束',
   output:'画面同步暂停',offline:'互动连接中断'};
 export const atStart=s=>!!s.lobby;
-export const ready=s=>!!s.source?.connected && !!s.host?.ready && !s.paused;
+export const ready=s=>stageMedia(s) && !!s.host?.ready && !s.paused;
 const nextOnly=s=>s.giftWindow==='next'||raceRemaining(s)<=2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
 const spectating='仅观赛 · 未开放入队';
-const acceptsGifts=s=>ready(s)&&s.host.gifts===true&&!s.host.reviewGifts;
+const acceptsGifts=s=>ready(s)&&!!s.source?.connected&&s.host.gifts===true&&!s.host.reviewGifts;
 const canJoin=s=>acceptsGifts(s) && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s);
 export const giftsActive=s=>canJoin(s) && s.giftWindow!=='mixed';
 function reminder(s){
@@ -27,6 +27,7 @@ function reminder(s){
   return '';
 }
 export function hostStatus(s){
+  if(s.source?.reconnecting && ready(s))return '互动重连中';
   if(s.host?.ready && !s.source?.connected)return paused.offline;
   if(!ready(s))return paused[s.host?.reason]??'互动暂停中';
   return '弹幕互动';
@@ -34,7 +35,7 @@ export function hostStatus(s){
 
 export function hostMast(c,s,clock){
   if(!s.source)return;
-  const live=ready(s),photo=!!s.album && s.photoUntil>s.now;
+  const live=ready(s)&&!!s.source.connected,photo=!!s.album && s.photoUntil>s.now;
   const notice=live && !s.source.preview && !s.demo;
   const width=141+(photo?64:0)+(notice?110:0)+(live?75:101);
   const y=photo?74:61;
@@ -75,7 +76,7 @@ const hints=[
 ];
 
 export function signUp(s){
-  if(!ready(s))return '暂勿送礼';
+  if(!ready(s)||!s.source?.connected)return '暂勿送礼';
   if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
   if(!acceptsGifts(s))return spectating;
   if(noSeats(s))return '下场名额已满';
@@ -88,7 +89,7 @@ export const activityCue=s=>ready(s)&&!s.host.reviewGifts?s.activity:null;
 // Use the same five-second slots whether or not anyone is speaking.
 // Late in a race replace only the join prompt with the next-round notice.
 export function giftHeading(s,t=0){
-  if(!ready(s))return '礼物玩法 · 暂勿送礼';
+  if(!ready(s)||!s.source?.connected)return '礼物玩法 · 暂勿送礼';
   if(canJoin(s)){
     const slot=Math.floor(t/5)%hints.length;
     if(slot || s.giftWindow!=='mixed')return hints[slot];
@@ -243,7 +244,7 @@ export function campBoard(c,yi,bu,mode,yiSeconds,buSeconds,yiPower,buPower){
 }
 
 export function photoResult(c,s,t){
-  const live=ready(s),item=s.host?.feedback;
+  const live=ready(s)&&!!s.source.connected,item=s.host?.feedback;
   const tally=s.album?.camps;
   if(tally?.yi.meters!=null && tally.bu.meters!=null){
     // In portrait coordinates this unused strip falls between the Beijing

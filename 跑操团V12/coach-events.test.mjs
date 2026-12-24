@@ -113,15 +113,17 @@ test('发令、合影和回起跑线清空动作，合影礼物预约不补播�
   chat('我在');assert.ok(view().seq>last.seq);
 });
 
-test('断线清空手势，恢复心跳不能补播动作，新互动需再次开启',()=>{
-  const {view,desk,command,chat}=fixture({preview:false});
+test('互动掉线后手势按原时长结束，恢复后自动接收新动作',()=>{
+  const {g,view,desk,command,chat}=fixture({preview:false});
   command('open');
   chat('我在');assert.equal(view().kind,'chat');
   desk.heartbeatUpdate({connected:false});
+  assert.equal(view().kind,'chat');
+  g.tick(1);
   assert.equal(view(),null);
   desk.heartbeatUpdate({connected:true});
   assert.equal(chat('我在').reason,'not_live');
-  command('open');assert.equal(view(),null);
+  desk.heartbeatUpdate({connected:true});assert.equal(view(),null);
   chat('跳');assert.equal(view().kind,'chat');
 });
 

@@ -1,3 +1,5 @@
+import {stageMedia} from './game.mjs';
+
 // One cadence for the canvas, the encoder and Studio's 45 Hz video output.
 export const VIDEO_FPS = 45;
 
@@ -26,7 +28,7 @@ export function motionClock() {
   return function sample(state, received, now, frameIndex) {
     const warming=!!state.lobby;
     const base=warming?state.lobby.time:state.now;
-    const stopped=state.paused||state.source?.connected===false;
+    const stopped=state.paused||(state.source?.connected===false&&!stageMedia(state));
     const age = Math.max(0, (now - received) / 1000);
     const target = base + (stopped ? 0 : Math.min(.32, age));
     const audioStep = Number.isInteger(frameIndex) && Number.isInteger(previousIndex)

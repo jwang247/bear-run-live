@@ -208,6 +208,9 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
   health.unclearGifts=0;
   return {
     health,
+    // The Mac reader keeps its serial number monotonic across broadcasts.
+    // Drop only the old tail, never the receipt keys or same-room history.
+    beforeBroadcast(){lastGifts=[];reattaching=false;hadGiftRows=false;},
     reset(){ if(!initial)health.reattachments++; initial=true; reattaching=lastGifts.length>0; },
     tick(rows,now=Date.now()){
       const events=[],items=[],gifts=[];

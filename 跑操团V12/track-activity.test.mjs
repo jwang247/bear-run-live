@@ -18,7 +18,7 @@ function setup(t,{preview=true,seed=412,render}={}){
   g.activities.random=seeded(seed);
   g.activities.reset();
   const api={chat(){model++;return {reason:'unavailable'}},reply(){model++;return {reason:'unavailable'}}};
-  const speaker=new Commentary({game:g,connected:()=>io.summary().source.connected,now,api,voice:{
+  const speaker=new Commentary({game:g,connected:()=>host.ready,now,api,voice:{
     render:render??(async(s,text)=>{lines.push(text);return Buffer.alloc(48044).toString('base64');}),close(){}}});
   const director=createDirector({interactions:io,clock:now,output:()=>true,preview,clear:()=>speaker.clear()});
   speaker.setMode('local');
@@ -31,9 +31,9 @@ function setup(t,{preview=true,seed=412,render}={}){
     assert.ok(item,text);
     return director.event({...item,id:++id}).body;
   };
-  const wait=async seconds=>{
+  const wait=async (seconds,online=true)=>{
     for(let n=0;n<seconds*4;n++){
-      ms+=250;beat();director.guard();g.tick(.25);speaker.tick();
+      ms+=250;if(online)beat();director.guard();g.tick(.25);speaker.tick();
       g.activities.advance(g,.25,!speaker.info().busy);
       speaker.guide();await flush();
     }
@@ -226,9 +226,26 @@ test('闲聊库按场地和阶段选用，完整对话由两只熊轮流讲，�
   assert.ok(placeDuets.race.includes(g.activities.duet.script));
 });
 
-test('接话期间断开、切场或关闭解说，不再发出准备好的观众语音',async t=>{
+test('长时间收不到面板心跳，照常开跑、闲聊，不制造互动，也不调用模型',async t=>{
+  const {g,wait,speaker,director,command,lines,calls}=setup(t,{preview:false});
+  command('open');command('gifts',true);
+  speaker.setMode('chat');
+  director.heartbeatUpdate({connected:false,reason:'panel'});
+  await wait(90,false);
+  assert.equal(g.phase,'race');
+  assert.equal(g.elapsed,90-WARMUP);
+  assert.ok(lines.length>2);
+  assert.equal(calls(),0);
+  assert.equal(g.players.length,0);
+  assert.ok(director.status().reconnecting && director.status().giftPending);
+  await wait(1);
+  assert.ok(director.status().available && director.status().gifts);
+});
+
+test('互动断线时接话继续，切场或关闭解说仍取消待播语音',async t=>{
   for(const action of ['offline','phase','off']){
-    const {g,send,wait,speaker,director}=setup(t);
+    const {g,send,wait,speaker,director,command}=setup(t,{preview:false});
+    command('open');
     speaker.setMode('chat');
     g.activities.delay=0;
     await wait(.25);
@@ -240,7 +257,14 @@ test('接话期间断开、切场或关闭解说，不再发出准备好的观�
     if(action==='offline')director.heartbeatUpdate({connected:false});
     if(action==='phase')g.tick(g.lobby.remaining);
     if(action==='off')speaker.setMode('off');
-    await wait(2.5);
+    await wait(2.5,action!=='offline');
+    if(action==='offline'){
+      assert.match(speaker.frame().text,/^小松，/);
+      assert.equal(speaker.seq,first.seq+1);
+      assert.ok(director.status().reconnecting);
+      assert.equal(send('一二加油').reason,'not_live');
+      continue;
+    }
     assert.equal(speaker.frame(),null,action);
     assert.equal(speaker.info().chatWaiting,0);
     assert.equal(speaker.info().chats,0);

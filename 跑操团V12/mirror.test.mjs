@@ -184,7 +184,26 @@ test('缺少导演、输出或消息状态的镜像不能启用，缺关键帧�
   }
 });
 
-test('即便帧显示在线，导演暂停、输出故障、消息掉线、面板未启动均冻结画面和配音',async()=>{
+test('主台明确标记互动重连且画面持续更新时，镜像同步配音、保持礼物关闭',async()=>{
+  const f=fixture();
+  Object.assign(f.status.director,{available:false,gifts:false,reconnecting:true});
+  f.status.source.connected=false;
+  f.frame.source={connected:false,reconnecting:true};
+  f.frame.host.gifts=false;
+  let now=0;
+  const m=createMirror(f.request,()=>now);
+  try{
+    await m.start();await settle();
+    assert.equal(m.frame().paused,false);
+    assert.equal(m.frame().host.gifts,false);
+    assert.deepEqual(await m.audio('123'),f.audio);
+    now=1300;
+    paused(m);
+    assert.equal(await m.audio('123'),null);
+  }finally{m.close();}
+});
+
+test('即便帧显示在线，导演暂停、输出故障、无重连标记的掉线、面板未启动均冻结画面和配音',async()=>{
   for(const change of [{ready:false},{output:false},{available:false},{input:'idle'},{lost:true},{stalled:true}]){
     const f=fixture();
     if(change.lost)f.status.source.connected=false;

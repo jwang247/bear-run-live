@@ -277,7 +277,7 @@ export function createTrackHud(){
     const camps=s.camps;
     if(camps?.yi.votes!=null && camps.bu.votes!=null){
       const {yi,bu}=camps;
-      const mode=!ready(s)?'paused':atStart(s)?'warm':'open';
+      const mode=!ready(s)||!s.source?.connected?'paused':atStart(s)?'warm':'open';
       // Only whole seconds are visible. Keep frame-by-frame timer changes
       // out of the cache key, even when both teams are boosting.
       // A changing distance must not repaint the two portraits.

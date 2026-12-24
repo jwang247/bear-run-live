@@ -1,13 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stageMedia} from './game.mjs';
 import {Script} from 'node:vm';
 import {captionLabel,drawPhotoCaption} from './dialogue-caption.mjs';
 
 const page=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
 const source=page.slice(page.indexOf('let screenWindow, screenVideo'),page.indexOf('function controls(){'));
 
-test('热身和跑操只画一层气泡，合影字幕单独显示，断开后两层都不显示',()=>{
+test('热身和跑操只画一层气泡，合影字幕单独显示，互动重连继续显示，画面断开后两层都不显示',()=>{
   const drawSource=page.match(/^function draw\(frameIndex\b[\s\S]*?^}/m)?.[0];
   assert.ok(drawSource,'未找到舞台绘制函数');
   const line={speaker:'布布',kind:'ai',text:'松露，跟上队伍啦！',progress:.5};
@@ -16,12 +17,13 @@ test('热身和跑操只画一层气泡，合影字幕单独显示，断开后�
   let painted;
   const state={source:{connected:true},phase:'lobby',lobby:{remaining:25},now:5};
   const draw=new Script(drawSource+'\ndraw').runInNewContext({
-    state,performance:{now:()=>5},received:5,painted:0,sampleAt:0,displayTime:()=>5,outputFresh:()=>true,
+    stageMedia,state,performance:{now:()=>5},received:5,painted:0,sampleAt:0,displayTime:()=>5,outputFresh:()=>true,
     sound:{dialogue:{caption:()=>line}},captionLabel,drawPhotoCaption,canvas:{getContext:()=>ctx},
     paint:(frame,time,bubble)=>{painted={frame,bubble}},
   });
-  for(const connected of [true,false]){
-    state.source.connected=connected;
+  state.host={ready:true};
+  for(const [connected,reconnecting,visible] of [[true,false,true],[false,true,true],[false,false,false]]){
+    state.source={connected,reconnecting};
     for(const phase of ['lobby','race','photo']){
       state.phase=phase;
       state.lobby=phase==='lobby'?{remaining:25}:null;
@@ -29,10 +31,10 @@ test('热身和跑操只画一层气泡，合影字幕单独显示，断开后�
       state.photoUntil=phase==='photo'?13:0;
       text.length=0;
       draw();
-      const photo=connected&&phase==='photo';
+      const photo=visible&&phase==='photo';
       assert.equal(!!painted.frame.photoCaption,photo);
       assert.deepEqual(text,photo?[line.text,'AI',line.speaker]:[]);
-      if(!connected||photo)assert.equal(painted.bubble,null);
+      if(!visible||photo)assert.equal(painted.bubble,null);
       else assert.deepEqual({...painted.bubble},{speaker:line.speaker,label:'AI',text:line.text});
     }
   }

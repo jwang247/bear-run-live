@@ -10,6 +10,8 @@ import {randomUUID} from 'node:crypto';
 import {createStage} from '../跑操团V12/stage-feed.mjs';
 import {connectReader} from '../跑操团V12/start.mjs';
 import {RunAudio} from '../跑操团V12/gameplay/sound.mjs';
+import {hostStatus,giftHeading,ready as running} from '../跑操团V12/gameplay/host-display.mjs';
+import {motionClock} from '../跑操团V12/smooth-clock.mjs';
 
 const mac=process.platform==='darwin';
 async function setup(t,options={localPanel:true}){
@@ -35,6 +37,30 @@ test('正式台默认选择单句聊天，未连接不启用，外部写入不�
     assert.equal(res.status,403);
   }
   assert.equal((await fetch(origin+'/.mac-runtime/python3')).status,404);
+});
+
+test('Mac 下播后面板明确空置，两场首礼同名同数量，重读不补发、连送只取增量',{skip:!mac},async t=>{
+  const {stage}=await setup(t);
+  const io=stage.interactions;
+  io.game.host.open();
+  io.game.host.gifts=true;
+  const fake=Object.assign(new EventEmitter(),{stdout:new PassThrough(),kill(){this.stdout.end()}});
+  const finish=connectReader(io,()=>fake);
+  const send=(rows=[],extra={})=>fake.stdout.write(JSON.stringify({connected:true,panelPid:88,rows,...extra})+'\n');
+  const row=(n,count=1)=>({area:'gift',structured:true,ref:'99.'+n,parts:['跑友','送出','小心心','x'+count]});
+  const count=()=>io.summary().hearts.received;
+  try {
+    send([row(1)]); // old stream, observed before the game was running
+    send([],{connected:false,reason:'panel'});
+    send([]);send([],{emptyBeforeBroadcast:true,axGifts:0});
+    send([row(2)]);send([row(2)]);
+    assert.equal(count(),1);
+    send([],{connected:false,reason:'panel'});
+    send([]);send([row(2)]);send([row(2)]);
+    assert.equal(count(),1);
+    send([row(2,3)]);send([row(2,3)]);
+    assert.equal(count(),3);
+  }finally{finish()}
 });
 
 test('离线试玩只用本机解说',async t=>{
@@ -272,9 +298,26 @@ test('Mac 竖屏窗口默认单句聊天，只有控制页能切换，重载保�
   assert.equal(opted.commentary.used,0);
   await command('gifts',true);
   panel.heartbeatUpdate({connected:false,reason:'read_error'});
-  assert.equal((await status()).commentary.mode,'off');
+  const lost=await status();
+  assert.equal(lost.commentary.mode,'chat');
+  assert.ok(lost.director.ready && lost.director.reconnecting && !lost.source.connected);
+  // A native player receives a fresh, running frame even if chat is down.
+  const frames=await fetch(origin+'/events',{headers});
+  const reader=frames.body.getReader();
+  let data='';
+  const decoder=new TextDecoder();
+  while(!data.includes('\n\n'))data+=decoder.decode((await reader.read()).value,{stream:true});
+  const frame=JSON.parse(data.split('\n\n')[0].slice(6));
+  await reader.cancel();
+  assert.equal(frame.source.connected,false);
+  assert.ok(frame.source.reconnecting && running(frame) && frame.liveReplies);
+  assert.equal(hostStatus(frame),'互动重连中');
+  assert.match(giftHeading(frame),/暂勿送礼/);
+  assert.ok(motionClock()(frame,0,80)>frame.lobby.time);
+  assert.equal(panel.event({id:50,type:'chat',name:'测试小熊',text:'布布加油'}).status,409);
   panel.heartbeatUpdate({connected:true});
-  assert.equal((await status()).director.ready,false);
+  const baseline=await status();
+  assert.ok(baseline.director.ready && !baseline.director.available);
   panel.heartbeatUpdate({connected:true});
   const recovered=await status();
   assert.ok(recovered.director.ready && recovered.director.gifts);

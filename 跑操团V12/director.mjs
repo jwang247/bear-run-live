@@ -1,20 +1,19 @@
 import {cleanNickname,LIMIT,CAMP_GOAL} from './gameplay/game.mjs';
-import {heartbeatMs} from './events.mjs';
 import {randomUUID} from 'node:crypto';
 import {createPublicThanks,thanksLine} from './public-thanks.mjs';
 
 const fail=reason=>({ok:false,reason});
 const ok={ok:true};
-const transient=new Set(['read_error','slow','timeout','exited','window','panel','layout']);
-const reconnectMs=6000;
+const lostIdentity=new Set(['app_changed','broadcast_ended','login','permission']);
 // Keep the real source and output checks independent of audience activity.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, onResume, thanksAdapter}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, clear, clock=Date.now, thanksAdapter}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'idle':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
   let recovery=null, reconnects=0;
   let testOffline=false;
-  const available=()=>input!=='idle'&&!testOffline&&summary().source.connected;
+  const linked=()=>input!=='idle'&&!testOffline&&summary().source.connected;
+  const available=()=>!recovery && linked();
   const thanks=createPublicThanks({clock,invoke:thanksAdapter,allowed:()=>!!(localPanel&&!preview&&
     input==='panel'&&h.ready&&h.gifts&&!h.notices.unclear&&!h.notices.check&&available()&&output())});
   const pause=reason=>{
@@ -22,58 +21,60 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     recovery=null;
     if(h.ready){
       breaks++;
-      if(reason==='offline')disconnects++;
     }
     clear();
     return h.pause(reason);
   };
-  function guard(){
-    thanks.guard();
-    if(recovery && (clock()>=recovery.until || h.reason!=='offline' ||
-       recovery.round!==g.round || !output()))recovery=null;
+  // A lost input can span several races. It owns neither the scene clock
+  // nor the voice channel. Save the operator's choices only on the first miss.
+  function interruptInput(){
     if(!h.ready)return;
-    if(!preview && !output())pause('output');
-    else if(!available()){
-      // A Mac waking from sleep may run guard before the simulated heartbeat.
-      if(preview && !testOffline)interactions.heartbeatUpdate({connected:true});
-      else pause('offline');
+    if(!recovery){
+      recovery={gifts:h.gifts,baseline:false};
+      disconnects++;
+      thanks.suspend();
+      h.gifts=false;
     }
+    recovery.baseline=false;
+  }
+  function resetRoom(){
+    if(recovery)recovery.gifts=false;
+    h.gifts=false;
+    thanks.stop('changed');
+  }
+  function guard(){
+    if(h.ready){
+      if(!preview&&!output())pause('output');
+      else if(!linked()){
+        if(preview&&!testOffline)interactions.heartbeatUpdate({connected:true});
+        else interruptInput();
+      }
+    }
+    thanks.guard();
   }
   function heartbeatUpdate(value){
     guard();
-    const dropped=value?.connected===false;
-    const age=dropped && h.ready ? summary().source.ageMs : null;
     const result=interactions.heartbeatUpdate(value);
-    if(dropped){
-      const retry=input==='panel' && result.body.ok && transient.has(value.reason);
-      if(h.ready){
-        const gifts=h.gifts;
-        pause('offline');
-        // Never extend the deadline on a stream of errors or a flapping reader.
-        if(retry && Number.isFinite(age) && age>=0 && age<heartbeatMs)
-          recovery={gifts,round:g.round,baseline:false,until:clock()+Math.min(reconnectMs,heartbeatMs-age)};
-      }else if(!retry)recovery=null;
-      else if(recovery)recovery.baseline=false;
-    }else if(recovery){
-      // The first read rebuilds history while dispatch is still suspended.
-      // A second consecutive read can deliver new messages immediately.
-      if(!result.body.ok || !available())recovery=null;
-      else if(!recovery.baseline)recovery.baseline=true;
-      else {
-        const {gifts}=recovery;
+    if(!result.body.ok)return result;
+    if(!value.connected){
+      interruptInput();
+      if(lostIdentity.has(value.reason))resetRoom();
+    }else if(recovery && linked()){
+      // Never accept the first page after a reconnect as fresh input.
+      if(!recovery.baseline)recovery.baseline=true;
+      else{
+        h.gifts=recovery.gifts && !h.notices.unclear;
         recovery=null;
-        if(h.open().ok){
-          h.gifts=gifts && !h.notices.unclear;
-          reconnects++;
-          onResume?.();
-        }
+        reconnects++;
+        if(h.gifts && !h.notices.check)void thanks.resume();
+        else thanks.stop('interrupted');
       }
     }
     return result;
   }
   function event(item){
     guard();
-    if(!h.ready){
+    if(!h.ready||!available()){
       rejectedWhilePaused++;
       return {status:409,body:fail('not_live')};
     }
@@ -85,7 +86,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   // Only this private callback receives real events from the native panel.
   // Test inputs, external HTTP events and ordinary comments cannot send.
-  const receiver={heartbeatUpdate,setReaderHealth:interactions.setReaderHealth,bindPanel:thanks.bindPanel,
+  const receiver={heartbeatUpdate,resetRoom,setReaderHealth:interactions.setReaderHealth,bindPanel:thanks.bindPanel,
     event(item){
       if(item?.type==='chat' && thanks.echo(item.text))return {status:200,body:{ok:true,ignored:'self'}};
       const result=event(item);
@@ -93,7 +94,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       return result;
     },
     reviewGifts(count){
-      if(input==='panel' && h.ready && h.gifts)h.attention('unclear',count);
+      if(input==='panel' && h.ready && (h.gifts||recovery?.gifts))h.attention('unclear',count);
       thanks.guard();
     }};
   function close(){
@@ -116,6 +117,11 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     if(!cmd||typeof cmd.action!=='string')return fail('invalid');
     const {action,value}=cmd;
     if(action==='thanks' && value===false){thanks.stop();return ok;}
+    if(action==='gifts' && value===false && h.ready){
+      if(recovery)recovery.gifts=false;
+      thanks.stop();
+      return h.control(action,false);
+    }
     if(action==='log')return {ok:true,items:h.recent};
     if(action==='pause'||action==='close'){
       const result=pause(action==='close'?'closed':'paused');
@@ -138,16 +144,11 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(preview)h.gifts=true;
       return h.open();
     }
-    // A disable click may arrive just after the last visible live frame.
-    if(recovery && action==='gifts' && value===false){
-      recovery.gifts=false;
-      return ok;
-    }
     if(!h.ready)return fail('paused');
     if(!preview&&!output())return fail('output');
+    if(recovery && !['guide','dismiss'].includes(action))return fail('offline');
     if(action==='probeThanks')return thanks.probe(g.round,g.phase);
     if(action==='thanks')return thanks.confirm(value,g.round,g.phase);
-    if(action==='gifts'&&value===false)thanks.stop();
     if(action==='gifts'&&value===true){
       if(h.notices.unclear)return fail('review');
       const {nextFull,giftWindow}=g.nextInfo();
@@ -185,13 +186,13 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function refresh(){
     guard();
-    if(preview&&!testOffline)interactions.heartbeatUpdate({connected:true});
+    if(preview&&!testOffline)heartbeatUpdate({connected:true});
   }
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
-      gifts:h.gifts,thanks:thanks.status(),seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
+      gifts:h.gifts,giftPending:!!recovery?.gifts,thanks:thanks.status(),seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
       rejectedWhilePaused,unopenedGifts,disconnects,breaks,reconnecting:!!recovery,reconnects};
   }
   return {event,heartbeatUpdate,refresh,guard,command,status,close,
-    pollLikes:()=>input==='panel'&&h.ready,previewOnline:()=>!testOffline};
+    reconnecting:()=>!!recovery,pollLikes:()=>input==='panel'&&h.ready&&available(),previewOnline:()=>!testOffline};
 }

@@ -22,7 +22,7 @@ function setup(t,pipe=false){
     }});
   t.after(()=>stage.close());
   const command=(action,value,name='小乐')=>stage.command({action,value,name,round:g.round,phase:g.phase});
-  const send=(rows,connected=true,reason,panelPid)=>reader.stdout.write(JSON.stringify({connected,rows,reason,panelPid})+'\n');
+  const send=(rows,connected=true,reason,panelPid,extra)=>reader.stdout.write(JSON.stringify({connected,rows,reason,panelPid,...extra})+'\n');
   return {g,rx,stage,command,send,output:v=>output=v,advance:n=>now+=n,started:()=>starts,flush:()=>cleared,reader:()=>link};
 }
 
@@ -138,7 +138,7 @@ test('明确菜单礼物数量异常时不加人，暂勿赠送并核对，仍�
   assert.doesNotMatch(JSON.stringify(rx.summary().reader),/小花|未知/);
 });
 
-test('面板完整链路，历史基线、连送增量、暂停与掉线、重新授权，均不补打旧礼物',t=>{
+test('面板完整链路，历史基线、连送增量、掉线不停跑、重连自动恢复，均不补打旧礼物',t=>{
   const {g,command,stage,send,rx,started}=setup(t,true);
   const heart=n=>({area:'gift',structured:true,parts:['小花','送出','小心心','x'+n]});
   const hearts=()=>rx.summary().hearts.received;
@@ -156,18 +156,18 @@ test('面板完整链路，历史基线、连送增量、暂停与掉线、重�
   g.tick(WARMUP);
   g.tick(8);const at=g.now;
   send([],false);
-  assert.equal(stage.status().reason,'offline');
+  assert.ok(stage.status().reconnecting && stage.status().giftPending);
   assert.equal(g.host.gifts,false);
-  g.tick(42);assert.equal(g.now,at);
-  send([heart(6)]);send([heart(7)]);
-  assert.equal(stage.status().ready,false);
+  g.tick(42);assert.equal(g.now,at+42);
+  send([heart(6)]);
+  assert.ok(g.host.ready && !stage.status().available);
+  send([heart(7)]);assert.equal(hearts(),5);
+  assert.ok(stage.status().available && stage.status().gifts);
   assert.equal(command('input','manual').reason,'unknown');
-  assert.equal(stage.status().rejectedWhilePaused,1);
-  assert.ok(command('open').ok);
-  send([heart(8)]);assert.equal(hearts(),4);
-  assert.equal(stage.status().unopenedGifts,2);
-  assert.ok(command('gifts',true).ok);
-  send([heart(9)]);assert.equal(hearts(),5);
+  assert.equal(stage.status().rejectedWhilePaused,0);
+  send([heart(8)]);assert.equal(hearts(),6);
+  assert.equal(stage.status().unopenedGifts,1);
+  send([heart(9)]);assert.equal(hearts(),7);
   assert.equal(g.players.length,1);assert.equal(stage.status().disconnects,1);
   assert.equal(command('close').ok,true);
 });
@@ -251,42 +251,44 @@ test('本场满员不丢已开启的礼物回执，老队员打卡、收尾和�
   assert.ok(command('gifts',true).ok);
 });
 
-test('心跳过期、画面中断均清空声音，恢复必须主动确认',t=>{
+test('心跳过期后不切断语音，画面输出中断仍须主动确认',t=>{
   const {advance,reader,command,stage,flush,output}=setup(t);
   command('input','panel');
   const beat=()=>reader().heartbeatUpdate({connected:true});
   beat();command('open');command('gifts',true);
   assert.equal(flush(),0);
   advance(10001);beat();
-  assert.equal(stage.status().reason,'offline');
+  assert.ok(stage.status().ready && stage.status().reconnecting);
   assert.equal(stage.status().gifts,false);
-  assert.ok(command('open').ok);
+  beat();
+  assert.ok(stage.status().gifts);
+  assert.equal(flush(),0);
   output(false);stage.guard();output(true);
   assert.equal(stage.status().reason,'output');
   assert.equal(stage.status().ready,false);
-  assert.equal(flush(),2);
+  assert.equal(flush(),1);
 });
 
-test('面板短暂故障冻结游戏，两次读通后仅处理新增礼物和连送增量',t=>{
+test('面板反复故障不冻结游戏，两次读通后仅处理新增礼物和连送增量',t=>{
   const {g,stage,command,send,rx,advance,flush}=setup(t,true);
   const rows=n=>[{area:'gift',structured:true,parts:['小花','送出','小心心','x'+n]}];
   command('input','panel');send(rows(1));command('open');command('gifts',true);
   send(rows(2));
-  const at=g.now;
+  const at=g.lobby.time;
   send([],false,'read_error');
   assert.ok(stage.status().reconnecting);
   assert.equal(g.host.gifts,false);
-  advance(800);g.tick(1);assert.equal(g.now,at);
+  advance(800);g.tick(1);assert.equal(g.lobby.time,at+1);
   send(rows(5));
-  assert.equal(g.host.ready,false);
+  assert.ok(g.host.ready && !g.host.gifts);
   send([],false,'layout');
   send(rows(6));
-  assert.equal(g.host.ready,false);
+  assert.ok(g.host.ready && !g.host.gifts);
   send(rows(8));send(rows(8));
   assert.ok(g.host.ready && g.host.gifts);
   assert.equal(rx.summary().hearts.received,3);
   assert.equal(stage.status().reconnects,1);
-  assert.equal(flush(),1);
+  assert.equal(flush(),0);
   send([],false,'window');
   assert.ok(command('gifts',false).ok);
   send(rows(8));send(rows(9));
@@ -294,6 +296,20 @@ test('面板短暂故障冻结游戏，两次读通后仅处理新增礼物和�
   send([],false,'window');send(rows(9));send(rows(10));
   assert.ok(g.host.ready && !g.host.gifts);
   assert.equal(rx.summary().hearts.received,3);
+});
+
+test('Mac 直播结束后再回到空面板，新一场不会继承旧场礼物开关',{skip:process.platform!=='darwin'},t=>{
+  const {g,command,stage,send}=setup(t,true);
+  command('input','panel');
+  const before={emptyBeforeBroadcast:true,axGifts:0};
+  // The initial empty calibration is not itself evidence of a room change.
+  const frame=extra=>send([],true,undefined,81,extra);
+  frame();command('open');command('gifts',true);
+  frame(before);assert.equal(g.host.gifts,true);
+  frame({broadcastActive:true});
+  frame({connected:false,reason:'panel'});
+  frame();frame(before);
+  assert.ok(g.host.ready && stage.status().available && !g.host.gifts);
 });
 
 test('重连不会跨越直播伴侣进程、等待复核的礼物或未启动的场次',t=>{
@@ -308,13 +324,13 @@ test('重连不会跨越直播伴侣进程、等待复核的礼物或未启动�
   assert.ok(g.host.ready && !g.host.gifts);
   send([],false,'window');frame(22);frame(22);
   assert.equal(stage.status().reconnecting,false);
-  assert.equal(g.host.ready,false);
+  assert.ok(g.host.ready && !g.host.gifts);
   assert.equal(rx.summary().reader.lastIssue,'app_changed');
   assert.doesNotMatch(JSON.stringify(rx.summary().reader),/panelPid/);
 });
 
-for(const stop of ['pause','close','permission','login','invalid','output','timeout','expiry','round']){
-  test('短暂掉线不越过保护 '+stop,t=>{
+for(const stop of ['pause','close','permission','login','app_changed','broadcast_ended','invalid','output','timeout','expiry','round']){
+  test('互动掉线独立于手动和输出暂停，身份失效不重开礼物 '+stop,t=>{
     const {g,stage,command,advance,output,reader}=connected(t);
     command('gifts',true);
     const drop=reason=>reader().heartbeatUpdate({connected:false,reason});
@@ -329,10 +345,12 @@ for(const stop of ['pause','close','permission','login','invalid','output','time
     else if(stop==='round')g.round++;
     else drop(stop);
     beat();beat();
-    assert.equal(g.host.ready,false);
-    assert.equal(g.host.gifts,false);
+    const paused=['pause','close','output'].includes(stop);
+    const changed=['permission','login','app_changed','broadcast_ended'].includes(stop);
+    assert.equal(g.host.ready,!paused);
+    assert.equal(g.host.gifts,!paused && !changed);
     assert.equal(stage.status().reconnecting,false);
-    assert.equal(stage.status().reconnects,0);
+    assert.equal(stage.status().reconnects,paused?0:1);
   });
 }
 
@@ -417,7 +435,7 @@ test('真实面板的旧口令和身份问句静默，礼物疑问有核对提�
   assert.match(g.host.recent[0].text,/核实/);
 });
 
-test('电脑唤醒后试玩模拟心跳恢复，手动暂停和模拟掉线仍需确认',t=>{
+test('电脑唤醒后试玩模拟心跳恢复，模拟掉线自行重连，手动暂停仍需确认',t=>{
   let now=0;
   const rx=createInteractions(()=>now,null,()=>{},true);
   const d=createDirector({interactions:rx,preview:true,output:()=>false,clear(){}});
@@ -426,9 +444,9 @@ test('电脑唤醒后试玩模拟心跳恢复，手动暂停和模拟掉线仍�
   d.refresh();now=60000;d.guard();
   assert.ok(d.status().ready && d.status().available);
   command('testSignal',false);now+=60000;d.refresh();
-  assert.ok(!d.status().ready && !d.status().available);
+  assert.ok(d.status().ready && !d.status().available);
   command('testSignal',true);d.refresh();
-  assert.ok(!d.status().ready && d.status().available);
+  assert.ok(d.status().ready && d.status().available);
   command('open');command('pause');now+=60000;d.refresh();
   assert.equal(d.status().reason,'paused');
 });

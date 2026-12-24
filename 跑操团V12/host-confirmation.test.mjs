@@ -99,6 +99,72 @@ test('主持台先只读检查，必须确认真实公屏发送，取消、掉�
   await t.el('hostThanks').onclick();
   assert.deepEqual(t.calls,[{action:'thanks',value:false,round:1,phase:'race'}]);
 });
+test('互动掉线不显示暂停，取消礼物或致谢自动恢复只会发送关闭指令',async()=>{
+  for(const action of ['gifts','thanks']){
+    const t=desk();
+    t.frame.host.reason='ready';
+    const director={...t.director,reconnecting:true,available:false,gifts:false,giftPending:true,
+      thanks:{enabled:false,available:false,suspended:true}};
+    t.ui.status({director});
+    assert.equal(t.el('hostState').textContent,'互动重连中');
+    assert.match(t.el('hostHint').textContent,/跑操和解说照常/);
+    assert.doesNotMatch(t.el('safetyHint').textContent,/暂停游戏/);
+    assert.equal(t.el('hostOpen').hidden,true);
+    assert.equal(t.el('hostPause').hidden,false);
+    assert.equal(t.gifts.disabled,false);
+    assert.equal(t.gifts.textContent,'取消恢复礼物');
+    const thanks=t.el('hostThanks');
+    assert.equal(thanks.disabled,false);
+    assert.equal(thanks.textContent,'取消恢复致谢');
+    assert.match(t.el('thanksState').textContent,/重连后自动核对/);
+    if(action==='thanks')await thanks.onclick();
+    else t.gifts.onclick();
+    assert.deepEqual(t.calls,[{action,value:false,phase:'race',round:1}]);
+    assert.ok(!t.dialog.open);
+  }
+});
+test('掉线前未启用的开关保持关闭，重连核验中仍能取消自动致谢',async()=>{
+  const t=desk(),button=t.el('hostThanks');
+  const d={...t.director,reconnecting:true,available:false,gifts:false,giftPending:false,
+    thanks:{available:false,enabled:false,suspended:false}};
+  t.ui.status({director:d});
+  assert.equal(t.gifts.disabled,true);
+  assert.equal(button.disabled,true);
+  t.gifts.onclick();
+  await button.onclick();
+  assert.equal(t.calls.length,0);
+  assert.ok(!t.dialog.open);
+  t.ui.status({director:{...d,reconnecting:false,available:true,gifts:true,
+    thanks:{...d.thanks,suspended:true,checking:true}}});
+  assert.equal(t.gifts.textContent,'关闭礼物反馈');
+  assert.equal(button.disabled,false);
+  assert.match(t.el('thanksState').textContent,/正在核对原公屏/);
+  await button.onclick();
+  assert.deepEqual(t.calls,[{action:'thanks',value:false,phase:'race',round:1}]);
+});
+test('上一场已结束时正确提示等待面板，连通后清除过期的结束状态',()=>{
+  const t=desk(),reader={lastIssue:'broadcast_ended'};
+  t.ui.frame({...t.frame,host:{...t.frame.host,ready:false,reason:'waiting'}});
+  t.ui.status({director:{...t.director,available:false},reader});
+  assert.match(t.el('hostHint').textContent,/上一场直播已结束/);
+  assert.match(t.el('inputExplain').textContent,/重新确认/);
+  t.ui.status({director:t.director,reader});
+  assert.doesNotMatch(t.el('hostHint').textContent,/已结束/);
+});
+test('断线再重连后，未确认的开关失效，即使比赛没有暂停',async()=>{
+  for(const action of ['gifts','thanks']){
+    const t=desk();
+    t.frame.host.gifts=action==='thanks';
+    const director={...t.director,disconnects:4,thanks:{available:action==='thanks',enabled:false}};
+    t.ui.status({director});
+    if(action==='thanks')await t.el('hostThanks').onclick();
+    else t.gifts.onclick();
+    assert.ok(t.dialog.open);
+    t.ui.status({director:{...director,disconnects:5}});
+    t.close('accept');
+    assert.equal(t.calls.some(c=>c.action===action),false);
+  }
+});
 test('主持台按赛程预计冲线时间，即使票数和整秒不变也更新米差与完赛结果',()=>{
   const {el,frame,ui}=desk();
   assert.match(el('hostHint').textContent,/20 圈共 8000 米/);

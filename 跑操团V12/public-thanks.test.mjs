@@ -34,6 +34,8 @@ function scene(t,{preview=false,external=false,pipe=false,adapter}={}){
   assert.ok(cmd('open').ok);
   if(!preview)assert.ok(cmd('gifts',true).ok);
   return {g,cmd,panel,calls,director,rows,beat,stats:()=>director.status().thanks,
+    drop:()=>reader.stdout.write(JSON.stringify({connected:false,reason:'read_error'})+'\n'),
+    hearts:()=>interactions.summary().hearts.received,
     videoOff(){video=false;director.guard();},
     advance(ms){while(ms>0){const step=Math.min(3000,ms);ms-=step;time+=step;beat();}},
     gift(name='小叶',gift='小心心',more={}){return panel.event({type:'gift',name,uid:'panel:'+name,id:'row:'+(++seq),gift,...more}).body;},
@@ -124,7 +126,30 @@ test('关闭、失联、画面中断、需核对、换窗口或超时后旧确�
   }
 });
 
-test('发送中掉线立即取消，面板自动恢复后不自动重新发送',async t=>{
+test('模拟完整面板反复断线，跨场后首笔新礼物只入队、感谢一次，关闭功能不被重开',async t=>{
+  for(const cancel of [null,'thanks','gifts']){
+    const x=scene(t,{pipe:true});
+    await x.enable();
+    x.drop();x.rows(2);x.drop();
+    assert.ok(x.stats().suspended && !x.stats().enabled);
+    assert.ok(x.director.status().giftPending);
+    if(cancel)assert.ok(x.cmd(cancel,false).ok);
+    x.g.tick(WARMUP);x.g.tick(ROUND);x.g.tick(8);
+    assert.equal(x.g.round,2);
+    x.rows(4);await settle();
+    assert.equal(x.hearts(),0);
+    assert.equal(x.calls.length,1);
+    x.rows(5);x.rows(5);await settle();
+    assert.equal(x.hearts(),cancel==='gifts'?0:1);
+    assert.equal(x.g.host.gifts,cancel!=='gifts');
+    assert.equal(x.stats().enabled,!cancel);
+    assert.equal(x.stats().suspended,false);
+    assert.deepEqual(x.calls.map(r=>r.op),cancel?['probe']:['probe','probe','send']);
+    if(!cancel)assert.equal(x.calls[2].text,'谢谢小叶送的小心心！');
+  }
+});
+
+test('发送中掉线立即取消，核验后只感谢新礼物，不补发旧消息',async t=>{
   let finish;
   const x=scene(t,{adapter:req=>req.op==='probe'?{ok:true,target:'1.2.3'}:new Promise(resolve=>finish=resolve)});
   await x.enable();x.gift();x.gift('小熊');
@@ -134,9 +159,13 @@ test('发送中掉线立即取消，面板自动恢复后不自动重新发送',
   x.beat();x.beat();
   assert.ok(x.g.host.ready&&x.g.host.gifts);
   finish({ok:true});await settle();
+  assert.equal(x.stats().submitted,0);
+  assert.deepEqual(x.calls.map(c=>c.op),['probe','send','probe']);
+  assert.equal(x.stats().enabled,true);
   x.advance(31000);x.gift();
-  assert.equal(x.stats().submitted,0);assert.equal(x.calls.length,2);
-  assert.equal(x.stats().enabled,false);
+  assert.equal(x.calls.length,4);
+  finish({ok:true});await settle();
+  assert.equal(x.stats().submitted,1);
 });
 
 test('探测失败、歧义目标、草稿、超时和未知错误均中止，不重试不泄露原始错误',async t=>{

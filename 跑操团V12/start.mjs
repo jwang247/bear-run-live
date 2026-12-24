@@ -9,12 +9,12 @@ import { LocalVoice } from './local-voice.mjs';
 
 const version='V'+releaseId.split('-').at(-1);
 const mac=process.platform==='darwin';
-const readerIssues=new Set(['permission','login','window','panel','layout','read_error','slow']);
+const readerIssues=new Set(['permission','login','window','panel','layout','read_error','slow','broadcast_ended']);
 const timings=['readMs','locateMs','giftMs','chatMs','guardMs','stallMs'];
 const phases=['idle','locate','layout','gift','chat'];
 export function connectReader(interactions, read = () => spawn(fileURLToPath(new URL(mac?'../.mac-runtime/StudioPanel':'./StudioPanel-v8.exe',import.meta.url)),
     ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true,singleChat:true})) {
-  let connected = false, closing = false, child, retry, last = 0, panelPid;
+  let connected = false, closing = false, child, retry, last = 0, panelPid, seenBroadcast=false;
   const health=track.health??{};
   Object.assign(health,{goodReads:0,peakReadMs:0,failures:0,lastIssue:null,lastIssueAt:null,
     lastIssueStage:null,workerRestarts:0,lastRestartAt:null,peakGuardMs:0});
@@ -59,6 +59,14 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         if(panelPid!==undefined && panelPid!==frame.panelPid)offline('app_changed');
         panelPid=Number.isSafeInteger(frame.panelPid) && frame.panelPid>0 ? frame.panelPid : undefined;
         if(!connected) track.reset();
+        if(mac && panelPid && frame.emptyBeforeBroadcast===true && frame.axGifts===0 &&
+            frame.rows.every(row=>row?.area==='chat')){
+          if(seenBroadcast)interactions.resetRoom?.();
+          seenBroadcast=false;
+          track.beforeBroadcast?.();
+        }else if(mac && panelPid && (frame.broadcastActive===true || frame.rows.some(row=>row?.area==='gift'))){
+          seenBroadcast=true;
+        }
         const previous=health.unclearGifts??0;
         const items=track.tick(frame.rows);
         connected=true;

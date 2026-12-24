@@ -1,3 +1,4 @@
+import {stageMedia} from './game.mjs';
 import {RunAudio} from './sound.mjs';
 import {Dialogue} from '../dialogue.mjs';
 
@@ -49,7 +50,7 @@ export function previewAudio(button,onListening=()=>{},meter=null,onProgress) {
   }
   function current(trial,entry){
     return session===trial && !trial.interrupted && trial.line===entry && trial.ready && !button.hidden &&
-      latest?.source?.preview && latest.source.connected && !latest.paused &&
+      latest?.source?.preview && stageMedia(latest) && !latest.paused &&
       latest.commentary?.seq===entry.seq && latest.commentary.hasAudio && scene(latest)===entry.scene;
   }
   function offer(trial,entry){
@@ -89,7 +90,7 @@ export function previewAudio(button,onListening=()=>{},meter=null,onProgress) {
       if(trial.line.offered && trial.line.scene!==scene(s))trial.audio.dialogue.cancelLive();
       trial.line=null;
     }
-    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!s.source.connected||s.paused)return;
+    if(!line?.hasAudio||!Number.isSafeInteger(line.seq)||!stageMedia(s)||s.paused)return;
     if(!trial.line){
       if(line.seq<=trial.lastSeq)return;
       trial.lastSeq=line.seq;
@@ -103,7 +104,7 @@ export function previewAudio(button,onListening=()=>{},meter=null,onProgress) {
   function update(s){
     if(!s?.source?.preview){stop();return}
     latest=s;
-    if(!s.source.connected||s.paused||!s.host?.ready){interrupt();return}
+    if(!stageMedia(s)||s.paused||!s.host?.ready){interrupt();return}
     const a=session?.audio;
     if(!a||!session.ready)return;
     if(session.interrupted)started(session);

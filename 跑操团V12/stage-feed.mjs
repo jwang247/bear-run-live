@@ -184,14 +184,14 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   };
   const narrator=mirror?null:new Commentary({...commentaryOptions,game:team,
     ...(preview?{api:{used:0},voice:trialVoice}:{}),
-    connected:()=>team.host.ready && (preview?activeStage():emitting()) && summary().source.connected});
+    connected:()=>team.host.ready && (preview?activeStage():emitting())});
   if(preview)narrator.setMode('local');
-  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,onResume:updateSpeech,
+  const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
     output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
 
   function updateSpeech(){
     if(!localPanel)return;
-    const active=!muted && team.host.ready && desks.size && emitting() && summary().source.connected;
+    const active=!muted && team.host.ready && desks.size && emitting();
     narrator.setMode(active?replyPreference:'off');
   }
 
@@ -258,7 +258,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       director.guard();
       const {source,waiting}=summary();
       if(preview)source.preview=true;
-      source.connected=source.connected && team.host.ready;
+      if(director.reconnecting()){
+        source.connected=false;
+        source.reconnecting=true;
+      }else source.connected=source.connected && team.host.ready;
       // A replacement encoder can warm up against the real outgoing stage
       // while the original reader alone processes events. Never mix two teams.
       const incoming=upstream?.();

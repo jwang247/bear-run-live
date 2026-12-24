@@ -116,6 +116,9 @@ func validZones(_ gift: CGRect, _ chat: CGRect, _ win: CGRect) -> Bool {
 }
 final class Scan {
     var nodes = 0, truncated = false
+    var startButtons = 0, liveButtons = 0
+    var endHeading = false, backButton = false
+    var messageHeadings: [Piece] = []
     var pieces: [Piece] = []
     var groups: [CGRect] = []
     // AX exposes taller, wrapped comments as groups inside the actual list.
@@ -138,6 +141,24 @@ final class Scan {
         let depthBefore = ancestors.count
         defer { if ancestors.count > depthBefore { ancestors.removeLast() } }
         if inputs.contains(role) || role == "AXMenu" { return }
+        if role == "AXHeading" {
+            let names = ["AXTitle","AXDescription","AXValue"].compactMap { attr(a,$0) as? String }
+            if names.contains("直播已结束") { endHeading = true }
+            if names.contains(where: { ["互动消息","互动消息 打开互动消息窗口"].contains($0) }),
+               let rect = bounds(a) {
+                messageHeadings.append(Piece(box:rect,text:"互动消息",image:false))
+            }
+        }
+        if role == "AXButton" {
+            let names = ["AXTitle","AXDescription"].compactMap { attr(a,$0) as? String }
+            if names.contains("返回") { backButton = true }
+            if names.contains("开始直播") && (attr(a,"AXEnabled") as? Bool) == true {
+                startButtons += 1
+            }
+            if names.contains(where: { $0.contains("关播") || ["下播","结束直播","停止直播"].contains($0) }) {
+                liveButtons += 1
+            }
+        }
         if role == "AXStaticText" || role == "AXImage" || role == "AXButton" {
             let key = role == "AXStaticText" ? "AXValue" : "AXDescription"
             let value = (attr(a, key) as? String ?? attr(a, "AXTitle") as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -158,9 +179,17 @@ final class Scan {
 var learned: (pid_t, CGRect, CGRect, CGRect, CGRect)?
 var announced: pid_t?
 func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
-    let labels = scan.pieces.filter { $0.text == "互动消息" && $0.box.midX > win.midX }
+    // Some trees expose only the heading, others also have a text child.
+    // Never count both, and never add title text to the receipt list.
+    let children = scan.pieces.filter { !$0.image && $0.text == "互动消息" && $0.box.midX > win.midX }
+    let labels = children.isEmpty ? scan.messageHeadings.filter { $0.box.midX > win.midX } : children
     guard !scan.truncated, labels.count == 1, let label = labels.first else {
         learned = nil
+        // A chat line alone must never be treated as a room change.
+        if !scan.truncated, labels.isEmpty, scan.liveButtons == 0, scan.startButtons == 0,
+           scan.backButton, scan.endHeading || scan.pieces.contains(where: { !$0.image && $0.text == "直播已结束" }) {
+            return ["connected":false, "reason":"broadcast_ended"]
+        }
         return ["connected":false, "reason":scan.pieces.contains(where: {$0.text=="扫码登录"}) ? "login":"panel"]
     }
     let zones = scan.groups.filter { $0.minY >= label.box.maxY - 2 && $0.width >= 120 && $0.midX > win.midX && $0.width < win.width * 0.48 }
@@ -423,6 +452,16 @@ struct GiftWindow {
     private var pending: [Mark] = []
     private var repeats = 0
 
+    // Reset only at a confirmed empty, pre-broadcast panel. Never recycle
+    // the reference numbers that the parent process may still remember.
+    mutating func beginBroadcast() {
+        live.removeAll()
+        confirmed.removeAll()
+        pages.removeAll()
+        pending.removeAll()
+        repeats = 0
+    }
+
     private mutating func slot(_ mark: Mark, history: Bool = false) -> Slot {
         serial += 1
         return Slot(mark:mark,number:serial,baseline:history ? mark.count : 0)
@@ -495,6 +534,25 @@ struct GiftWindow {
 }
 var giftWindow = GiftWindow()
 
+struct BroadcastBoundary {
+    private var blankReads = 0
+    private var armed = true
+    mutating func observe(_ scan: Scan, giftArea: CGRect?) -> Bool {
+        if scan.liveButtons == 1 && scan.startButtons == 0 { armed = true }
+        guard armed, !scan.truncated, scan.startButtons == 1, scan.liveButtons == 0,
+              let area=giftArea, scan.pieces.contains(where: { !$0.image &&
+                $0.text == "展示本场直播的礼物消息" && area.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }),
+              !scan.pieces.contains(where: { $0.image && $0.text == "gift-icon" })
+        else { blankReads = 0; return false }
+        blankReads += 1
+        guard blankReads >= 2 else {return false}
+        blankReads = 0
+        armed = false
+        return true
+    }
+}
+var boundary = BroadcastBoundary()
+
 // Opt-in is local to this installation. Checking permissions never opens
 // a system prompt. A restored capture starts with a new history baseline.
 let visionOptIn = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
@@ -504,6 +562,7 @@ var visionAvailable: Bool?
 func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
     let frame = feeds(scan,rect,pid)
     guard frame["connected"] as? Bool == true, let (_,_,_,g,_) = learned else {
+        _ = boundary.observe(scan,giftArea:nil)
         return frame
     }
     let start = ProcessInfo.processInfo.systemUptime
@@ -520,6 +579,11 @@ func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
     visionAvailable = tokens != nil
     let exact = accessibleGifts(scan.pieces,g)
     let chat = (frame["rows"] as? [JSON] ?? []).filter { $0["area"] as? String == "chat" }
+    if boundary.observe(scan,giftArea:g), exact.isEmpty, (tokens.map { visionGifts($0).isEmpty } ?? true) {
+        giftWindow.beginBroadcast()
+        merger = GiftMerger()
+        return ["connected":true,"rows":chat,"axGifts":0,"emptyBeforeBroadcast":true]
+    }
     guard let lines = tokens else {
         // Only complete, visible receipt rows are safe without Vision.
         return ["connected":true,"rows":giftWindow.observe(exact) + chat,"axGifts":exact.count]
@@ -543,7 +607,7 @@ func withGiftRetry(_ read: () -> JSON) -> JSON {
     return read()
 }
 
-func readPanelOnce() -> JSON {
+func readPanelOnce(renew: Bool) -> JSON {
     guard AXIsProcessTrusted() else { return ["connected":false,"reason":"permission"] }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
           !app.isHidden else { learned=nil; return ["connected":false,"reason":"window"] }
@@ -551,12 +615,17 @@ func readPanelOnce() -> JSON {
     AXUIElementSetMessagingTimeout(ax, 0.35)
     // Electron may expose only a top-level window until a trusted assistive
     // client requests its accessibility tree. This grants no system access.
-    if announced != app.processIdentifier {
+    if renew || announced != app.processIdentifier {
         if AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
             announced = app.processIdentifier
+            if renew { Thread.sleep(forTimeInterval:0.08) }
         }
     }
-    let windows = attr(ax, "AXWindows") as? [AX] ?? []
+    var windows = attr(ax, "AXWindows") as? [AX] ?? []
+    if let main = attr(ax,"AXMainWindow"), CFGetTypeID(main) == AXUIElementGetTypeID(),
+       let index = windows.firstIndex(where:{ CFEqual($0,main) }) {
+        windows.swapAt(0,index)
+    }
     for window in windows {
         guard let rect=bounds(window), rect.width>600, rect.height>340,
               (attr(window,"AXMinimized") as? Bool) == false,
@@ -564,13 +633,30 @@ func readPanelOnce() -> JSON {
         let scan = Scan()
         scan.walk(window)
         var frame = mergePanel(scan,rect,app.processIdentifier)
-        if frame["connected"] as? Bool == true { frame["panelPid"] = Int(app.processIdentifier) }
+        if frame["connected"] as? Bool == true {
+            frame["panelPid"] = Int(app.processIdentifier)
+            if scan.liveButtons == 1 && scan.startButtons == 0 { frame["broadcastActive"] = true }
+        }
         return frame
     }
     learned = nil
     return ["connected":false,"reason":"window"]
 }
-func readPanel() -> JSON { withGiftRetry(readPanelOnce) }
+// The app can retain window buttons and empty groups while the web content
+// disappears. Re-request the tree on a missing panel, even for the same PID.
+// Only retry a failed lookup. A valid frame must advance the ledger once.
+func withPanelRecovery(_ read: (Bool) -> JSON) -> JSON {
+    let previous = learned
+    let frame = read(false)
+    guard frame["reason"] as? String == "panel" else { return frame }
+    // feeds revalidates the process, window, header, and both list rectangles.
+    // An empty first scan should not erase calibration mid-broadcast.
+    learned = previous
+    return read(true)
+}
+func readPanel() -> JSON {
+    withGiftRetry { withPanelRecovery(readPanelOnce) }
+}
 func emit(_ result: JSON) {
     if let bytes = try? JSONSerialization.data(withJSONObject:result) {
         FileHandle.standardOutput.write(bytes + Data([10]))
@@ -603,14 +689,65 @@ if args.contains("--self-test") {
     let w=CGRect(x:0,y:0,width:1200,height:800), g=CGRect(x:900,y:350,width:260,height:100), c=CGRect(x:900,y:460,width:260,height:255)
     func part(_ y: Int, _ text: String) -> Piece { Piece(box:CGRect(x:922,y:y,width:80,height:17),text:text,image:false) }
     let s=Scan()
+    let ended=Scan()
+    ended.pieces = [part(480,"直播已结束")]
+    precondition(feeds(ended,w,1)["reason"] as? String == "panel")
+    ended.backButton=true
+    precondition(feeds(ended,w,1)["reason"] as? String == "broadcast_ended")
+    ended.liveButtons=1
+    precondition(feeds(ended,w,1)["reason"] as? String == "panel")
+    let shell=Scan()
+    shell.groups=[g,c]
+    shell.pieces=[part(40,"直播伴侣"),part(390,"展示本场直播的礼物消息"),part(494,"展示本场直播的评论互动消息")]
+    var requests=0, reads=0
+    let restored=withPanelRecovery { renew in
+        reads += 1
+        if renew {
+            requests += 1
+            shell.messageHeadings=[part(314,"互动消息")]
+        }
+        return feeds(shell,w,1)
+    }
+    precondition(requests==1 && reads==2 && restored["connected"] as? Bool == true)
+    for reason in ["login","permission","layout","broadcast_ended","window","read_error","panel"] {
+        reads=0
+        _=withPanelRecovery { _ in reads += 1; return ["connected":false,"reason":reason] }
+        precondition(reads == (reason=="panel" ? 2 : 1))
+    }
+    shell.pieces.append(part(314,"互动消息"))
+    precondition(feeds(shell,w,1)["connected"] as? Bool == true)
+    shell.pieces.removeLast()
+    shell.messageHeadings.append(part(312,"互动消息"))
+    precondition(feeds(shell,w,1)["connected"] as? Bool == false)
     s.groups = [g,c]
     s.pieces = [part(314,"互动消息"),part(492,"A：送出墨镜")]
     precondition(feeds(s,w,1)["connected"] as? Bool == false)
     s.pieces += [part(390,"展示本场直播的礼物消息"),part(494,"展示本场直播的评论互动消息")]
     precondition(feeds(s,w,1)["connected"] as? Bool == true)
+    var newRoom = BroadcastBoundary()
+    var ledger = GiftWindow()
+    let openingGift = Gift(sender:"测试",name:"小心心",count:1,y:20)
+    let ref = ledger.observe([openingGift])[0]["ref"] as! String
+    _ = ledger.observe([])
+    precondition(ledger.observe([openingGift])[0]["ref"] as? String == ref)
+    s.liveButtons=1
+    precondition(!newRoom.observe(s,giftArea:g) && !newRoom.observe(s,giftArea:g))
+    s.startButtons=1
+    precondition(!newRoom.observe(s,giftArea:g))
+    s.liveButtons=0
+    precondition(!newRoom.observe(s,giftArea:g) && newRoom.observe(s,giftArea:g))
+    ledger.beginBroadcast()
+    let nextRef = ledger.observe([openingGift])[0]["ref"] as! String
+    precondition(nextRef != ref && ledger.observe([openingGift])[0]["ref"] as? String == nextRef)
+    precondition(!newRoom.observe(s,giftArea:g) && !newRoom.observe(s,giftArea:g))
+    s.startButtons=0
     s.pieces = [part(314,"互动消息"),part(383,"小熊送出墨镜"),part(492,"A：送出墨镜")]
     let result=feeds(s,w,1)["rows"] as? [JSON]
     precondition(result?.count == 2 && result?[0]["area"] as? String == "gift" && result?[1]["area"] as? String == "chat")
+    let reattached=withPanelRecovery { renew in feeds(renew ? s : Scan(),w,1) }
+    precondition(reattached["connected"] as? Bool == true)
+    let changed=withPanelRecovery { renew in feeds(renew ? s : Scan(),w,renew ? 2 : 1) }
+    precondition(changed["connected"] as? Bool == false)
     precondition(feeds(s,w,2)["connected"] as? Bool == false)
     // Use the Mac labels exactly, including the decorative image between
     // the gift and count. Both placeholders have gone in a live room.

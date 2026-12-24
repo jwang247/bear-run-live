@@ -284,7 +284,7 @@ import {venueFor} from './venues.mjs';
 import {previewAudio} from './preview-audio.mjs';
 import {captionParts,captionLabel,drawPhotoCaption} from './dialogue-caption.mjs';
 import {renderer,syncWarmHearts} from './paint.mjs';
-import {gifts,WARMUP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './game.mjs';
+import {stageMedia,gifts,WARMUP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
 import {VIDEO_FPS,motionClock,previewClock,outputFresh} from './smooth-clock.mjs';
 import {connectFrames} from './stage-stream.mjs';
@@ -370,7 +370,7 @@ reply.onchange=async()=>{
   }
 };
 async function receiveLine(line){
-  if(state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !state.source?.connected ||
+  if(state?.paused || !line || (!recorder && !(nativeWindow&&frameClock)) || !ctx || line.seq<=lastSeq || !stageMedia(state) ||
       !acceptsReply(line))return;
   lastSeq=line.seq;
   if(sound?.dialogue?.liveBusy)return;
@@ -385,7 +385,7 @@ async function receiveLine(line){
     }
   }
   if(active!==ctx || version!==epoch || state.commentary?.seq!==line.seq ||
-      state.paused || !state.source?.connected || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
+      state.paused || !stageMedia(state) || !outputFresh(received,performance.now()) || !acceptsReply(line))return;
   if(sound?.dialogue?.offerLive({...line,buffer})){
     accepted++;
     if(sound.dialogue.liveBusy){
@@ -591,7 +591,7 @@ volume.oninput=()=>{
 };
 setInterval(()=>{
   // A hidden preview stops receiving animation frames. Still silence stale audio.
-  if(state?.source?.preview && state.source.connected && !outputFresh(received,performance.now()))lostFeed();
+  if(state?.source?.preview && stageMedia(state) && !outputFresh(received,performance.now()))lostFeed();
   musicStatus();
 },1000);
 async function updateRelay(){
@@ -620,9 +620,10 @@ async function updateRelay(){
     if(isMac&&!data.preview){
       const help={permission:'读取互动需要 macOS 辅助功能权限。请在系统设置中核对启动程序的授权，重开后再试。',
         login:'请先登录抖音直播伴侣。',window:'请打开直播伴侣主窗口并保持展开。',
+        broadcast_ended:'直播已结束，正在等待直播伴侣返回互动面板。',
         layout:'请在开播前展开「互动消息」，同时显示礼物和评论分区。',
         panel:'未找到「互动消息」面板，请展开直播伴侣右侧面板。'};
-      el('macTip').textContent=data.director?.input==='idle'?'尚未读取消息，可在控制台连接本机互动面板。':mirrored?'正在同步原控制台。':data.source?.connected?
+      el('macTip').textContent=data.director?.input==='idle'?'尚未读取消息，可在控制台连接本机互动面板。':mirrored?'正在同步原控制台。':data.director?.reconnecting?'正在自动重连，跑操和解说继续。':data.source?.connected?
         '已定位消息分区，实际互动请在直播间核对。':(help[data.reader?.lastIssue]||'尚未读取到直播伴侣，请检查辅助功能权限和面板布局。');
     }
     if(mirrored||windowMode){
@@ -646,7 +647,7 @@ async function updateRelay(){
     el('voiceBalance').hidden=!c?.dynamicPresenter;
     const listening=!data.preview||el('listen').getAttribute('aria-pressed')==='true';
     el('voiceAlert').hidden=!(c?.dynamicPresenter && c.presenterReady===false && c.mode!=='off' &&
-      listening && state?.host?.ready && state.source?.connected && !state.paused);
+      listening && state?.host?.ready && stageMedia(state) && !state.paused);
     if(c?.dynamicPresenter){
       const values=formatShares(c.share);
       el('voiceActual').querySelectorAll('td').forEach((cell,i)=>{cell.textContent=values[i]});
@@ -743,11 +744,11 @@ function releaseFrameClock(){
 function draw(frameIndex,stamp){
   if (!state) return;
   const now=performance.now();
-  if(state.source?.connected && !outputFresh(received,now))lostFeed();
+  if(stageMedia(state) && !outputFresh(received,now))lostFeed();
   const t=displayTime(state,received,stamp??now,frameIndex);
-  const online=state.source?.connected===true && outputFresh(received,now);
+  const online=stageMedia(state) && outputFresh(received,now);
   if(!online && sound?.dialogue?.liveBusy)discardReply();
-  const display=online?state:{...state,source:{...state.source,connected:false}};
+  const display=online?state:{...state,source:{...state.source,connected:false,reconnecting:false}};
   let caption=sound?.dialogue?.caption();
   if(state.source?.preview){
     caption=trialSound.caption();
@@ -777,12 +778,12 @@ function receiveFrame(e){
   const last=state;
   state=JSON.parse(e.data);
   syncWarmHearts(state,last);
-  if(!state.source?.connected || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
+  if(!stageMedia(state) || state.paused || last?.round!==state.round || last?.phase!==state.phase ||
       (nativeWindow && (last?.singleChat!==state.singleChat || last?.liveReplies!==state.liveReplies)))discardReply();
   else if(last?.commentary && last.commentary.seq!==state.commentary?.seq)epoch++;
   roomDesk();
   coach.frame(state);
-  const label=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
+  const label=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':state.source?.reconnecting?'互动重连中，暂勿送礼':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
   if(source.textContent!==label)source.textContent=label;
   if (!last) {
     if(state.source?.preview)previewClock(stamp=>draw(undefined,stamp));
@@ -802,7 +803,7 @@ function lostFeed(){
   discardReply();
   received=-Infinity;
   if(state){
-    state={...state,paused:true,source:{...state.source,connected:false}};
+    state={...state,paused:true,source:{...state.source,connected:false,reconnecting:false}};
     if(state.host)state.host={...state.host,ready:false,gifts:false,feedback:null,reason:'offline'};
     roomDesk();
     coach.frame(state);

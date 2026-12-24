@@ -85,7 +85,6 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     }
     // The observer may attach diagnostic text. Keep names and arbitrary text out of status.
     heartbeat = { at: clock(), connected: value.connected };
-    if(!value.connected)game.coach.reset();
     return success({ source: source() });
   }
 

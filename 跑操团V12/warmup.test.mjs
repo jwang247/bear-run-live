@@ -92,18 +92,19 @@ function liveFixture(t){
   return {g,director,command,signal,step};
 }
 
-test('断线和关闭场次冻结倒计时，面板恢复不自动授权',t=>{
-  const {g,signal,step,command}=liveFixture(t);
+test('断线时热身、比赛、合影和下一轮都继续，手动关闭冻结倒计时',t=>{
+  const {g,director,signal,step,command}=liveFixture(t);
   for(let i=0;i<WARMUP-1;i++)step(1);
   signal(false);
-  assert.equal(g.host.reason,'offline');
-  step(1);
-  assert.equal(g.host.ready,false);
-  assert.equal(g.lobby.remaining,1);
-  assert.ok(command('open').ok);
-  step(.5);assert.equal(g.lobby.remaining,.5);
+  assert.ok(g.host.ready && director.status().reconnecting);
+  g.tick(1);assert.equal(g.phase,'race');
+  g.tick(ROUND);assert.equal(g.phase,'photo');
+  g.tick(PHOTO);assert.equal(g.phase,'lobby');
+  assert.equal(g.round,2);
+  step(1);assert.ok(!director.status().available);
+  step(1);assert.ok(director.status().available);
   assert.ok(command('close').ok);
-  step(1);assert.equal(g.lobby.remaining,.5);
+  step(1);assert.equal(g.lobby.remaining,WARMUP-2);
   assert.equal(command('open').reason,'closed');
 });
 

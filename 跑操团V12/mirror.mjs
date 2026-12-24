@@ -1,6 +1,7 @@
 // This process owns its own media encoder, never a second game or message
 // reader. Only GETs to the original local stage are possible. Do not forward
 // request headers, user-controlled URLs, commands or media sessions.
+import {stageMedia} from './game.mjs';
 import {releaseId} from './release.mjs';
 import {outputTimeoutMs} from './smooth-clock.mjs';
 const origin='http://127.0.0.1:8799';
@@ -12,7 +13,9 @@ const validStage=s=>s?.app==='yierbubu-message-stage' && s.release===releaseId &
   ['idle','external','panel'].includes(s.director.input) &&
   s.ready===true && Number.isInteger(s.encoder) && s.encoder>0 &&
   Number.isFinite(s.ageMs) && s.ageMs>=0 && s.ageMs<1800;
-const activeStage=s=>s.director.input!=='idle' && s.director.ready && s.director.output && s.director.available && s.source.connected && s.ageMs<outputTimeoutMs;
+const activeStage=s=>s.director.input!=='idle' && s.director.ready && s.director.output &&
+  ((s.director.available && s.source.connected) || (s.director.reconnecting===true && !s.director.gifts)) &&
+  s.ageMs<outputTimeoutMs;
 const validFrame=f=>f && f.hosted===true && flags(f.host,'ready','gifts') && flags(f,'paused') &&
   f.demo===false && f.source && !f.source.preview &&
   typeof f.source.connected==='boolean' && Array.isArray(f.players) &&
@@ -59,7 +62,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
           if(!data.startsWith('data: '))continue;
           const snapshot=JSON.parse(data.slice(6));
           if(!validFrame(snapshot))return;
-          const active=snapshot.host.ready && !snapshot.paused && snapshot.source.connected;
+          const active=snapshot.host.ready && !snapshot.paused && stageMedia(snapshot);
           if(advanced(snapshot,position))position=snapshot;
           else if(active)continue;
           latest=snapshot;
@@ -109,7 +112,7 @@ export function createMirror(request=fetch,now=()=>performance.now()){
     if(!fresh())return {...latest,paused:true,source:lost(),coach:null,commentary:null,liveReplies:false,
       host:{...h,ready:false,reason:!h.ready&&h.reason?h.reason:'offline',gifts:false,
         feedback:null}};
-    const gifts=h.gifts && health.director.gifts;
+    const gifts=h.gifts && health.director.gifts && latest.source.connected;
     return gifts===h.gifts?latest:{...latest,host:{...h,gifts}};
   }
   function status(){

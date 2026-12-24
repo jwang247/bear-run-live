@@ -3,6 +3,10 @@ import {giftRule,receivedGift,positions} from './gifts.mjs';
 import {ROUND,RACE_LAPS,LAP_METERS,LAP,BANANA_FLIGHT,advanceCourse,raceRemaining,startCourse,teamGift,teamRules,isCharmed,isShowingOff} from './race-course.mjs';
 export {ROUND,RACE_LAPS,LAP_METERS,LAP,advanceCourse,raceRemaining,teamRules};
 export {RACE_METERS,standings,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './race-course.mjs';
+// Only an explicit input-only outage keeps the stage running. Stale
+// frames and manual/output pauses must never resume animation or speech.
+export const stageMedia=s=>!!s?.source?.connected ||
+  (s?.source?.reconnecting===true && s.host?.ready===true && !s.paused);
 export const WARMUP=30, PHOTO=8, LIMIT=51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const PACER_ROW = 1.46;

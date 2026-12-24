@@ -1,4 +1,4 @@
-import {STEP_SECONDS as STEP,RACE_LAPS} from './game.mjs';
+import {stageMedia,STEP_SECONDS as STEP,RACE_LAPS} from './game.mjs';
 import {Background,clipStart} from './background.mjs';
 import {instruments,march,pitch,sprintPulse} from './score.mjs';
 
@@ -148,7 +148,7 @@ export class RunAudio {
     }
   }
   update(s) {
-    if(!s.host?.ready || !s.source?.connected || s.paused){
+    if(!s.host?.ready || !stageMedia(s) || s.paused){
       if(this.mode || this.dialogue?.liveBusy)this.stop();
       return;
     }

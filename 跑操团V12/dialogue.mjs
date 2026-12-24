@@ -1,4 +1,4 @@
-import { raceRemaining, RACE_LAPS } from './game.mjs';
+import { stageMedia, raceRemaining, RACE_LAPS } from './game.mjs';
 import { captionParts } from './dialogue-caption.mjs';
 
 // The server owns role selection. Only the renderer that actually played the
@@ -168,7 +168,7 @@ export class Dialogue {
   update(s,at){
     const lobby=this.audio.mode==='lobby';
     const finished=this.audio.mode==='photo' && s.album?.camps?.finished===true && s.photoUntil>s.now;
-    if(!this.level || this.audio.voiceMuted || s.paused || !s.source?.connected ||
+    if(!this.level || this.audio.voiceMuted || s.paused || !stageMedia(s) ||
        !s.host?.ready || (!lobby && !finished && this.audio.mode!=='run')){
       this.reset();
       return;
