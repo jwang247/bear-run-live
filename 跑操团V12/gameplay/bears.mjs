@@ -248,7 +248,7 @@ function body(c, a) {
   }
   if (a.back) oval(c,0,30,7,6,model.edge)
   if (leader) flag(c,a.phase,a.team?.rim)
-  if (resting || a.warm) return
+  if (resting || a.warm || a.showingOff || a.charmed) return
   const left=a.hop ? .7+1.52*a.hop.arc : a.flight ? 1.65+wave*.24 : paired ? 1.57 : dance ? 1.42+wave*.74 : photo ? 1.88+wave*.26 : nap ? -.4
     : fall ? 2.13 : coach ? 1.24+wave*.1 : .53-step*.91
   const right=a.hop ? .7+1.52*a.hop.arc : a.flight ? 1.65-wave*.24 : leader||rain ? 1.42 : paired ? 1.58 : dance ? 1.5-wave*.74 : nap ? -.35
@@ -271,6 +271,12 @@ function face(c,a) {
     c.translate(side*m.eyeX+turn,m.eyeY+(acting?.gazeY??0))
     c.scale(side,1)
     if (fall) path(c,'M3 -4 L-3 0 L3 4',null,2.5,m.edge)
+    else if (a.charmed) {
+      path(c,'M0 6 C-3 4 -10 -1 -6 -5 Q-3 -8 0 -4 Q3 -8 6 -5 C10 -1 3 4 0 6 Z','#ff286d',1.1,'#9b1646')
+      oval(c,-3,-3.3,1.2,1.1,ivory)
+    }
+    else if (a.showingOff && side>0 && Math.cos(time*5)>.08)
+      path(c,'M-3.8 0 Q0 -5.3 4.7 1',null,2.7,m.edge)
     else if (acting?.smile) path(c,'M-4 1 Q0 -5.5 4 1',null,2.35,m.edge)
     else if (acting?.wide && !blink) {
       oval(c,0,0,4.15,4.55,m.edge)
@@ -311,6 +317,51 @@ function face(c,a) {
     c.translate(0,m.eyeY)
     path(c,'M-32 -9 H-4 Q0 -7 4 -9 H32 L30 0 C29 11 7 13 5 0 L4 -4 H-4 L-5 0 C-7 13 -29 11 -30 0 Z','#222139',2)
     path(c,'M-15 -6 L-22 3 M-9 -6 L-14 0 M23 -6 L16 3 M28 -6 L24 0',null,2.4,'#dfedff')
+    c.restore()
+  }
+}
+
+// Pin the ribbon to the tilted head. The front paws move independently
+// of the running cycle so the same pose reads in close-up and on the track.
+function ribbon(c) {
+  c.save()
+  c.translate(22,-37)
+  c.rotate(.36)
+  for(const side of [-1,1]){
+    c.save()
+    c.scale(side,1)
+    path(c,'M1 1 Q17 -14 16 -5 Q20 14 1 4 Z','#f33774',2,'#8c2044')
+    path(c,'M6 1 Q9 -1 12 0',null,2,'#ff92b0')
+    c.restore()
+  }
+  path(c,'M0 6 C-12 -3 -4 -7 0 -3 C4 -7 12 -3 0 6 Z','#ffed8a',1.6,'#9c3953')
+  c.restore()
+}
+
+function charmPaws(c,a) {
+  const pulse=.5+.5*Math.sin(a.time*5)
+  for(const s of [-1,1]){
+    c.save()
+    c.scale(s,1)
+    const x=a.showingOff?11:9, y=a.showingOff?17-4*pulse:12
+    c.beginPath()
+    c.moveTo(18,22)
+    c.quadraticCurveTo(23,31,x,y)
+    c.lineCap='round'
+    c.lineWidth=12+2*a.line
+    c.strokeStyle=a.model.edge
+    c.stroke()
+    c.lineWidth=12
+    c.strokeStyle=a.coat
+    c.stroke()
+    c.restore()
+  }
+  if(a.showingOff){
+    c.save()
+    c.translate(0,16-pulse*4)
+    c.scale(1+pulse*.16,1+pulse*.16)
+    path(c,'M0 9 C-18 -2 -6 -12 0 -5 C6 -12 18 -2 0 9 Z','#ff3168',1.8,'#9b1646')
+    oval(c,-4,-4,1.75,1.15,ivory)
     c.restore()
   }
 }
@@ -363,6 +414,7 @@ function head(c,a) {
     path(c,'M-33 -27 Q0 -35 33 -27',null,1.8,ivory)
     oval(c,-34,-26,4.4,4.5,rim,1.3)
   }
+  if (a.showingOff) ribbon(c)
   if (!a.flight) face(c,a)
   else if (!a.back) {
     // Turn the face around the head rather than flipping the whole sprite.
@@ -388,7 +440,7 @@ export function teamPainter() {
   const tiles=new Map()
   return (ctx,x,y,size,opts)=>{
     const warming=opts.warmup && opts.pose==='stand'
-    if ((!warming && opts.pose!=='run') || opts.leader || size>36 || !Number.isFinite(opts.strideTime))
+    if (opts.showingOff || (!warming && opts.pose!=='run') || opts.leader || size>36 || !Number.isFinite(opts.strideTime))
       return drawBear(ctx,x,y,size,opts)
     const uniform=opts.camp==='yi'?32:opts.camp==='bu'?64:0
     const key=uniform+Number(!!opts.white)+2*Number(!!opts.paired)+4*Number(blinking(opts.time,opts.white))+(warming?8:0)+(opts.boosted?16:0)
@@ -443,14 +495,16 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   const skin = model.skin
   const small = clamp((105 - size) / 72)
   const line = 1.56 + small * .88
-  const acting = warm ?? opts.acting
+  const acting = warm ?? (opts.charmed ? {gazeX:4,gazeY:opts.gazeY,tilt:.10+.025*wave}
+    : opts.showingOff ? {tilt:.18*Math.sin(time*5),nod:1.3*wave,mouth:.51}
+    : opts.acting)
   const turn = acting?.gazeX ?? (chase ? 4 : moving ? 2.9 : 0)
   const whistle = Math.cos(time * 3.7) > .03 && (!warm || warm.stretch < .3 && Math.abs(warm.side)<.2)
   const team = campStyle[opts.camp]
   const coat = costume ? hood : snow ? (team?.bright ?? (white ? '#fd818a' : '#71baf2')) : skin
-  const a = {model, team, line, small, turn, whistle, time, phase, step, wave, bounce, acting, warm, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
+  const a = {model, team, line, small, turn, whistle, time, charmed:opts.charmed, showingOff:opts.showingOff, phase, step, wave, bounce, acting, warm, kick: hop ? .68*hop.arc : step * .89, white, skin, coat, hop,
     costume, paired: paired && moving, leader: leader && !nap && !fall,
-    rain, snow, behind: moving && !paired && !rain && !leader,
+    rain, snow, behind: moving && !opts.showingOff && !paired && !rain && !leader,
     coach, photo, chase, stand, dance, fall, nap, flight, yaw, back:flight && Math.cos(yaw)<0}
   const c = ctx
   c.save()
@@ -472,6 +526,7 @@ export function drawBear(ctx, x, y, size, opts = {}) {
   if (flight) c.scale(1-.18*Math.sin(yaw)**2,1)
   body(c, a)
   head(c, a)
+  if(a.showingOff || a.charmed) charmPaws(c,a)
   if (warm) {
     warmArm(c,a,1)
     warmArm(c,a,-1)

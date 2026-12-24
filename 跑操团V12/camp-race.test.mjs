@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {LobbyGame} from './lobby.mjs';
-import {LIMIT,LAP,PHOTO,ROUND,WARMUP,CAMP_GOAL,CAMP_SECONDS,LAP_METERS,RACE_METERS,RACE_LAPS,CAMP_EXTRA_METERS,raceRemaining} from './gameplay/game.mjs';
+import {teamRules,LIMIT,LAP,PHOTO,ROUND,WARMUP,CAMP_GOAL,CAMP_SECONDS,LAP_METERS,RACE_METERS,RACE_LAPS,CAMP_EXTRA_METERS,raceRemaining} from './gameplay/game.mjs';
 import {createStage} from './stage-feed.mjs';
 import {createInteractions} from './events.mjs';
 import {createDirector} from './director.mjs';
@@ -242,7 +242,7 @@ test('应援选初始队，之后只投票不会松手换道。牵手和啤酒�
   assert.equal(g.album.players[0].camp,'bu');
 });
 
-test('换道保留领队、载具和无冲突的公主抱，任一方离队改由同色搭档接续',()=>{
+test('换道保留领队和载具，美熊计只按发动时的对手跑道结算',()=>{
   for(const switcher of ['a','b']){
     const g=round();
     for(const uid of ['a','b','c']){
@@ -251,17 +251,14 @@ test('换道保留领队、载具和无冲突的公主抱，任一方离队改�
     }
     g.tick(WARMUP);
     gift(g,'a','爱你呦');
-    const hug=g.effects.find(e=>e.kind==='hug');
-    const until=hug.until;
-    g.camps.pick(switcher,'yi');
-    assert.equal(hug.partner,g.ids.get('b').id);
-    g.tick(2);
+    assert.equal(g.course.bu.magic,teamRules.magic.seconds);
+    assert.equal(g.course.yi.magic,0);
+    g.tick(teamRules.magic.windup+.5);
     g.camps.pick(switcher,'bu');
-    assert.equal(hug.partner,g.ids.get('b').id);
     gift(g,switcher,'大啤酒');
-    assert.ok(g.effects.includes(hug));
-    assert.equal(hug.partner,-1000-hug.id);
-    assert.equal(hug.until,until);
+    assert.equal(g.course.bu.magic,teamRules.magic.seconds-.5);
+    assert.equal(g.course.yi.magic,0);
+    assert.equal(g.ids.get(switcher).camp,'bu');
     assert.equal(g.players.length,3);
     gift(g,'c','加油鸭');
     g.camps.pick('c','yi');
@@ -294,7 +291,7 @@ test('香蕉和水枪都只选择对方队员，换道后不再被误伤，受�
     gift(g,'1','大啤酒');
     g.tick(WARMUP);g.tick(6);
     assert.equal(g.camps.snapshot().lead,'yi');
-    assert.equal(g.camps.snapshot().gap,name==='玫瑰'?6:20);
+    assert.equal(g.camps.snapshot().gap,20);
     assert.equal(g.ids.get('2').stats.falls,0);
   }
 });
@@ -382,4 +379,54 @@ test('试玩支持带表情的加油，入场后改投只记票不换道，拒�
   assert.deepEqual(votes(io.game),[0,0]);
   assert.equal(io.game.players.length,0);
   director.close();
+});
+
+test('成串玫瑰只按获准的三次投掷落地，每次重新找人，快进和逐帧一致',()=>{
+  for(const dt of [14,.05]){
+    const g=round();
+    gift(g,'1');gift(g,'2');
+    g.tick(WARMUP);
+    g.dispatch({type:'gift',uid:'1',name:'测试1',gift:'玫瑰',count:12});
+    gift(g,'1','玫瑰');
+    const effects=kind=>g.effects.filter(e=>e.kind===kind);
+    assert.deepEqual(effects('peel').map(e=>e.at-g.now),[0,5,10]);
+    assert.equal(effects('trip').length,1);
+    g.tick(2.5);
+    assert.equal(g.ids.get('2').stats.falls,1);
+    assert.equal(effects('trip').length,0);
+    gift(g,'2','大啤酒');
+    g.camps.pick('3','bu');gift(g,'3');
+    for(let i=0;i<Math.round(14/dt);i++)g.tick(dt);
+    assert.equal(g.ids.get('2').stats.falls,1);
+    assert.equal(g.ids.get('3').stats.falls,2);
+    assert.equal(g.camps.snapshot().gap,60);
+    assert.deepEqual(g.effects,[]);
+  }
+});
+
+test('香蕉命中时，水枪、皇帝降临和特写等到重新开跑才消耗时长',()=>{
+  const g=round();
+  gift(g,'1','抖音');gift(g,'2','墨镜');gift(g,'1','玫瑰');
+  g.tick(WARMUP);
+  g.tick(1);
+  const remaining=kind=>g.effects.find(e=>e.kind===kind).until-g.now;
+  const check=()=>{
+    assert.ok(Math.abs(g.course.bu.water-remaining('water'))<1e-8);
+    const spray=g.effects.find(e=>e.kind==='water');
+    assert.ok(Math.abs(spray.until-spray.at-5)<1e-8);
+    assert.ok(Math.abs(g.course.bu.ride-remaining('emperor'))<1e-8);
+    assert.ok(Math.abs(g.course.bu.ride-(g.entrances[0].until-g.now))<1e-8);
+  };
+  check();
+  const {meters}=g.course.bu;
+  g.tick(1);check();
+  assert.equal(g.course.bu.meters,meters);
+  g.tick(4);check();
+  g.tick(.9);
+  assert.equal(g.course.bu.water,0);
+  assert.ok(!g.effects.some(e=>e.kind==='water'));
+  g.tick(55);
+  assert.equal(g.course.bu.ride,0);
+  assert.deepEqual(g.entrances,[]);
+  assert.deepEqual(g.effects,[]);
 });

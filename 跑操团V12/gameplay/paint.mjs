@@ -1,3 +1,4 @@
+import {isCharmed,isShowingOff} from './race-course.mjs';
 import {clockInBeijing} from './beijing-clock.mjs';
 export {clockInBeijing};
 import {createTrackHud,icon} from './track-hud.mjs';
@@ -9,14 +10,14 @@ import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
 import {playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
-import {arrangeEffects,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
+import {arrangeEffects,drawCharm,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {teamPainter} from './bears.mjs';
 import {drawAlbum} from './race-album.mjs';
 import {drawRaceLanes,drawNitro,drawPeels,drawPowerTrails} from './race-effects.mjs';
 import {drawGiftArrival} from './gift-arrival.mjs';
 import {sprintRibbon,teamDisc,captainBadge,drawCaptainCheer} from './camp-effects.mjs';
 import {campStyle,drawBadges} from './nametags.mjs';
-import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules} from './game.mjs';
+import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules,holdLaneEffects} from './game.mjs';
 import {trackScale,trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const rand=seeded(8283);
@@ -206,7 +207,7 @@ const tailRows=1/trackScale;
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
-  const props=s.effects.filter(e=>e.at<=t && e.until>t && ['emperor','tycoon','hug','water'].includes(e.kind));
+  const props=s.effects.filter(e=>e.at<=t && e.until>t && ['emperor','tycoon','water'].includes(e.kind));
   const entering=props.some(e=>slots.get(e.id)?.prop!==e.kind);
   if(entering) for(const e of props)slots.delete(e.id);
   const leader=s.leader;
@@ -250,18 +251,31 @@ export function cast(s,front,t,slots,order) {
       size=mix(size,3*(dressed ? 34 : 38),u);
       // Keep the runner on its lane. The group camera fits the enlarged pose.
     }
-    const fall=p.companion?s.effects.find(e=>e.kind==='trip'&&e.id===p.id&&t>=e.at)?.until:p.fall;
-    if (fall>t) {
-      pose='slip';progress=clamp(1-(fall-t)/1.65);
-    } else if (t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
-        !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon','hug'].includes(e.kind))) {
+    // The lane clock also covers untargeted teammates. Read the projected
+    // trip, not just p.fall from the last server snapshot, at touchdown.
+    const lane=s.camps?.[p.camp];
+    const stop=lane?.banana;
+    const charmed=isCharmed(lane);
+    const target=s.camps?.[p.camp==='yi'?'bu':'yi'];
+    const showingOff=isShowingOff(target,p.id) && !charmed && !(stop>0);
+    if (stop>0) {
+      const tripped=!prop && !isLeader && !p.mate && !(p.giant>t) &&
+        s.effects.some(e=>e.kind==='trip' && e.id===p.id && e.targetCamp===p.camp &&
+          e.at<=t+1e-9 && e.until>t);
+      pose=tripped?'slip':'stand';
+      progress=clamp(1-stop/teamRules.rose.seconds);
+    } else if(charmed){
+      pose='stand';
+    } else if (!showingOff && t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
+        !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon'].includes(e.kind))) {
       const a=ease(t-p.joined);
       // Join from the same moving lane, even on the far side of the field.
       const entry=track(front-.026*(1-a),slot.row,slot.lane,s.trackShape);
       x=entry.x;y=entry.y-Math.sin(a*Math.PI)*54;
       size=mix(64,size,a);
     }
-    const runner={p,x,y,size,dir,pose,progress,high,isLeader};
+    const runner={p,x,y,size,dir,pose,progress,high,isLeader,charmed,showingOff};
+    if(stop>0)runner.stoppedAt=t-(teamRules.rose.seconds-stop);
     if(racing && pose==='run' && !isLeader){
       const side=s.camps[p.camp],dt=Math.max(0,t-s.now);
       const boost=side?.boost-dt,ride=side?.ride-dt,nitro=side?.nitro-dt;
@@ -277,14 +291,17 @@ export function cast(s,front,t,slots,order) {
         runner.boostAngle=Math.atan2(position.y-prev.y,position.x-prev.x);
       }
     }
-    if(arriving && !isLeader && !p.mate && pose==='run' && !(p.giant>t) &&
-       !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon','hug'].includes(e.kind)))
+    if(arriving && !showingOff && !isLeader && !p.mate && pose==='run' && !(p.giant>t) &&
+       !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon'].includes(e.kind)))
       heartArrival(runner,age,front,slot,s.trackShape,busy);
     result.push(runner);
   }
   for(const {slot,index} of tails.values()){
     result[index].trail=track(front,slot.row+tailRows,slot.lane,s.trackShape);
   }
+  // An empty lane can still be hit. Keep linked captains holding hands.
+  for(const a of result)if(a.stoppedAt!=null && a.p.pacer && !a.p.mate &&
+     !result.some(b=>b.p.camp===a.p.camp && b.pose==='slip'))a.pose='slip';
   return result;
 }
 
@@ -298,14 +315,34 @@ export function raceFrame(s,t){
   const lapSeconds=s.lapSeconds??(s.hosted?30:undefined);
   const camps=standings(advanceCourse(s.camps,dt,lapSeconds));
   const distance=Math.max(camps.yi.meters,camps.bu.meters)/LAP_METERS;
-  return {...s,now:s.now+dt,elapsed:s.elapsed+dt,remaining:left-dt,camps,distance,
+  const frame={...s,now:s.now+dt,elapsed:s.elapsed+dt,remaining:left-dt,camps,distance,
     front:s.front+(distance-s.distance)};
+  // Keep an almost-expired ride from blinking off between server ticks.
+  // Only paused lane effects borrow time. Never mutate the source snapshot.
+  for(const camp of ['yi','bu']){
+    const held=camps[camp].stopped-s.camps[camp].stopped;
+    if(held>0)holdLaneEffects(frame,camp,held,true);
+  }
+  return frame;
 }
 
 export function teamScene(s,t,front,slots) {
   const order=runningOrder(s,front);
   const group=cast(s,front,t,slots,order);
   const jets=arrangeEffects(group,s,t,front);
+  // Look towards the performer, including the captains and the system pacers.
+  for(const key of ['yi','bu']){
+    const side=s.camps?.[key];
+    if(!isCharmed(side))continue;
+    const star=group.find(a=>a.p.id===side.magicBy && a.p.camp!==key);
+    for(const a of group)if(a.charmed && a.p.camp===key){
+      if(star){
+        if(Math.abs(star.x-a.x)>1)a.dir=Math.sign(star.x-a.x);
+        a.gazeY=clamp((star.y-a.y)/42,-2,2);
+      }
+      a.freezeTime=t-(teamRules.magic.seconds-side.magic);
+    }
+  }
   if (slots.size>group.length) {
     const live=new Set(group.map(a=>a.p.id));
     for (const id of slots.keys()) if(!live.has(id)) slots.delete(id);
@@ -317,6 +354,7 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   const view=visibleTeamArea(camera);
   const warmup=atStart(s)&&ready(s);
   if(!atStart(s))drawPowerTrails(c,s,group,front,t);
+  if(!atStart(s))drawCharm(c,s,group,t);
   for(const a of group)if(a.boostAngle!=null)sprintRibbon(c,a,t,front,s.trackShape);
   const drink=ready(s)&&(atStart(s)?s.lobby.drinkUntil:s.coachDrinkUntil)>t;
   const cue=activityCue(s);
@@ -330,13 +368,9 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   for (const a of group) {
     const {p,x,y,size,dir,pose,progress,high,isLeader}=a;
     if(a.feature){
-      drawFeature(c,a,t);
-      if(drink&&a.partner&&s.effects.some(e=>e.id===p.id&&e.partner===-2&&e.at<=t&&t<e.until))
-        waterCup(c,x+dir*24,y-9,t,1);
-      if(a.feature==='hug'&&cue?.target<0&&s.effects.some(e=>e.id===p.id&&e.kind==='hug'&&
-          e.partner===cue.target&&e.at<=t&&t<e.until))anchor={x:x+dir*12,y:y-25,dir};
+      drawFeature(c,a,a.stoppedAt??a.freezeTime??t);
       obstacles.push({x,y,w:a.half*2,h:a.h*2,weight:6});
-      tags.push({id:p.id,camp:p.camp,name:a.partner?p.name+' ♥ '+a.partner.name:p.name,
+      tags.push({id:p.id,camp:p.camp,name:p.name,
         x,top:y-a.h-2,bottom:y+a.h+2,high:true,leader:false});
       continue;
     }
@@ -346,12 +380,12 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
     if(a.hop) drawHop(c,a);
     if(a.tilt){c.save();c.translate(x,y);c.rotate(a.tilt);c.translate(-x,-y);}
     if(high) flash(c,x,y,t);
-    paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:a.strideTime??t,boosted:a.strideTime!=null,camp:p.camp,white:p.white,dir,pose,progress,hop:a.hop,leader:isLeader,
+    paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:a.strideTime??t,
+      charmed:a.charmed,showingOff:a.showingOff,gazeY:a.gazeY,boosted:a.strideTime!=null,camp:p.camp,white:p.white,dir,pose,progress,hop:a.hop,leader:isLeader,
       paired:!!p.mate,weather:s.weather,warmup});
     if(a.arrival!=null)drawWelcome(c,a);
     if(a.tilt)c.restore();
-    if((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t))waterCup(c,clampTrackX(x+dir*.32*size,13),y+size*.22,t,Math.min(1.45,size/36));
-    if(pose==='slip') icon(c,'banana',x-16*dir,y+13,18);
+    if(!a.charmed && ((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t)))waterCup(c,clampTrackX(x+dir*.32*size,13),y+size*.22,t,Math.min(1.45,size/36));
     if (x<=trackBounds.left || x>=trackBounds.right) continue;
     const top=y-size*(s.weather!=='sun' ? .67 : .55);
     obstacles.push({x,y,w:size*.82,h:size*.90});

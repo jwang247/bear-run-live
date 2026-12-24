@@ -80,9 +80,9 @@ const moments={
   found:talk(yi('教练，刚才的图标被找出来啦！'),coach('这眼力，比布布找零食还快。'),bu('下回我要跟着学。')),
   cheerYi:talk(coach('一二，刚才那声加油听见啦？'),yi('我把它装进口袋了。'),coach('好，等拐弯的时候再拿出来用。')),
   cheerBu:talk(coach('布布，刚才那声加油是给你的。'),bu('怪不得脚底下轻飘飘的。'),yi('耳朵也飘起来了。')),
-  emperor:talk(bu('教练，坐着轿子算跑步吗？'),coach('龙轿一来，整队都能加速。'),yi('我来帮忙数！')),
-  tycoon:talk(coach('布布，刚刚连跑车都开上跑道了。'),bu('车轮子也算步数吗？'),coach('车轮不算，全队加速可算数。')),
-  hug:talk(yi('教练，刚刚那个公主抱真稳。'),coach('一个负责跑，一个负责看风景。'),bu('我可以先看风景吗？')),
+  emperor:talk(bu('教练，金龙在给谁开路呀？'),coach('皇帝降临，龙轿带着全队冲呢。'),yi('我得扶好头上的小帽子！')),
+  tycoon:talk(coach('布布，星耀超跑刚开上跑道啦。'),bu('车轮子也算步数吗？'),coach('车轮不算，全队加速可算数。')),
+  magic:talk(yi('教练，刚才谁在跑道上摆造型呀？'),coach('这招叫美熊计，对手看呆就忘了跑。'),bu('还好我记得迈腿！')),
 };
 
 export function presenterTalks(g,kind,event){

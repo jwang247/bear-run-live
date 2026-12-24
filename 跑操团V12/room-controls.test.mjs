@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStage} from './stage-feed.mjs';
 import {JUMP_SECONDS,teamRules} from './gameplay/game.mjs';
+import {BANANA_FLIGHT} from './gameplay/race-course.mjs';
 import {LobbyGame} from './lobby.mjs';
 
-const raceGifts={glasses:'墨镜',tycoon:'闪耀星辰',rose:'玫瑰',water:'抖音',popper:'鲜花'};
+const raceGifts={glasses:'墨镜',tycoon:'闪耀星辰',rose:'玫瑰',water:'抖音',popper:'鲜花',magic:'爱你呦'};
 
 for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和模拟点赞 · '+preview,async()=>{
   const stage=createStage({preview});
@@ -45,7 +46,7 @@ for(const preview of [true,false])test('仅操场模式拒绝旧房间命令和�
   }finally{await stage.stop();}
 });
 
-test('试玩竞速礼物走正常事件链，五人分队且不赠票，续送不换人',async t=>{
+test('试玩竞速礼物走正常事件链，六人分队且不赠票，续送不换人',async t=>{
   const stage=createStage({preview:true});
   t.after(()=>stage.stop());
   await new Promise(done=>stage.server.listen(0,'127.0.0.1',done));
@@ -67,19 +68,26 @@ test('试玩竞速礼物走正常事件链，五人分队且不赠票，续送�
     assert.equal(g.players.find(p=>p.name===name).camp,camp);
     viewers.push(result.trialRunner);
   }
-  assert.equal(new Set(viewers.map(v=>v.name)).size,5);
-  assert.deepEqual(viewers.map(v=>v.camp),['yi','bu','yi','bu','yi']);
-  assert.equal(stage.interactions.summary().interaction.gifts,5);
+  assert.equal(new Set(viewers.map(v=>v.name)).size,6);
+  assert.deepEqual(viewers.map(v=>v.camp),['yi','bu','yi','bu','yi','bu']);
+  assert.equal(stage.interactions.summary().interaction.gifts,6);
   const {yi,bu}=g.camps.snapshot();
   assert.equal(yi.votes+bu.votes,0);
   assert.equal(yi.theme,'emperor');assert.equal(bu.theme,'tycoon');
-  assert.equal(yi.water,teamRules.water.seconds);assert.equal(bu.banana,teamRules.rose.seconds);
+  assert.equal(yi.water,teamRules.water.seconds);assert.equal(bu.banana,0);
+  assert.deepEqual(bu.bananaHits,[BANANA_FLIGHT]);
   assert.equal(yi.nitro,teamRules.popper.seconds);assert.equal(bu.nitro,0);
   g.tick(g.lobby.remaining);g.tick(1);
+  assert.ok(Math.abs(g.course.bu.banana-(teamRules.rose.seconds+BANANA_FLIGHT-1))<1e-8);
   assert.equal((await send('rose',{phase:'lobby'})).reason,'stale');
   assert.deepEqual((await send('popper')).trialRunner,viewers[4]);
-  assert.equal(g.players.length,5);
-  assert.equal(g.course.yi.nitro,2*teamRules.popper.seconds-1);
+  assert.equal(g.players.length,6);
+  const charmed=teamRules.magic.seconds+teamRules.magic.windup-1;
+  assert.equal(g.course.yi.magic,charmed);
+  assert.equal(g.course.yi.nitro,2*teamRules.popper.seconds-teamRules.magic.windup);
+  g.tick(charmed+1);
+  assert.equal(g.course.yi.magic,0);
+  assert.equal(g.course.yi.nitro,2*teamRules.popper.seconds-teamRules.magic.windup-1);
   g.host.gifts=false;
   assert.equal((await send('popper')).ok,false);
   g.host.gifts=true;

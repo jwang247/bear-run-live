@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
+import {RaceCalls} from './race-calls.mjs';
 import {Commentary} from './commentary.mjs';
 import {Dialogue} from './dialogue.mjs';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {LAP,PHOTO,ROUND} from './gameplay/game.mjs';
+import {LAP,PHOTO,ROUND,teamRules} from './gameplay/game.mjs';
 
 // A silent duration stub exercises the same scheduling and progress protocol
 // as the dynamic presenter without opening a model or an audio device.
@@ -81,6 +82,21 @@ test('最后五圈和最后一圈按赛程触发，冲线按定格成绩，合�
   assert.equal(g.round,2);
   assert.equal(n.frame(),null);
   assert.equal(n.audio(String(finish.seq)),null);
+});
+
+test('美熊计命中之前仍并排，等对手看呆拉开距离后才报领先',()=>{
+  const g=new LobbyGame({preview:true}),calls=new RaceCalls();
+  g.tick(WARMUP);g.tick(5);
+  calls.reset(g);
+  assert.ok(g.dispatch({type:'gift',name:'小鱼',gift:'爱你呦'}).ok);
+  g.tick(teamRules.magic.windup);calls.observe(g);
+  assert.equal(calls.pending,null);
+  g.tick(.1);calls.observe(g);
+  g.tick(.66);calls.observe(g);
+  assert.match(calls.take(g).text,/一二队率先/);
+  g.tick(teamRules.magic.seconds);calls.observe(g);
+  assert.equal(g.course.bu.magic,0);
+  assert.equal(calls.pending,null);
 });
 
 test('静音试玩保留主持字幕，正常平局可报，手动合影和关闭闲聊不发结果',async t=>{

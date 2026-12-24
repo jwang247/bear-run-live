@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createInteractions} from './events.mjs';
 import {WARMUP} from './lobby.mjs';
+import {BANANA_FLIGHT,teamRules} from './gameplay/race-course.mjs';
 import {parseRow} from './panel-events.mjs';
 import {createStage} from './stage-feed.mjs';
 import {ROUND,PHOTO,LAP,RACE_LAPS,JUMP_SECONDS,gifts} from './gameplay/game.mjs';
@@ -108,17 +109,16 @@ const effects={
   大啤酒:({p,white})=>assert.equal(p.white,!white),
   棒棒糖:({g,p})=>assert.equal(p.giant-g.now,12),
   玫瑰:({g,find})=>{
-    assert.equal(find('peel').until-g.now,3);
+    assert.ok(Math.abs(find('peel').until-g.now-(BANANA_FLIGHT+teamRules.rose.seconds))<1e-8);
     assert.ok(g.effects.some(e=>e.kind==='trip'&&e.id===g.players[0].id));
     g.tick(.5);
     assert.equal(g.players[0].stats.falls,1);
   },
   鲜花:({g,p})=>assert.equal(p.nitroUntil-g.now,6),
   加油鸭:({g,p})=>assert.equal(g.leader,p.id),
-  爱你呦:({g,find})=>{
-    const hug=find('hug');
-    assert.equal(hug.partner,g.players[0].id);
-    assert.equal(hug.until-g.now,20);
+  爱你呦:({g,p})=>{
+    assert.equal(p.camp,'yi');
+    assert.equal(g.course.yi.magic,0);
   },
   天鹅之梦:({g,p})=>assert.equal(g.yiMate,p.id),
   送你花花:({g,p})=>assert.equal(g.buMate,p.id),

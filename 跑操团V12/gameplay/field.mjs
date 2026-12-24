@@ -237,12 +237,11 @@ export function runningOrder(state,front=state.front??0) {
   const diff=((yi?.meters??0)-(bu?.meters??0))*20/LAP_METERS;
   const {players,leader,now,source,round=1,companionSeed=0,yiMate=0,buMate=0,effects=[],trackShape='oval'}=state;
   const active=effects.filter(e=>e.until>now && e.at<=now);
-  const carried=new Set(active.filter(e=>e.kind==='hug').map(e=>e.partner));
-  const roles=new Map(active.filter(e=>['emperor','tycoon','hug'].includes(e.kind)).map(e=>[e.id,e.kind]));
+  const roles=new Set(active.filter(e=>['emperor','tycoon'].includes(e.kind)).map(e=>e.id));
   const big=players.some(p=>p.id===leader && p.giant>now);
   const duckGap=(gap+.24+(big?.65:0))/trackScale;
   const escorts=source?companionRow(round,players,companionSeed):[];
-  const runners=players.filter(p=>!carried.has(p.id)).map(p=>{
+  const runners=players.map(p=>{
     const camp=p.id===yiMate?'yi':p.id===buMate?'bu':p.camp??(p.white?'yi':'bu');
     return {...p,...runnerAppearance(camp),mate:0};
   });
@@ -259,7 +258,7 @@ export function runningOrder(state,front=state.front??0) {
     };
     const first={...captain,mate:mate?.id??0};
     place(first,gap,centre-(mate?sign*.45:0));
-    if(!carried.has(first.id))captains.push(first);
+    captains.push(first);
     if(mate){
       mate.mate=first.id;
       place(mate,gap,centre+sign*.45);
@@ -284,7 +283,7 @@ export function runningOrder(state,front=state.front??0) {
     const span=head?17.8-duckGap:18.9;
     // Reserve room before and after each large prop. A pair of vehicles
     // needs more space than a vehicle alongside an ordinary runner.
-    const radius=p=>!p || !roles.has(p.id)?24:roles.get(p.id)==='hug'?43:56;
+    const radius=p=>p && roles.has(p.id)?56:24;
     const widths=special.map((p,i)=>(radius(p)+radius(special[i-1]))/unit);
     const trailing=special.length && normal.length?(radius(special.at(-1))+24)/unit:0;
     const reserve=widths.reduce((a,b)=>a+b,trailing);

@@ -1,6 +1,6 @@
 import {giftRule,receivedGift,positions} from './gifts.mjs';
 
-import {ROUND,RACE_LAPS,LAP_METERS,LAP,advanceCourse,raceRemaining,startCourse,teamGift,teamRules} from './race-course.mjs';
+import {ROUND,RACE_LAPS,LAP_METERS,LAP,BANANA_FLIGHT,advanceCourse,raceRemaining,startCourse,teamGift,teamRules,isCharmed,isShowingOff} from './race-course.mjs';
 export {ROUND,RACE_LAPS,LAP_METERS,LAP,advanceCourse,raceRemaining,teamRules};
 export {RACE_METERS,standings,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './race-course.mjs';
 export const WARMUP=30, PHOTO=8, LIMIT=51;
@@ -8,11 +8,10 @@ export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const PACER_ROW = 1.46;
 export const campLane=camp=>camp==='yi' ? .25 : 1.75;
 export const runnerAppearance=camp=>({camp,white:camp==='yi'});
-const effectPartner=id=>-1000-id;
 export const RUN_RATE = .949; // Recording speed relative to the full music track.
 export const STEP_SECONDS = 187.10755 / (536 * RUN_RATE); // 536 drum beats in a repeat.
 export {gifts,canonicalGift} from './gifts.mjs';
-export const effectSeconds=Object.freeze({water:teamRules.water.seconds,emperor:teamRules.emperor.seconds,tycoon:teamRules.tycoon.seconds,hug:20});
+export const effectSeconds=Object.freeze({water:teamRules.water.seconds,emperor:teamRules.emperor.seconds,tycoon:teamRules.tycoon.seconds});
 const specials = new Set(Object.keys(effectSeconds));
 const GIANT_SECONDS=12;
 const MAX_SINGLE_SECONDS=Math.max(...Object.values(effectSeconds),GIANT_SECONDS);
@@ -83,6 +82,30 @@ function arrange(players, leader) {
   }
 }
 
+// Slips and charm both pause forward boosts and spray timers.
+// Projected frames share arrays with the last snapshot, so copy on write.
+export function holdLaneEffects(state,camp,seconds,project=false){
+  if(!(seconds>0))return;
+  const entry=state.entrances?.[0];
+  if(entry?.camp===camp)state.entrances=[{...entry,until:entry.until+seconds}];
+  const onLane=p=>p.camp===camp && p.nitroUntil>0 && p.nitroUntil>state.now-seconds;
+  const affected=e=>(e.kind==='water' && e.targetCamp===camp) ||
+    ((e.kind==='emperor'||e.kind==='tycoon') && state.players.some(p=>p.id===e.id && p.camp===camp));
+  const hold=e=>{
+    // Preserve sweep timing as well as its deadline while the target is down.
+    if(e.kind==='water')e.at+=seconds;
+    e.until+=seconds;
+    return e;
+  };
+  if(project){
+    state.players=state.players.map(p=>onLane(p)?{...p,nitroUntil:p.nitroUntil+seconds}:p);
+    state.effects=state.effects.map(e=>affected(e)?hold({...e}):e);
+  }else{
+    for(const p of state.players)if(onLane(p))p.nitroUntil+=seconds;
+    for(const e of state.effects)if(affected(e))hold(e);
+  }
+}
+
 export class Game {
   constructor({runningOrder}={}) {
     this.runningOrder=runningOrder;
@@ -113,13 +136,8 @@ export class Game {
   // second gift extending an existing action and the three-duration cap.
   actionSeconds(uid,gift,count=1){
     const kind=giftRule(gift)?.icon,p=this.ids.get(uid);
-    // Race powers apply immediately and are cut off at the line. Only
-    // purely personal timed poses must fit in full before the photo.
-    if(teamRules[kind])return 0;
-    if(kind==='candy')return extendedTime((p?.giant??0)-this.now,GIANT_SECONDS,count);
-    if(!specials.has(kind))return 0;
-    const old=p&&this.effects.find(e=>e.id===p.id&&e.kind===kind);
-    return extendedTime((old?.until??0)-this.now,effectSeconds[kind],count);
+    // Only a personal size change must fit in full before the photo.
+    return kind==='candy'?extendedTime((p?.giant??0)-this.now,GIANT_SECONDS,count):0;
   }
   queueForNext(uid,gift,count=1) {
     if(this.photo)return true;
@@ -183,17 +201,12 @@ export class Game {
     // A lane power stays on its original side. A runner switching sides
     // leaves the old attack choreography without taking it along.
     this.effects=this.effects.filter(e=>{
-      if(e.id===p.id && ['water','peel','trip'].includes(e.kind))return false;
+      if(e.id===p.id && ['water','trip'].includes(e.kind))return false;
       if(e.targets?.includes(p.id))e.targets=e.targets.filter(id=>id!==p.id);
       return true;
     });
     if(this.yiMate===p.id && camp!=='yi')this.yiMate=0;
     if(this.buMate===p.id && camp!=='bu')this.buMate=0;
-    for(const e of this.effects){
-      // Return a real passenger to their lane. A matching effect-only
-      // partner can finish the sender's remaining time without taking a seat.
-      if(e.kind==='hug' && (e.id===p.id || e.partner===p.id))e.partner=effectPartner(e.id);
-    }
     arrange(this.players,this.leader);
   }
 
@@ -258,10 +271,12 @@ export class Game {
     if(this.jump && this.jump.until>this.now) return {ok:true,ignored:'jump_busy'};
     if(this.photo || this.paused) return {ok:true,ignored:'jump_unavailable'};
     const order=this.runningOrder?.({...this.snapshot(),source:{connected:true}});
-    const runners=order?.team ?? [...this.players,{id:-1,mate:this.yiMate},{id:-2,mate:this.buMate}];
+    const runners=order?.team ?? [...this.players,{id:-1,camp:'yi',mate:this.yiMate},{id:-2,camp:'bu',mate:this.buMate}];
     // arrangeEffects skips both ends of a handhold and any active effect owner,
     // including the banana thrower. Exclude them before counting the jump.
-    const pool=runners.filter(p=>!p.mate && this.idle(p) && (p.id<0 || this.now-p.joined>=1) &&
+    const available=p=>this.lobby || (!isCharmed(this.course[p.camp]) &&
+      !isShowingOff(this.course.yi,p.id) && !isShowingOff(this.course.bu,p.id));
+    const pool=runners.filter(p=>available(p) && !p.mate && this.idle(p) && (p.id<0 || this.now-p.joined>=1) &&
       !this.effects.some(e=>e.id===p.id && e.at<=this.now && this.now<e.until));
     if(!pool.length) return {ok:true,ignored:'jump_unavailable'};
     const picked=pool[Math.floor(Math.random()*pool.length)];
@@ -272,7 +287,7 @@ export class Game {
 
   special(id) {
     return this.leader===id || this.yiMate===id || this.buMate===id ||
-      this.effects.some(e=>specials.has(e.kind) && (e.id===id || e.partner===id || e.targets?.includes(id)));
+      this.effects.some(e=>specials.has(e.kind) && (e.id===id || e.targets?.includes(id)));
   }
 
   idle(p) {
@@ -280,14 +295,13 @@ export class Game {
       && !this.effects.some(e=>e.id===p.id && e.kind==='trip');
   }
 
-  // Release a carried runner before changing the sender's pose.
   // A target stepping out of a water spray must not cancel other targets.
   exitAction(p) {
     for (const key of positions) if (this[key]===p.id) this[key]=0;
     if (!this.leader) this.leadUntil=0;
     p.giant=p.nitroUntil=p.fall=0;
     this.effects=this.effects.filter(e=>{
-      if (e.partner===p.id || (e.id===p.id && (specials.has(e.kind) || e.kind==='trip'))) return false;
+      if (e.id===p.id && (specials.has(e.kind) || e.kind==='trip')) return false;
       if (e.targets?.includes(p.id)) e.targets=e.targets.filter(id=>id!==p.id);
       return true;
     });
@@ -303,12 +317,6 @@ export class Game {
       .sort((a,b)=>Number(!!a.companion)-Number(!!b.companion)||gap(a)-gap(b));
   }
 
-  hugPartner(p) {
-    const participants=this.players.filter(q=>q.id!==p.id && q.camp===p.camp && this.idle(q));
-    if (participants.length) return participants[Math.floor(Math.random()*participants.length)].id;
-    return effectPartner(p.id); // Both captains stay on the track.
-  }
-
   gift(p,rule,n,isNew) {
     const t=this.now;
     const extend=(end,duration)=>t+extendedTime(end-t,duration,n);
@@ -316,7 +324,7 @@ export class Game {
     // Race time is frozen during warm-up. A negative offset from the
     // whistle lets a late arrival finish its leap without restarting it.
     if(isNew && this.lobby && kind==='heart')p.warmHeartAt=t-this.lobby.remaining;
-    teamGift(this.course,p.camp,kind,n);
+    const throws=teamGift(this.course,p.camp,kind,n,p.id);
     // Mirror the lane's post-stack timer. Only the latest speedup has a
     // close-up, even if the previous gift lasts longer on the track.
     if(teamRules[kind]?.rate>0){
@@ -328,12 +336,9 @@ export class Game {
     if(position==='yiMate' || position==='buMate')
       this.setRunnerCamp(p,position==='yiMate'?'yi':'bu');
     const old=this.effects.find(e=>e.id===p.id && e.kind===kind);
-    const partner=kind==='hug' ? (old?.partner ?? this.hugPartner(p)) : undefined;
     if (position || specials.has(kind) || (kind==='popper' && !(p.nitroUntil>t)) || (kind==='candy' && this.special(p.id))) {
       this.exitAction(p);
       if (position) {
-        const mascot=kind==='swan' ? -1 : kind==='flowers' ? -2 : 0;
-        if (mascot) this.effects=this.effects.filter(e=>e.partner!==mascot);
         this[position]=p.id;
         if (position==='leader') {
           this.leadUntil=t+this.remaining+PHOTO;
@@ -350,7 +355,6 @@ export class Game {
           // A runner changing actions mid-sweep must not retime other impacts.
           effect.sweep=effect.targets.slice();
         }
-        if (kind==='hug') effect.partner=partner;
         this.effects.push(effect);
       }
     }
@@ -359,24 +363,39 @@ export class Game {
         if(n%2)this.setRunnerCamp(p,p.camp==='yi'?'bu':'yi');
         break;
       case 'candy': p.giant=extend(p.giant,GIANT_SECONDS); break;
-      case 'rose': this.banana(p, n); break;
+      case 'rose': this.banana(p,throws); break;
       case 'popper': p.nitroUntil=extend(p.nitroUntil,teamRules.popper.seconds);break;
       default: break;
+    }
+    if(kind==='rose' && throws.length<n){
+      const detail=throws.length?'新增'+throws.length+'次扔香蕉皮':'香蕉皮已满，未追加';
+      return {...this.note(p.name+' · '+detail,kind),roseThrows:throws.length};
     }
     const action=!isNew && kind==='join'?'跑操打卡':kind==='heart' && !isNew?'爱心打卡':rule.action;
     return this.note(p.name+' · '+action+(n>1?' ×'+n:''),rule.icon);
   }
 
-  banana(p,n) {
-    const targets=this.opponents(p).slice(0,5);
+  banana(p,throws) {
     const targetCamp=p.camp==='yi'?'bu':'yi';
-    const old=this.effects.find(e=>e.kind==='peel' && e.id===p.id);
-    const until=this.now+extendedTime((old?.until??0)-this.now,teamRules.rose.seconds,n);
-    this.effects=this.effects.filter(e=>e!==old);
-    this.effects.push({kind:'peel',id:p.id,at:this.now,until,targetCamp,target:targets[0]?.id});
-    for(const [i,q] of targets.entries()){
-      const at=this.now+.44+i*.2;
-      this.effects.push({kind:'trip',id:q.id,at,until:at+1.65,targetCamp});
+    for(const delay of throws){
+      const at=this.now+delay;
+      const peel={kind:'peel',id:p.id,at,until:at+BANANA_FLIGHT+teamRules.rose.seconds,targetCamp};
+      this.effects.push(peel);
+      if(!delay)this.launchPeel(peel);
+    }
+  }
+
+  // Pick runners only on release. A queued throw neither reserves a runner
+  // nor follows the sender across lanes after a beer.
+  launchPeel(peel){
+    const {id,targetCamp,until}=peel;
+    const camp=targetCamp==='yi'?'bu':'yi';
+    const sender=this.players.find(p=>p.id===id && p.camp===camp)??{id:camp==='yi'?-1:-2,camp,row:0};
+    const targets=this.opponents(sender).slice(0,5);
+    peel.launched=true;
+    peel.target=targets[0]?.id;
+    for(const q of targets){
+      this.effects.push({kind:'trip',id:q.id,at:peel.at+BANANA_FLIGHT,until,targetCamp});
     }
   }
 
@@ -442,7 +461,10 @@ export class Game {
     let left=Math.min(seconds,this.photo?this.photoUntil-this.now:this.remaining+PHOTO);
     while (left>1e-8) {
       const photographing=this.photo;
-      const dt=Math.min(left,photographing?this.photoUntil-this.now:this.remaining);
+      let dt=Math.min(left,photographing?this.photoUntil-this.now:this.remaining);
+      if(!photographing)for(const e of this.effects){
+        if(e.kind==='peel' && !e.launched && e.at>this.now)dt=Math.min(dt,e.at-this.now);
+      }
       left-=dt;
       this.now+=dt;
       if (this.jump && this.jump.until<=this.now) this.jump=null;
@@ -451,7 +473,10 @@ export class Game {
         continue;
       }
       this.elapsed+=dt;
-      this.course=advanceCourse(this.course,dt);
+      const previous=this.course;
+      this.course=advanceCourse(previous,dt);
+      holdLaneEffects(this,'yi',this.course.yi.stopped-previous.yi.stopped);
+      holdLaneEffects(this,'bu',this.course.bu.stopped-previous.bu.stopped);
       this.distance=Math.max(this.course.yi.meters,this.course.bu.meters)/LAP_METERS;
       if(this.leader)this.leadUntil=this.now+this.remaining+PHOTO;
       for (const e of this.effects) if (e.kind==='trip' && !e.hit && this.now>=e.at) {
@@ -460,9 +485,10 @@ export class Game {
         if (p) {p.stats.falls++; p.fall=e.until;}
       }
       this.effects=this.effects.filter(e=>e.until>this.now);
+      for(const e of this.effects)if(e.kind==='peel' && !e.launched && e.at<=this.now+1e-9)this.launchPeel(e);
       if(this.entrances[0]?.until<=this.now)this.entrances=[];
       for (const p of this.players) {
-        p.stats.laps=Math.floor(this.course[p.camp].meters/LAP_METERS-p.since+1e-8);
+        p.stats.laps=Math.max(0,Math.floor(this.course[p.camp].meters/LAP_METERS-p.since+1e-8));
       }
       this.updateSky();
       if (this.distance>=RACE_LAPS) this.event('photo');

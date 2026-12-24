@@ -1,4 +1,5 @@
 import {clamp,oval,box,text,track,TAU} from './field.mjs';
+import {isCharmed,teamRules} from './race-course.mjs';
 import {campLane,RACE_LAPS} from './game.mjs';
 import {campStyle} from './nametags.mjs';
 
@@ -120,7 +121,7 @@ const cheers={
 };
 function cheerText(s,key,turn){
   const {lead}=s.camps,team=s.camps[key];
-  const mood=s.distance>=RACE_LAPS-1?'finish':team.water||team.banana?'slow':
+  const mood=s.distance>=RACE_LAPS-1?'finish':team.water?'slow':
     team.boost||team.ride||team.nitro?'boost':!lead?'even':lead===key?'ahead':'behind';
   const pool=cheers[mood];
   return pool[(Math.floor(turn/2)+(key==='bu'?3:0)+(s.round??1)-1)%pool.length];
@@ -156,16 +157,20 @@ function bubbleSpot({a,badge},view,zoom,{placed,obstacles,scale},width,preferred
 // it early on a crowded bend rather than darting repeatedly between names.
 const activeCheers=new WeakMap();
 export function drawCaptainCheer(c,s,captains,view,zoom,labels){
-  if(!s.camps?.yi||!s.camps.bu||s.camps.finished||!(s.elapsed>=1.2))return;
-  const turn=Math.floor((s.elapsed-1.2)/7.6),age=s.elapsed-1.2-turn*7.6;
-  if(age>=3)return;
-  const key=(turn+(s.round??1))%2?'yi':'bu';
+  if(!s.camps?.yi||!s.camps.bu||s.camps.finished)return;
+  const {yi,bu}=s.camps;
+  const caught=isCharmed(yi)&&(!isCharmed(bu)||yi.magicOrder>bu.magicOrder)?'yi':isCharmed(bu)?'bu':null;
+  const turn=Math.floor((s.elapsed-1.2)/7.6);
+  const key=caught??((turn+(s.round??1))%2?'yi':'bu');
+  const lane=s.camps[key];
+  const age=caught?teamRules.magic.seconds-lane.magic:s.elapsed-1.2-turn*7.6;
+  if(!caught && (s.elapsed<1.2 || age>=3 || lane.banana>0))return;
   const captain=captains.find(({a})=>a.p.camp===key);
   if(!captain)return;
   let call=activeCheers.get(c);
-  if(!call||call.round!==s.round||call.turn!==turn){
-    const line=cheerText(s,key,turn),font=zoom<.68?14:16;
-    call={turn,round:s.round,line,font,width:line.length*font+18};
+  if(!call||call.round!==s.round||call.turn!==turn||call.caught!==caught){
+    const line=caught?'看呆啦！':cheerText(s,key,turn),font=zoom<.68?14:16;
+    call={turn,caught,round:s.round,line,font,width:line.length*font+18};
     activeCheers.set(c,call);
   }
   if(call.done)return;
@@ -173,7 +178,7 @@ export function drawCaptainCheer(c,s,captains,view,zoom,labels){
   if(!spot && call.slot!=null && age<1.2)spot=bubbleSpot(captain,view,zoom,labels,call.width);
   if(!spot && call.slot==null){
     // A short chant can still fit in the gap between two parallel lanes.
-    call.line=['加油！','冲呀！','跟上！','快跑！'][turn%4];
+    call.line=caught?'哇！':['加油！','冲呀！','跟上！','快跑！'][turn%4];
     call.font=13;
     call.width=51;
     spot=bubbleSpot(captain,view,zoom,labels,call.width);
@@ -186,7 +191,7 @@ export function drawCaptainCheer(c,s,captains,view,zoom,labels){
   const {line,font,width}=call,anchor=captain.badge;
   const {cx,cy,side,tx,ty}=spot,team=campStyle[key],paper='#fffef6';
   c.save();c.translate(anchor.x,anchor.y);c.scale(1/zoom,1/zoom);
-  c.globalAlpha=clamp(Math.min(age/.16,(3-age)/.25));
+  c.globalAlpha=clamp(Math.min(age/.16,(caught?lane.magic:3-age)/.25));
   box(c,cx-width/2,cy-14,width,28,13,paper,team.rim,2,2);
   c.save();c.translate(tx,ty);
   c.rotate(side*Math.PI/2);

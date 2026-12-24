@@ -113,14 +113,16 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
 function fixedList(panel){
   assert.doesNotMatch(panel.text,/跑操口令|队员定位|给熊喝水|查看进度|一起跳跃|同意@|邀请 /);
   const rows=panel.labels.filter(l=>l.y>giftPanel.y+25 && l.y<giftPanel.y+giftPanel.height);
+  assert.ok(rows.every(row=>!row.label.includes('秒')));
   const powers={
-    '墨镜':['龙轿','本队加速60秒'],'闪耀星辰':['跑车','本队加速60秒'],
-    '鲜花':['氮气','本队加速6秒'],'抖音':['水枪','对方减速5秒'],'玫瑰':['香蕉皮','对方减速3秒'],
+    '爱你呦':['对手看呆','美熊计'],'墨镜':['龙袍登基','皇帝降临'],'闪耀星辰':['超级加速','星耀超跑'],
+    '鲜花':['本队加速','氮气爆发'],'抖音':['对手减速','水枪扫射'],'玫瑰':['对手滑倒','扔香蕉皮'],
   };
   for(const {gift,action} of gifts){
     const labels=rows.filter(({label})=>label===gift);
     assert.equal(labels.length,1,gift);
     const {x,y,w}=labels[0],power=powers[gift];
+    if(gift==='闪耀星辰')assert.ok(w>=32,'闪耀星辰应与超级加速均分文字空间');
     if(power)assert.ok(rows.some(l=>l.label===power[0] && Math.abs(l.y-y)<1 &&
       l.x>x+w && l.x+l.w<=x+73),gift);
     assert.ok(rows.some(l=>l.x===x && l.y>y && l.y<y+19 &&
@@ -136,7 +138,7 @@ test('右下角十二种礼物的名称和玩法全程固定，候跑、礼物�
   s.host.gifts=true;
   assert.ok(giftsActive(s));
   const positions=fixedList(board(s));
-  assert.equal(positions.length,29);
+  assert.equal(positions.length,30);
   assert.ok(positions.every(l=>l.x>=282 && l.x+l.w<=478));
   assert.deepEqual(positions.slice(4,8).map(l=>l.label),['天鹅之梦','和一二牵手','送你花花','和布布牵手']);
   const names=positions.filter(l=>gifts.some(row=>row.gift===l.label));
@@ -708,8 +710,8 @@ test('无人入队的热身与开跑都可递水，寻物图标跟随两只领�
       assert.ok(y-r>teamFrame.top+2 && y+r<teamFrame.bottom-2);
     }
   }
-  const carried={...live,players:[{id:1,name:'小树',row:0,lane:0}],effects:[{kind:'hug',partner:-1,id:1,at:41,until:49}]};
-  assert.ok(trace(carried).clue);
+  const affected={...live,camps:{...live.camps,yi:{...live.camps.yi,magic:1}}};
+  assert.ok(trace(affected).clue);
 });
 
 test('合影展示真实跳跃次数，忽略旧版天气票数，零人入队也可见，无数据不填造',t=>{

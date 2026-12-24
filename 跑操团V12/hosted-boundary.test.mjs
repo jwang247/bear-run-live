@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
+import {BANANA_FLIGHT,teamRules} from './gameplay/race-course.mjs';
 import {WARMUP} from './lobby.mjs';
 import {tracker} from './panel-events.mjs';
 import {ROUND,PHOTO,LIMIT,gifts} from './gameplay/game.mjs';
@@ -19,7 +20,7 @@ function fixture(){
 }
 
 for(const [gift,seconds,kind] of [
-  ['爱你呦',20,'hug'],['棒棒糖',12,'giant'],
+  ['棒棒糖',12,'giant'],
 ]){
   test(gift+' · 刚好够时长立即执行，少 0.1 秒排到下场，起跑前等待不消耗时长',()=>{
     for(const deficit of [0,.1]){
@@ -93,12 +94,13 @@ test('最后两秒所有礼物均排到下场，包含已有队员，合影仍�
   }
 });
 
-test('五种竞速效果临近终点立即生效，冲线后不得把加减速带到下一场',()=>{
-  for(const [gift,field] of [['鲜花','nitro'],['抖音','water'],['玫瑰','banana'],['墨镜','ride'],['闪耀星辰','ride']]){
+test('六种竞速效果临近终点仍可生效，冲线后不得把加减速带到下一场',()=>{
+  for(const [gift,field] of [['鲜花','nitro'],['爱你呦','magic'],['抖音','water'],['玫瑰','banana'],['墨镜','ride'],['闪耀星辰','ride']]){
     const {g,give}=fixture();
     g.tick(ROUND-2.5);
     assert.equal(give(gift).action.queued,false);
-    const camp=['water','banana'].includes(field)?'bu':'yi';
+    const camp=['water','banana','magic'].includes(field)?'bu':'yi';
+    if(field==='banana')g.tick(BANANA_FLIGHT);
     assert.ok(g.course[camp][field]>0);
     g.tick(3);
     assert.equal(g.album.camps.winner,'yi');
@@ -115,12 +117,15 @@ test('个人动作连送时长放不下，仍仅顺延新增动作',()=>{
   g.tick(ROUND-18);
   assert.equal(give('棒棒糖').action.queued,false);
   assert.equal(give('棒棒糖').action.queued,true);
-  assert.equal(give('爱你呦','新队员',2).action.queued,true);
+  assert.equal(give('爱你呦','新队员',2).action.queued,false);
+  assert.equal(g.course.yi.magic,teamRules.magic.seconds);
+  assert.equal(give('棒棒糖','新队员',2).action.queued,true);
   chat('我在');assert.match(last(),/点亮.*下一场/);
   assert.equal(g.snapshot().nextSeats,2);
   g.tick(18+PHOTO);
   assert.equal(g.players[0].giant-g.now,12);
-  assert.equal(g.effects.find(e=>e.kind==='hug').until-g.now,40);
+  assert.equal(g.players[1].giant-g.now,24);
+  assert.equal(g.course.yi.magic,0);
 });
 
 test('提前合影留下的轿子和排队占用同一名额表，席位已满便停止引导',()=>{

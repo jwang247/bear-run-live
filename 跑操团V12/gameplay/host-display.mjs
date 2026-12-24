@@ -1,5 +1,6 @@
 // Audience UI uses only public game state. Never echo incoming comment text
 // or infer successful delivery from the reader's connection badge.
+import {isCharmed} from './race-course.mjs';
 import {box,text,oval} from './field.mjs';
 import {drawBear} from './bears.mjs';
 import {CAMP_GOAL,LIMIT,raceRemaining} from './game.mjs';
@@ -122,7 +123,7 @@ function crown(c,x,y,turn){
 }
 export function lanePowers(a){
   const left=seconds=>Math.ceil(seconds)+'秒';
-  const slow=a.water>0?'水枪↓'+left(a.water):a.banana>0?'香蕉↓'+left(a.banana):'';
+  const slow=a.banana>0?'滑倒停步':isCharmed(a)?'看呆'+(Math.ceil(a.magic*2)/2)+'秒':a.water>0?'水枪↓'+left(a.water):'';
   const quick=a.nitro>0?'氮气↑'+left(a.nitro):'';
   const ride=a.ride>0?(a.theme==='emperor'?'龙轿↑':'跑车↑')+left(a.ride):'';
   return {slow,quick,ride};
@@ -171,7 +172,7 @@ function campSide(c,key,votes,seconds,mode,power){
   const x=yi?64:308,face=voteFace(key);
   const open=mode==='open'||mode==='warm';
   const active=open && (seconds>0 || !!power);
-  const slowed=power?.includes('↓');
+  const slowed=power==='滑倒停步' || power?.startsWith('看呆') || power?.includes('↓');
   const y=campPanel.y+2;
   box(c,x,y,168,52,15,rim,active?slowed?'#b8ffff':'#ffdc43':'',2.5);
   teamPortrait(c,face.x,face.y,14,yi);

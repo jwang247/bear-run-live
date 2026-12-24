@@ -267,16 +267,16 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     const highlight=command.gift ? (returning ? giftRule(command.gift)?.icon : 'join') : 'jump';
     if(highlight)game.activities.record(game,highlight);
     if(command.gift){
-      feedback(game,command,giftResult(game,command,returning),'gift');
+      feedback(game,command,giftResult(game,command,returning,result.roseThrows),'gift');
       if(game.host.gifts)game.coach.react(action==='小心心'?'heart':['墨镜','闪耀星辰'].includes(action)?'cheer':'gift');
     }else if(command.text===JUMP_TEXT){
       const line=value.text.trim().startsWith('一二一')?'一二一！小熊跟着跳！':'小熊跳起来啦！';
       viewerReply(game,command,line,notify,{short:true});
     }
     const effect=conversation && command.type==='gift' && giftRule(command.gift);
-    if(conversation && command.type==='gift' && !effect){
+    if(conversation && command.type==='gift' && (!effect || result.roseThrows===0)){
       // The local voice can welcome a runner without exposing or
-      // guessing the label of a non-menu gift.
+      // guessing the label of a non-menu gift or announcing a capped throw.
       notify({topic:'arrive'},{ordinary:true,name,uid,count:command.count,returning});
     }else if (effect) {
       const {topic}=effect;

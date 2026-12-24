@@ -7,12 +7,16 @@ import {drawNitro} from './race-effects.mjs';
 import {drawName,fitName} from './nametags.mjs';
 import {ready} from './host-display.mjs';
 import {giftPanel} from './phone-stage.mjs';
+import {gifts} from './gifts.mjs';
+import {teamRules,isCharmed} from './race-course.mjs';
 
 const styles={
-  emperor:{title:'皇帝驾到',rim:'#ffe078',top:'#731325',mid:'#fd9b21',base:'#690c1a',glow:'#ffe774'},
-  tycoon:{title:'星耀超跑',rim:'#8affff',top:'#161250',mid:'#8e45d5',base:'#1b0b48',glow:'#ff99fb'},
-  popper:{title:'氮气爆发',rim:'#a1ffea',top:'#023e61',mid:'#00bda8',base:'#06305b',glow:'#c6ff68'}
+  magic:{rim:'#ffdf9a',top:'#832049',mid:'#ff88b0',base:'#841e4a',glow:'#fff1e7'},
+  emperor:{rim:'#ffe078',top:'#731325',mid:'#fd9b21',base:'#690c1a',glow:'#ffe774'},
+  tycoon:{rim:'#8affff',top:'#161250',mid:'#8e45d5',base:'#1b0b48',glow:'#ff99fb'},
+  popper:{rim:'#a1ffea',top:'#023e61',mid:'#00bda8',base:'#06305b',glow:'#c6ff68'}
 };
+for(const {icon,action} of gifts)if(styles[icon])styles[icon].title=action;
 const left=64,width=giftPanel.x-left-10,top=giftPanel.y+3,height=giftPanel.height-6;
 export const stageRect={x:left,y:top,width,height};
 
@@ -30,7 +34,29 @@ function backdrop(c,kind,style,t,w,h){
   box(c,0,0,w,h,17,grad(c,0,h,top,mid,base,base));
   c.save();c.translate(w/2,h*.44);
   c.lineWidth=2;
-  if(kind==='emperor'){
+  if(kind==='magic'){
+    // Velvet curtains draw back as the performer arrives under two spotlights.
+    const open=ease(t/teamRules.magic.windup);
+    for(const side of [-1,1]){
+      c.save();c.scale(side,1);
+      c.beginPath();c.moveTo(58,-105);c.lineTo(82,-105);
+      c.lineTo(34,52);c.lineTo(-65,52);c.closePath();
+      c.fillStyle='#fff4c96e';c.fill();
+      c.translate(w*.5,0);
+      const edge=-(w*.49-63*open);
+      for(let fold=0;fold<3;fold++){
+        const x=edge+10*fold;
+        c.beginPath();c.moveTo(x,-h*.45);
+        c.quadraticCurveTo(x+3,9,x+22,31);c.lineTo(0,61);c.lineTo(2,-h*.45);
+        c.closePath();c.fillStyle=['#ad1c59','#df2968','#f9527e'][fold];c.fill();
+        c.strokeStyle=fold?'#ff7799':rim;c.stroke();
+      }
+      c.restore();
+    }
+    oval(c,0,53,68,11,'#ffce89');
+    oval(c,0,51,63,10,'#fff1cc');
+    oval(c,0,50,32,5,'#ae486f55');
+  }else if(kind==='emperor'){
     c.save();c.rotate(t*.21);
     for(let i=0;i<16;i++){
       c.rotate(TAU/16);
@@ -86,6 +112,24 @@ function backdrop(c,kind,style,t,w,h){
 function sprite(c,entry,x,y,k,time,age){
   const {camp,kind}=entry,white=camp==='yi';
   c.save();
+  if(kind==='magic'){
+    const beat=Math.sin(age*5);
+    const entrance=ease(age/teamRules.magic.windup);
+    const size=98+12*Math.sin(entrance*Math.PI);
+    c.translate(x,y+2-14*Math.sin(entrance*Math.PI));
+    c.rotate((1-entrance)*-.38+beat*.045);
+    drawBear(c,0,0,size,{camp,white,time:age,pose:'stand',showingOff:true});
+    for(let i=0;i<4;i++){
+      const u=(age*.83+i*.25)%1,sign=i%2?1:-1;
+      const r=Math.sin(u*Math.PI)*1.06;
+      c.save();c.translate(sign*(39+u*24),20-74*u);c.rotate(sign*.26);c.scale(r,r);
+      c.beginPath();c.moveTo(0,8);c.bezierCurveTo(-18,-2,-6,-13,0,-6);
+      c.bezierCurveTo(6,-13,18,-2,0,8);c.fillStyle='#f83270';c.fill();
+      c.strokeStyle='#fff2de';c.lineWidth=1.9;c.stroke();c.restore();
+    }
+    c.restore();
+    return;
+  }
   const inwards=ease(age/.44);
   c.translate(x-(kind==='emperor'?0:64)*(1-inwards),y-(kind==='emperor'?32:0)*(1-inwards));
   const zoom=k*(1+.12*Math.sin(inwards*Math.PI));
@@ -99,7 +143,7 @@ function sprite(c,entry,x,y,k,time,age){
   c.restore();
 }
 
-function plate(c,entry,time){
+function plate(c,entry,time,lane){
   const w=width,h=height;
   const age=time-entry.at,style=styles[entry.kind];
   const {title,rim,glow,base}=style;
@@ -123,7 +167,7 @@ function plate(c,entry,time){
   for(const sign of [-1,1])glint(c,mid+65*sign,22,6,rim);
   const layout=fitName(c,entry.name,w-19,20,2,30);
   drawName(c,layout,mid,h-46,'#ffffff');
-  const tag=entry.camp==='yi'?'一二队加速':'布布队加速';
+  const tag=entry.tag??(entry.camp==='yi'?'一二队':'布布队')+(lane?.banana>0?'滑倒啦':isCharmed(lane)?'看呆了':'加速');
   const tagY=h-18;
   box(c,mid-64,tagY-11,128,22,11,rim);
   text(c,tag,mid,tagY,16,114,base,900);
@@ -131,10 +175,30 @@ function plate(c,entry,time){
   c.restore();
 }
 
+// The newest sender owns the close-up. A slip delays the rival's recovery
+// but never keeps the performer on stage past their five seconds.
+function entryFor(s,t){
+  const {yi,bu}=s.camps??{};
+  const side=bu?.magicShow>0 && (!(yi?.magicShow>0) || bu.magicOrder>yi.magicOrder)?bu:yi;
+  if(side?.magicShow>0 && side.magicBy!=null){
+    const actor=s.players.find(p=>p.id===side.magicBy);
+    if(actor){
+      // Refresh the close-up without closing the curtains or backing the
+      // camera out on consecutive gifts during the same performance.
+      const {windup,showSeconds}=teamRules.magic;
+      const age=Math.max(showSeconds-side.magicShow,windup-side.magicWindup);
+      const camp=side===bu?'yi':'bu';
+      const tag=isCharmed(side)?(side===bu?'布布队':'一二队')+'看呆了':side.magicWindup>0?'闪亮登场':'等对手起身';
+      return {kind:'magic',camp,name:actor.name,tag,at:t-age,until:t+side.magicShow};
+    }
+  }
+  return s.entrances?.[0];
+}
+
 export function drawGiftArrival(c,s,t){
   if(s.lobby||s.photoUntil>s.now||s.camps?.finished||!ready(s)||s.host.reviewGifts)return false;
-  const entry=s.entrances?.[0];
+  const entry=entryFor(s,t);
   if(!entry||!styles[entry.kind]||t<entry.at||t>=entry.until)return false;
-  plate(c,entry,t);
+  plate(c,entry,t,s.camps?.[entry.camp]);
   return true;
 }

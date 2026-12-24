@@ -2,6 +2,7 @@
 // A lane owns the animation even when its original sender has switched sides.
 import {trackBounds,track,clipCampTrack,laneRail,box,oval,clamp,mix,ease,TAU} from './field.mjs';
 import {campLane,LAP_METERS,RACE_LAPS} from './game.mjs';
+import {BANANA_FLIGHT,isCharmed} from './race-course.mjs';
 
 function line(c,stroke,width){
   c.strokeStyle=stroke;c.lineWidth=width;c.stroke();
@@ -126,14 +127,47 @@ function nitroLane(c,u,lane,shape,t){
   }
 }
 
+// Hearts pulse in place along the edges, leaving the middle clear for
+// the runners. Anchor them to the stopped team rather than the camera.
+function charmLane(c,u,lane,shape,t){
+  laneRail(c,lane,shape);
+  line(c,'#ff86b64d',98);
+  for(const sign of [-1,1]){
+    laneRail(c,lane+sign*.62,shape);
+    line(c,'#f0378b80',11);line(c,'#ffe3ee',3);
+  }
+  for(let i=0;i<18;i++){
+    const heart=track(u+i/18-.012,0,lane+(i%2?.39:-.39),shape);
+    const pulse=Math.sin(6*t+i*2),beat=.9+.12*pulse;
+    c.save();c.translate(heart.x,heart.y);c.scale(beat,beat);
+    oval(c,0,0,21,21,'#fff0f34d');
+    oval(c,0,0,16,16,'#fff9db80');
+    c.beginPath();c.moveTo(0,12);
+    c.bezierCurveTo(-25,-3,-8,-19,0,-8);
+    c.bezierCurveTo(8,-19,25,-3,0,12);c.closePath();
+    line(c,'#bd255c',5);line(c,'#fff5db',3.5);
+    c.fillStyle='#ff396f';c.fill();
+    oval(c,-6,-5,3,1.8,'#fff6e8',-.6);
+    star(c,14,-12,5-2*pulse,'#fffbe0');
+    c.restore();
+  }
+}
+
 export function drawRaceLanes(c,s,t){
   if(s.lobby||!s.camps)return;
   const shape=s.trackShape,sprint=s.distance>=RACE_LAPS-5,last=s.distance>=RACE_LAPS-1;
   for(const camp of ['yi','bu']){
     const a=s.camps[camp],lane=campLane(camp);
-    if(!a||!(a.ride||a.nitro||a.water||a.banana||sprint))continue;
+    if(!a)continue;
+    const charmed=isCharmed(a);
+    if(!(a.ride||a.nitro||a.water||a.banana||charmed||sprint))continue;
     c.save();clipCampTrack(c,camp,shape);c.lineCap=c.lineJoin='round';
     const royal=a.theme==='emperor',u=a.meters/LAP_METERS;
+    if(charmed){
+      charmLane(c,u,lane,shape,t);
+      c.restore();
+      continue;
+    }
     if(a.ride){
       // Keep the pink/blue team colour visible through the gilding.
       c.fillStyle=royal?'#f561118c':'#3721a5a8';c.fillRect(trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
@@ -143,6 +177,9 @@ export function drawRaceLanes(c,s,t){
         line(c,royal?'#ffec64':sign<0?'#84ffff':'#ff90f4',5);
         line(c,royal?'#fff9cb':'#fffcff',1.8);
       }
+    }
+    // A stopped lane retains its livery, without moving speed marks.
+    if(a.ride && !a.banana){
       for(let i=0;i<12;i++){
         const v=i/12+t*.022;
         if(royal){
@@ -163,8 +200,8 @@ export function drawRaceLanes(c,s,t){
         for(const sign of [-1,1])comet(c,u-.25+((t*.62+(sign<0?.5:0))%1)*.39,lane,shape,sign,t);
       }
     }
-    if(a.nitro)nitroLane(c,u,lane,shape,t);
-    if(a.nitro || sprint){
+    if(a.nitro && !a.banana)nitroLane(c,u,lane,shape,t);
+    if(!a.banana && (a.nitro || sprint)){
       const n=a.nitro?22:last?16:10;
       c.beginPath();
       for(let i=0;i<n;i++){
@@ -177,7 +214,7 @@ export function drawRaceLanes(c,s,t){
       line(c,a.nitro?'#ecffff':last?'#fff7b8e8':'#fffbea94',a.nitro?3:2);
     }
     if(a.water||a.banana){
-      const wet=a.water>0;
+      const wet=a.water>0 && !a.banana;
       for(let i=0;i<10;i++){
         const v=i/10,l=lane+.35*Math.sin(8*i),p=track(v,0,l,shape);
         if(wet){
@@ -204,7 +241,8 @@ export function drawRaceLanes(c,s,t){
 export function drawPowerTrails(c,s,group,front,t){
   if(!s.camps)return;
   for(const camp of ['yi','bu']){
-    if(!s.camps[camp]?.nitro && !s.camps[camp]?.ride)continue;
+    const side=s.camps[camp];
+    if(!(side?.nitro || side?.ride) || side.banana>0 || isCharmed(side))continue;
     c.save();clipCampTrack(c,camp,s.trackShape);
     c.lineCap=c.lineJoin='round';
     for(const a of group){
@@ -261,7 +299,7 @@ export function drawPowerTrails(c,s,group,front,t){
 }
 
 export function drawNitro(c,a,t){
-  if(a.feature||a.pose!=='run'||!(a.p.nitroUntil>t))return;
+  if(a.charmed||a.feature||a.pose!=='run'||!(a.p.nitroUntil>t))return;
   c.save();c.translate(a.x,a.y);const size=Math.min(a.size,49);c.scale(size/36,size/36);
   for(const sign of [-1,1]){
     const k=3*Math.cos(t*24+sign);
@@ -283,15 +321,25 @@ export function drawNitro(c,a,t){
 export function drawPeels(c,s,group,t,icon){
   for(const e of s.effects){
     if(e.kind!=='peel'||t<e.at||t>=e.until)continue;
-    const from=group.find(a=>a.p.id===e.id);
+    const from=group.find(a=>a.p.id===e.id && a.p.camp!==e.targetCamp)
+      ??group.find(a=>a.p.pacer && a.p.camp!==e.targetCamp);
     const to=group.find(a=>a.p.id===e.target && a.p.camp===e.targetCamp)
+      ??group.find(a=>a.pose==='slip' && a.p.camp===e.targetCamp)
       ??group.find(a=>a.p.pacer && a.p.camp===e.targetCamp);
-    if(!from||!to||from.p.camp===e.targetCamp||to.pose==='slip')continue;
-    const u=clamp((t-e.at)/.44);
-    const x=mix(from.x,to.x+to.dir*12,u);
-    const y=mix(from.y,to.y+to.size*.38,u)-Math.sin(u*Math.PI)*58;
+    if(!to)continue;
+    const u=clamp((t-e.at)/BANANA_FLIGHT);
+    const x=mix(from?.x??to.x,to.x+to.dir*12,u);
+    const y=mix(from?.y??to.y,to.y+to.size*.38,u)-Math.sin(u*Math.PI)*58;
     c.save();c.translate(x,y);c.rotate(u*TAU);
     c.globalAlpha*=clamp((e.until-t)*3);
+    // One peel per throw, with a single burst where it hits the road.
+    const impact=(t-e.at-BANANA_FLIGHT)/.35;
+    if(impact>=0 && impact<1){
+      for(const sign of [-1,1]){
+        star(c,sign*(13+impact*10),-6-12*impact,7*(1-impact),'#fff472');
+        star(c,sign*(9+impact*7),7+4*impact,5*(1-impact),'#fffef2');
+      }
+    }
     icon(c,'banana',0,0,24+Math.sin(u*Math.PI)*10);
     c.restore();
   }

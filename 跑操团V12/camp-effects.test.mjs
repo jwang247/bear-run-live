@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {CAMP_GOAL} from './gameplay/game.mjs';
+import {CAMP_GOAL,teamRules} from './gameplay/game.mjs';
 import {track,runningOrder} from './gameplay/field.mjs';
 import {teamScene,drawTeam} from './gameplay/paint.mjs';
 import {teamCamera,teamFrame} from './gameplay/team-camera.mjs';
@@ -86,6 +86,7 @@ test('两名领跑熊交替加油，气泡独立于主持与回执，热身、�
   g.tick(WARMUP);g.tick(2);
   const first=frame();
   assert.deepEqual(render(first),[campStyle.yi.ink]);
+  assert.deepEqual(render({...first,camps:{...first.camps,yi:{...first.camps.yi,banana:1.6}}}),[]);
   assert.deepEqual(render({...first,paused:true}),[]);
   assert.deepEqual(render({...first,source:{connected:false}}),[]);
   assert.deepEqual(render({...first,activity:{kind:'seek',mark:'star',target:-1}}),[]);
@@ -111,6 +112,10 @@ test('气泡随比赛情势选词，读完一句再换，镜头拉远仍清楚�
   assert.deepEqual(first.labels,['追上去！']);
   assert.ok(first.boxes[0].h>=26);
   const ahead={...s,camps:{...s.camps,lead:'yi'}};
+  const hit={...s,elapsed:6,camps:{...s.camps,yi:{magic:1.5}}};
+  assert.deepEqual(draw(hit).labels,['看呆啦！']);
+  assert.deepEqual(draw({...hit,camps:{...hit.camps,yi:{magic:teamRules.magic.seconds,magicWindup:.4}}}).labels,[]);
+  assert.deepEqual(draw({...hit,camps:{...hit.camps,yi:{magic:1.5,banana:.4}}}).labels,[]);
   assert.deepEqual(draw(ahead,labels,first).labels,['追上去！','追上去！']);
   assert.deepEqual(draw(ahead).labels,['稳住呀！']);
   assert.deepEqual(draw({...s,distance:19.2}).labels,['向终点冲！']);

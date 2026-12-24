@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {ROUND,LAP} from './gameplay/game.mjs';
+import {ROUND,LAP,teamRules} from './gameplay/game.mjs';
 import {seeded} from './gameplay/field.mjs';
 import {venues} from './gameplay/venues.mjs';
 import {speechText} from './companion.mjs';
@@ -36,7 +36,7 @@ test('主持人对白覆盖两人、三人和各场地，所有句子都能直�
     }
   };
   check(presenterTalks(g,'life'));
-  for(const event of ['jump','join','found','cheerYi','cheerBu','emperor','tycoon','hug'])
+  for(const event of ['jump','join','found','cheerYi','cheerBu','emperor','tycoon','magic'])
     check(presenterTalks(g,'event',event));
   for(const phase of [WARMUP,ROUND-48,0]){
     for(const {key} of venues){
@@ -53,6 +53,21 @@ test('主持人对白覆盖两人、三人和各场地，所有句子都能直�
     g.tick(phase);
   }
   assert.deepEqual(found,new Set([['一二','主持人'],['布布','主持人'],['一二','布布','主持人']].map(a=>a.sort().join('/'))));
+});
+
+test('美熊计只在真实礼物后回顾，对手恢复跑步后也能自然接完对话',()=>{
+  const {g,a,pick}=scene();
+  g.tick(WARMUP);g.tick(8);
+  a.record(g,'magic');assert.ok(!a.highlight);
+  g.dispatch({type:'gift',gift:'爱你呦',name:'小雨'});
+  a.record(g,'magic');
+  g.tick(teamRules.magic.windup+teamRules.magic.seconds);
+  assert.equal(g.course.bu.magic,0);
+  const topic=pick('event');
+  assert.equal(topic.kind,'event');
+  assert.match(topic.script.join(''),/摆造型.*美熊计.*看呆/);
+  assert.ok(topic.valid(g));
+  g.tick(14);assert.ok(!topic.valid(g));
 });
 
 test('主持人按真实赛程报领先距离，追赶后不复述旧差距',()=>{

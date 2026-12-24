@@ -68,7 +68,7 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
       if(gift!=='小心心'){
         safe(start);
         assert.ok(start.spoken.includes(gift));
-        assert.match(start.spoken,/已登记.*(?:接替|冲突|本队加速|对方减速)/);
+        assert.match(start.spoken,/已登记.*(?:接替|冲突|本队加速|对方减速|对方滑倒停步|对手看呆)/);
         assert.doesNotMatch(start.spoken,/出发时生效/);
       }
       for(const line of [giftLine(message,variant),...(gift==='小心心'?[start]:[])]){
@@ -87,6 +87,21 @@ test('First heart, heart check-in and the other accepted gifts keep their differ
     assert.deepEqual(lobbyLine({name,gift:alias}),lobbyLine({name,gift}));
   }
   for(const gift of ['__proto__','礼炮','魔法棒',undefined,null,{}])assert.equal(lobbyLine({name,gift}),null);
+});
+test('六种竞速礼物按动作致谢，香蕉皮只描述滑倒，播报不念倒计时',()=>{
+  for(const [gift,action] of [['爱你呦','美熊计'],['玫瑰','扔香蕉皮'],['抖音','水枪扫射'],['鲜花','氮气爆发'],['墨镜','皇帝降临'],['闪耀星辰','星耀超跑']]){
+    const message={gift,name,returning:true};
+    for(const line of [giftLine(message),lobbyLine(message)]){
+      safe(line);
+      assert.ok(line.spoken.includes(action),line.spoken);
+    }
+    for(const i of trials){
+      const {spoken}=giftLine(message,i);
+      assert.doesNotMatch(spoken,/秒|米|皇帝驾到|豪华跑车/);
+      if(gift==='玫瑰')assert.doesNotMatch(spoken,/减速|慢啦|慢了/);
+      if(gift==='爱你呦')assert.doesNotMatch(spoken,/抱|慢啦|慢了/);
+    }
+  }
 });
 test('在相同动作下切换致谢措辞，也只在开头点名一次',()=>{
   const who=publicName('Momo🌈');
@@ -109,7 +124,7 @@ test('Race effect, queued action and delayed thanks remain distinct for every wo
     for(const line of [now,later,past])safe(line);
     assert.match(later.spoken,/下一场/);
     assert.ok(now.spoken.includes(past.spoken));
-    assert.doesNotMatch(past.spoken,/下一场|打卡|入队|领队|起飞|水枪|驾到|跑车|公主抱|牵手/);
+    assert.doesNotMatch(past.spoken,/下一场|打卡|入队|领队|起飞|水枪|驾到|跑车|美熊计|看呆|牵手/);
   }
   assert.match(giftLine({name,gift:'大啤酒',count:2}).spoken,/变回来/);
   assert.match(giftLine({name,gift:'大啤酒',count:3}).spoken,/换熊换道/);

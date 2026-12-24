@@ -1,4 +1,5 @@
 import {giftRule,giftForQuestion} from './gameplay/gifts.mjs';
+import {BANANA_FLIGHT,BANANA_INTERVAL,isCharmed} from './gameplay/race-course.mjs';
 // Hosted replies are local, made from game state and the controlled vocabulary.
 // Neither the display nickname nor the original comment becomes a model prompt.
 import {LIMIT, ROUND, PHOTO, WARMUP, CAMP_GOAL, CAMP_SECONDS, CAMP_EXTRA_METERS, RACE_LAPS, LAP_METERS, raceRemaining, teamRules} from './gameplay/game.mjs';
@@ -40,12 +41,18 @@ function locate(g,uid){
   return next?'已点亮小熊，'+next:'已点亮你的小熊！';
 }
 
-export function giftResult(g,cmd,returning){
+export function giftResult(g,cmd,returning,roseThrows){
   const rule=giftRule(cmd.gift);
   if(!rule)return returning?'跑操打卡，已在队中':'加入跑操';
   const {icon,action,position}=rule;
+  if(icon==='rose' && roseThrows!=null){
+    const result=roseThrows?'香蕉皮新增'+roseThrows+'次投掷':'香蕉皮已满，未追加';
+    return '收到玫瑰 ×'+cmd.count+'，'+result;
+  }
   const team=teamRules[icon];
   const notice=position?'，位置可被接替'
+    :icon==='magic'?'，对手看呆，重复只刷新'
+    :icon==='rose'?'，命中后对方整队滑倒'
     :team?(team.rate<0?'，对方减速':'，本队加速')
     :['heart','beer'].includes(icon)?'':'，冲突时后者优先';
   const label=icon==='heart'&&returning?'爱心打卡':action;
@@ -90,6 +97,10 @@ function giftUnavailable(g){
 }
 
 const giftHelp='任意礼物都可以加入跑操哦！';
+const detailGifts={magicDetails:'magic',magicDistance:'magic',magicChain:'magic',magicOrder:'magic',magicSlip:'magic',bananaDetails:'banana',waterDetails:'water',flowerDetails:'flower',emperorDetails:'emperor',carDetails:'car'};
+const fullMeters=rule=>Math.round(Math.abs(rule.rate)*rule.seconds);
+// A decimal point is outside the spoken-text vocabulary.
+const spokenSeconds=value=>String(value).replace(/\d/g,d=>'零一二三四五六七八九'[d]).replace('.','点')+'秒';
 const factionName={yi:'一二派',bu:'布布派'};
 const campHelp='发「一二加油」或「布布加油」免费应援，每满'+CAMP_GOAL+'票加速'+CAMP_SECONDS+'秒。';
 const votesLeft=votes=>CAMP_GOAL-votes%CAMP_GOAL;
@@ -109,7 +120,9 @@ function campVote(g,cmd,action,notify){
   g.activities.respond(g,camp==='yi'?'一二加油':'布布加油');
   const name=factionName[camp],runner=g.ids.get(cmd.uid);
   const otherLane=runner && runner.camp!==camp;
-  const text=triggered?name+'凑够'+CAMP_GOAL+'票啦，'+(g.lobby?'开跑时加速！':'加速冲呀！'):
+  const lane=g.course[camp];
+  const boostCue=isCharmed(lane)||lane.banana>0?'恢复跑步后加速！':g.lobby?'开跑时加速！':'加速冲呀！';
+  const text=triggered?name+'凑够'+CAMP_GOAL+'票啦，'+boostCue:
     otherLane&&status!=='same'?'这票投给'+name+'，小熊仍跟着'+factionName[runner.camp]+'跑。':
     status==='joined'?'你为'+name+'投了一票，谢谢应援！':
     status==='switched'?'这票投给'+name+'，之前的票保留。':
@@ -160,11 +173,11 @@ function giftAdvice(g,uid,intent){
   if(notice)return notice;
   const {giftWindow}=g.nextInfo();
   if(giftWindow==='next')return '礼物动作排到下一场，无需重复送。';
-  if(intent==='giftHelp')return giftWindow==='mixed'?'变大和公主抱时间不够会排到下一场。':giftHelp;
+  if(intent==='giftHelp')return giftWindow==='mixed'?'小熊变大的时间不够会排到下一场。':giftHelp;
   const rule=giftForQuestion(intent);
   const team=teamRules[rule.icon];
-  if(team && !g.lobby && team.seconds>raceRemaining(g))
-    return '「'+rule.gift+'」本场生效，'+(team.rate<0?'对方减速':'本队加速')+'只持续到冲线。';
+  if(team && !g.lobby && team.seconds+(rule.icon==='rose'?BANANA_FLIGHT:team.windup??0)>raceRemaining(g))
+    return '「'+rule.gift+'」本场'+rule.action+'，效果最晚到冲线。';
   if(g.queueForNext(uid,rule.gift))return '剩余时间不足，这项动作排到下一场。';
 }
 
@@ -244,6 +257,12 @@ export function answer(g,cmd,action,intent,notify){
     viewerReply(g,cmd,text,notify,{kind,fact,spoken});
     return {intent:action||intent};
   };
+  // A timing question must respect the same end-of-race and availability
+  // checks as a question phrased with just the name of the gift.
+  if(Object.hasOwn(detailGifts,action)){
+    const hint=giftAdvice(g,uid,detailGifts[action]);
+    if(hint)return reply(hint);
+  }
   switch(action){
     case 'campYi':case 'campBu':return campVote(g,cmd,action,notify);
     case 'campVotes':case 'campBoost':case 'campMembers':case 'campProgress':case 'campStatus':case 'campLead':case 'campRules':case 'campRunner':case 'campLane':
@@ -251,9 +270,28 @@ export function answer(g,cmd,action,intent,notify){
     case 'roundNumber':return reply('现在是第'+g.round+'场，'+(room?'正在集合。':g.photo?'正在合影。':'跑操中。'));
     case 'campHelp':return reply(campLine(g,uid,action),'help','freePlay');
     case 'giftCamp':return reply('礼物不加应援票，团队效果按送出时小熊的跑道算，换派也不转移。');
-    case 'powerHelp':return reply('鲜花是氮气，墨镜和闪耀星辰是坐骑，三种都能让本队加速。');
-    case 'debuffHelp':return reply('抖音的水枪让对方减速5秒，玫瑰的香蕉皮让对方减速3秒。');
-    case 'attackHelp':return reply('水枪和香蕉皮取较强的，连续减速6秒后，接下来4秒减速减半。');
+    case 'powerHelp':return reply('鲜花喷氮气，墨镜坐龙轿，闪耀星辰开超跑，本队加速。');
+    case 'debuffHelp':return reply('水枪减速，香蕉皮让对手滑倒，美熊计让对手看呆停步。');
+    case 'attackHelp':return reply('整队滑倒时，水枪和加速都暂停计时，起身再继续。');
+    case 'attackCompare':return reply('水枪减速'+teamRules.water.seconds+'秒，滑倒停步一点八秒，常速各少'+fullMeters(teamRules.water)+'米。');
+    case 'bananaChain':return reply('同一跑道最多攒3次香蕉皮，连扔时每次间隔'+BANANA_INTERVAL+'秒。');
+    case 'waterGuard':return reply('水枪连续减速6秒后，接下来4秒减速幅度减半。');
+    case 'magicDetails':{
+      const {windup,showSeconds,seconds}=teamRules.magic;
+      return reply('小熊特写'+spokenSeconds(showSeconds)+'，亮相'+spokenSeconds(windup)+'后对手看呆停步'+spokenSeconds(seconds)+'。');
+    }
+    case 'magicDistance':return reply('对手看呆停步'+spokenSeconds(teamRules.magic.seconds)+'，常速下少跑约'+fullMeters(teamRules.magic)+'米。');
+    case 'magicChain':return reply('美熊计连用只刷新到'+spokenSeconds(teamRules.magic.seconds)+'，看呆时间不叠加。');
+    case 'magicOrder':return reply('命中前照跑，看呆时加速和水枪都暂停计时。');
+    case 'magicSlip':return reply('滑倒优先，起身后继续算看呆时间，特写照常结束。');
+    case 'bananaDetails':return reply('命中后整队滑倒，停步一点八秒，常速下少跑'+fullMeters(teamRules.rose)+'米。');
+    case 'waterDetails':return reply('水枪减速'+teamRules.water.seconds+'秒，通常每秒少跑'+(-teamRules.water.rate)+'米，合计'+fullMeters(teamRules.water)+'米。');
+    case 'waterChain':return reply('水枪最多攒15秒，连续减速6秒后有4秒保护。');
+    case 'flowerDetails':return reply('氮气加速'+teamRules.popper.seconds+'秒，跑满多跑'+fullMeters(teamRules.popper)+'米，最多攒18秒。');
+    case 'emperorDetails':case 'carDetails':{
+      const rule=giftForQuestion(detailGifts[action]),power=teamRules[rule.icon];
+      return reply(rule.action+'加速'+power.seconds+'秒，跑满多跑'+fullMeters(power)+'米，冲线结束。');
+    }
     case 'rideHelp':return reply('龙轿和跑车共用全队加速，最多累计120秒，跑道显示最新特效。');
     case 'boostHelp':return reply('应援、氮气和坐骑加速可以叠加，礼物不加应援票。');
     case 'decline':return reply('本条未更改队伍，暂不支持中途退队。','help');

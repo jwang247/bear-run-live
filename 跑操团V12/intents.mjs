@@ -1,6 +1,6 @@
 // Only a fixed intent crosses the local language boundary. Never return a
 // substring, display name, link, or prompt extracted from an input message.
-import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, teamRules, gifts, skies, stripUnsafeText } from './gameplay/game.mjs';
+import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, gifts, skies, stripUnsafeText } from './gameplay/game.mjs';
 import {giftRule} from './gameplay/gifts.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
@@ -35,6 +35,47 @@ function campQuestion(q){
   if(/(?:加入|换派|换到|改投|切换|选派|我选|支持|怎么|如何|怎样|免费|要钱|要礼物|是什么|能换|可以换)/u.test(q) ||
       /^(?:(?:一二|布布)(?:[队派](?:加油)?|加油)|阵营|应援)(?:吗|么)?$/u.test(q))return 'campHelp';
 }
+// A gift name asks what happens. Save the figures for a question about
+// timing, distance or stacking, and leave failed deliveries to the receipt check.
+const emperorWords=/墨镜|皇帝降临|皇帝驾到|皇帝驾临|龙轿|金龙跑道/u;
+const carWords=/闪耀星辰|超跑|跑车|蓝紫星轨|怎么开车/u;
+const waterWords=/水枪|喷水|扫射|抖音音符|抖音礼物|礼物抖音/u;
+const bananaWords=/玫瑰|香蕉皮|整队滑倒|为什么滑倒/u;
+const nitroWords=/鲜花|氮气/u;
+const magicWords=/爱你[呦哟]|美熊计|公主抱|爱的魔力|摆(?:了|个)?(?:造型|姿势)|^(?:看呆|被迷住)|(?:对手|对面|对方|为什么|为啥|怎么|小熊|全队|一二|布布).{0,6}(?:看呆|迷住)/u;
+function raceGiftQuestion(q){
+  if(/送出|赠送|送给主播|送了|投喂/u.test(q))return;
+  const banana=bananaWords.test(q)||q.includes('滑倒'),water=waterWords.test(q)||/^抖音(?:和|跟|能|减速|持续|几秒|多少秒|多久)/u.test(q);
+  const nitro=nitroWords.test(q),emperor=emperorWords.test(q),car=carWords.test(q);
+  if(magicWords.test(q)){
+    if(banana)return 'magicSlip';
+    if(water || /应援|加速|氮气|龙轿|超跑|跑车/u.test(q))return 'magicOrder';
+    if(/连送|重复|连续|叠加|累加|刷新|上限|最多几次|延长/u.test(q))return 'magicChain';
+    if(/几米|多少米/u.test(q))return 'magicDistance';
+    if(/多久|多长时间|时长|几秒|多少秒|什么时候|立刻|马上|还在跑|何时/u.test(q))return 'magicDetails';
+    return;
+  }
+  if(banana && (water || q.includes('抖音'))){
+    if(/区别|差别|不同|哪个|一样|比较|少跑|几米|多少米|多久|几秒|多少秒/u.test(q))return 'attackCompare';
+    return 'attackHelp';
+  }
+  if(banana && /加速|氮气|龙轿|跑车|超跑|应援|计时|暂停减速/u.test(q))return 'attackHelp';
+  if(banana && /连送|连续|间隔|连扔|叠加|最多|几次|多少次|上限|几张|几根|几朵/u.test(q))return 'bananaChain';
+  if(!banana && (water || q.includes('减速')) && /抗性|保护|减半|连续减速/u.test(q))return 'waterGuard';
+  const stacking=/连续|连送|上限|叠加|最多/u.test(q);
+  if(water && stacking)return 'waterChain';
+  if(nitro && stacking && !car && !emperor && !q.includes('应援'))return 'flowerDetails';
+  if((emperor && car)||((emperor||car) && !nitro && !q.includes('应援') && stacking))return 'rideHelp';
+  if((nitro || emperor || car || q.includes('加速')) && /叠加|一起用/u.test(q))return 'boostHelp';
+  if(!/(?:多久|多长时间|时长|几秒|多少秒|几分钟|几米|多少米|多远)/u.test(q) ||
+     /一圈|一场|合影|合照/u.test(q))return;
+  if(banana)return 'bananaDetails';
+  if(water)return 'waterDetails';
+  if(nitro)return 'flowerDetails';
+  if(emperor)return 'emperorDetails';
+  if(car)return 'carDetails';
+}
+
 // These are how-to questions, never guesses, votes or proof of a gift.
 // Match them before broad phrases like “怎么玩”, “进队” and “几个人”.
 function activityQuestion(text){
@@ -43,6 +84,10 @@ function activityQuestion(text){
   // A delivery complaint takes priority over questions about combined effects.
   if(receiptQuestion(q))return;
   if(/(?:礼物.*(?:加票|几票|算哪|算谁|换派|换队|换道)|(?:换派|换道|换队).*礼物)/u.test(q))return 'giftCamp';
+  const entry=q.replace(/\p{Zs}+/gu,'');
+  const raceGift=raceGiftQuestion(entry);
+  if(raceGift)return raceGift;
+  if(magicWords.test(entry))return; // Let the gift answer take priority over generic camp help.
   const camp=campQuestion(q);
   if(camp)return camp;
   const spectator=q.replace(/^(?:我(?:这个|这种)?|观众)?(?:还?没(?:有)?|未|不想?)(?:进队|入队|加入|报名|上跑道|送礼物?)(?:的(?:人|观众)?)?[，, ]?/u,'');
@@ -50,7 +95,6 @@ function activityQuestion(text){
   if(spectator!==q && /^(?:也|还)?(?:(?:怎么|怎样|如何)(?:才能|能|可以)?|能|可以|能不能|可不可以)(?:玩(?:什么|啥)?|互动|参与|参加|跳(?:一下)?|做什么)(?:吗|不)?$/u.test(spectator))return 'freePlay';
   // Ignore spacing only for complete, read-only entry questions. A follow
   // note in a comment is neither a verified follow nor a gift receipt.
-  const entry=q.replace(/\p{Zs}+/gu,'');
   if(/^(?:这个(?:游戏)?|新来的?)?(?:怎么|怎样|如何|咋)(?:玩|互动)$/u.test(entry))return 'howTo';
   if(/^我?(?:没钱|没送礼物?|不花钱|不送礼物?)(?:也|还)?(?:能不能|能|可以|可不可以)(?:一起)?(?:跑[步操]?|玩|加入|入队)(?:吗|么|不)?$/u.test(entry))return 'freePlay';
   if(/^(?:加入(?:[，,、。]?加入){0,5}|报名|报到|我要报名|我要加入|报名跑步|加入跑步|加入跑操|我要跑[步操]?)(?:[（(]已关注[）)]?)?$/u.test(entry) ||
@@ -65,9 +109,6 @@ function activityQuestion(text){
   if(/^(?:投票规则|怎么计票|怎么算票|几票加速|多少票(?:可以|能)?加速|能重复投票吗|加速多久)$/u.test(q))return 'campRules';
   if(/^(?:投票结果(?:是什么)?|现在几票|现在多少票)$/u.test(q))return 'campVotes';
   if(/^(?:怎么|如何|怎样)(?:让|给)?(?:对手|对面|对方)?减速$/u.test(q))return 'debuffHelp';
-  if(/(?:水枪.*香蕉皮|香蕉皮.*水枪|减速.*(?:叠加|抗性|保护))/u.test(q))return 'attackHelp';
-  if(/(?:龙轿.*跑车|跑车.*龙轿|墨镜.*闪耀星辰|闪耀星辰.*墨镜)/u.test(q))return 'rideHelp';
-  if(/(?:加速|氮气).*(?:叠加|一起用)/u.test(q))return 'boostHelp';
   if(/^(?:哪些|什么|哪种|哪个)礼物(?:能|可以|有|能给本队)?加速$/u.test(q))return 'powerHelp';
   if(/^(?:找找|寻物|找图标|找星星|找小花|找太阳|找爱心)(?:游戏)?(?:怎么(?:玩|找|参加|回答|猜)|是(?:什么|啥)|怎么玩的|在哪(?:里)?|规则|要发什么|有啥用|吗)?$/u.test(q) ||
      /^(?:那个|这个)?(?:图标|星星|小花|太阳|爱心)(?:应该|要)?(?:怎么找|在哪找|在哪里找|跟着谁)$/u.test(q) ||
@@ -161,9 +202,10 @@ const missingEffect = /(?:小心心|小熊|礼物|我怎么|为什么我|送了|
 // Resolve a failed delivery locally before gift names select an effect
 // explanation. A bare notice such as “送出小心心” is not a request to check.
 function receiptQuestion(line){
-  const failure=/(?:没(?:有)?(?:我|进|加|出现|出来|显示|动静|上|反应|生效|入队|触发|效果|特效|用|收到|看到|变大|加速|减速|起飞|飞起来|牵手|领队|变身|抱起来|上车|上轿|喷水)|看不到|找不到我|进不去|不(?:生效|显示|起作用))/.exec(line);
+  const failure=/(?:没(?:有)?(?:我|进|加|出现|出来|显示|动静|上|反应|生效|入队|触发|效果|特效|用|收到|看到|变大|加速|减速|起飞|飞起来|牵手|领队|变身|抱起来|上车|上轿|喷水|(?:见|看到)?(?:看呆|迷住|摆(?:出|个)?(?:造型|姿势))|滑倒|停住|停下|扔香蕉皮)|看不到|找不到我|进不去|不(?:生效|显示|起作用))/.exec(line);
   if(failure){
     const before=line.slice(0,failure.index);
+    if(/(?:爱你[呦哟]|美熊计)(?:对手|对面|对方|敌方)?(?:整队|全队)?(?:怎么|为什么|为啥)?$/u.test(before))return true;
     if(/(?:送的|送过|送了|送完|送出|赠送|投喂|礼物).{0,14}$/.test(before))return true;
     if(giftRule(before.replace(/^我的/,'').replace(/(?:怎么|为什么|为啥)$/,'')))return true;
     if(/没(?:有)?(?:收到|看到)|看不到/.test(failure[0]) && giftRule(line.slice(failure.index+failure[0].length).replace(/^我的/,'')))return true;
@@ -179,6 +221,7 @@ const factRules = [
   ['repeatHeart', /打卡|(?:同一个人|一个人|同一人).{0,5}(?:入队两次|重复入队|两只熊)|(?:小心心|已经入队|已经在队).{0,10}(?:重复|再[来发送给]|多[个次送发]|连[发送]|两[个次]|第二[个次])|(?:重复|再[来发送给]|多[送发]|连[发送]|两[个次]|第二[个次]).{0,5}小心心/],
   ['bears', /(?:哪只|哪个|谁|怎么分|怎么认|如何区分).{0,4}(?:一二|布布|白熊|棕熊)|(?:白色|棕色|白熊|棕熊|两只熊).{0,5}(?:是哪个|是谁|叫什么|怎么分)|^怎么区分[啊呀呢吗]?$/],
   ['napHelp', /(?:小熊|有只熊|怎么|为什么|为啥|有人).{0,6}(?:睡着|睡觉|打瞌睡)|教练.{0,4}(?:干嘛|做什么|是谁|追|来了)/],
+  ['magic', magicWords],
   ['haltHelp', /(?:突然|怎么|为什么|为啥|全体|小熊|队伍).{0,5}(?:立正|不跑了|停下来|停了|停住)|全体立正/],
   ['findHelp', /定位小熊|(?:怎么|如何|在哪|能不能)找我|找(?:到|不到)?(?:自己|我的(?:那只|这只)?小熊)|自己(?:的)?(?:小熊|熊|位置)|我的(?:小熊|熊|名字|位置)在哪|哪(?:个|只)是我|怎么定位/],
   ['pacers', /星标|带星|星星(?:是|的|代表|什么意思)|陪跑|虚拟(?:小熊|熊|队员)|系统(?:小熊|熊|队员)|为啥没人还|没人怎么还/],
@@ -191,15 +234,14 @@ const factRules = [
   ['lapCount', /第几圈|多少圈|几圈了|圈数|几圈啦|跑了几圈|^几圈$/],
   ['photoHelp', /(?:合照|合影|拍照|毕业照)(?:环节|要|会|能|持续|一共|停留|有)*(?:多久|几秒|多少秒|多长)|(?:怎么|如何|在哪|能不能|可以|能|谁|哪些人).{0,5}(?:合影|合照|拍照|毕业照|截图)|(?:保存|下载|截图|截屏)|^(?:合照|合影|拍照|毕业照)(?:呢|吗)?$/],
   ['like', /点赞|点个赞|点了赞|点了个赞|双击|点屏幕|点红心|点爱心/],
-  ['water', /水枪|喷水|扫射|抖音音符|抖音礼物|礼物抖音/],
-  ['hug', /公主抱|爱你[呦哟]|抱起来|怎么抱/],
-  ['flower', /鲜花|氮气/],
+  ['water', waterWords],
+  ['flower', nitroWords],
   ['leader', /领队|领跑|带队|举旗|加油鸭|跑到最前|怎么[去上到]前排/],
   ['beer', /大啤酒|换性别|换熊换道/],
   ['giant', /棒棒糖|熊熊变大|怎么变大/],
-  ['banana', /玫瑰|香蕉皮/],
-  ['emperor', /墨镜|皇帝驾到|龙轿|金龙跑道/],
-  ['car', /闪耀星辰|豪华跑车|怎么开车|蓝紫星轨/],
+  ['banana', bananaWords],
+  ['emperor', emperorWords],
+  ['car', carWords],
   ['holdYi', /天鹅之梦|一二牵手|牵一二/],
   ['holdBu', /送你花花|布布牵手|牵布布/],
   ['hold', /牵手/],
@@ -385,10 +427,10 @@ export function localLine(intent, state = {}) {
     case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';
     case 'bears': return '看跑道就知道啦，白熊是一二派，棕熊是布布派。';
     case 'napHelp': return '小熊在操场上跟着队伍跑，没有打盹环节。';
-    case 'haltHelp': return '跑操中途没有立正环节，结束后会拍照。';
+    case 'haltHelp': return '跑操中途没有立正环节。踩中香蕉皮会整队停一下再跑。';
     case 'pacers': return '星标是陪跑的小熊，不占观众名额，也不参加毕业合影。';
     case 'queue': return '合影时的礼物，还有最后两秒新队员的小心心，排到下一场生效。';
-    case 'reset': return '合影后队伍会重排，普通队员离场，皇帝驾到没结束的能接着跑。';
+    case 'reset': return '合影后队伍会重排。龙轿还剩时间的小熊能接着跑。';
     case 'duration': return '常速约跑' + ROUND / 60 + '分钟，冲线后拍' + PHOTO + '秒合照，拍完就开下一场。';
     case 'lapDuration': return '正常跑一圈大约' + LAP + '秒，加速和减速都会影响用时。';
     case 'lapTotal': return '每圈' + LAP_METERS + '米，先跑完' + RACE_LAPS + '圈的队伍获胜。';
@@ -413,14 +455,14 @@ export function localLine(intent, state = {}) {
       return '本场有' + n + '位观众入队' + (n === LIMIT ? '，满员啦！' : '，星标小熊另算哦。');
     case 'like': return '双击屏幕点赞和大家一起玩吧！';
     case 'leader': return '「加油鸭」可以领队跑到本场结束，中途也能被下一位领队接棒。';
-    case 'flower': return '「鲜花」让本队氮气加速'+teamRules.popper.seconds+'秒，每秒多跑'+teamRules.popper.rate+'米。';
-    case 'water': return '「抖音」用水枪扫射对方，减速'+teamRules.water.seconds+'秒，每秒少跑'+(-teamRules.water.rate)+'米。';
-    case 'hug': return '「爱你呦」对应公主抱，抱同派小熊跑20秒。';
+    case 'flower': return '「鲜花」触发氮气爆发，蓝色尾焰带着整队往前冲！';
+    case 'water': return '「抖音」水枪扫射，水花一过，对方整队减速！';
+    case 'magic': return '「爱你呦」触发美熊计，摆个造型让对手全队看呆停步！';
     case 'beer': return '「大啤酒」换熊换道，不改变应援票。';
     case 'giant': return '「棒棒糖」让小熊变大，单次12秒。';
-    case 'banana': return '「玫瑰」朝对方扔香蕉皮，减速'+teamRules.rose.seconds+'秒，每秒少跑'+(-teamRules.rose.rate)+'米。';
-    case 'emperor': return '「墨镜」穿龙袍坐龙轿，金龙跑道让本队加速'+teamRules.emperor.seconds+'秒。';
-    case 'car': return '「闪耀星辰」开豪华跑车，蓝紫星轨让本队加速'+teamRules.tycoon.seconds+'秒。';
+    case 'banana': return '「玫瑰」扔香蕉皮，对面整队滑倒，爬起来再跑！';
+    case 'emperor': return '墨镜一戴，皇帝降临！龙袍龙轿，金龙领全队加速！';
+    case 'car': return '「闪耀星辰」开出星耀超跑，蓝紫星轨带着全队冲！';
     case 'holdYi': return '「天鹅之梦」换到一二派牵手跑，换道就松手。';
     case 'holdBu': return '「送你花花」换到布布派牵手跑，换道就松手。';
     case 'hold': return '「天鹅之梦」牵一二，「送你花花」牵布布。';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
-import {LIMIT,ROUND,PHOTO} from './gameplay/game.mjs';
+import {LIMIT,ROUND,PHOTO,teamRules} from './gameplay/game.mjs';
 import {track,trackBounds,trackLayer,runningOrder} from './gameplay/field.mjs';
 import {teamScene,startingLine} from './gameplay/paint.mjs';
 import {venues} from './gameplay/venues.mjs';
@@ -172,19 +172,65 @@ test('同一个昵称频繁换派，旧位置不会带着新熊形穿过另一�
   }
 });
 
-test('公主抱无同派观众时搭档颜色跟随发起者，队长仍各领一队',()=>{
-  const g=new LobbyGame({preview:true,runningOrder});
-  gift(g,'小晴','爱你呦');g.tick(WARMUP);g.tick(2);
-  for(const camp of ['yi','bu']){
-    if(g.players[0].camp!==camp)gift(g,'小晴','大啤酒');
-    const s=snap(g);
-    const {group}=teamScene(s,s.now,s.front,new Map());
-    const actor=group.find(a=>a.feature==='hug');
-    assert.equal(actor.partner.white,camp==='yi');
-    assert.equal(actor.partner.camp,camp);
-    assert.equal(group.filter(a=>a.p.pacer).length,2);
-    assert.equal(g.players.length,1);
+test('美熊计先展示送礼者，再让对面全队看向它并原地停住，保留领队与队形',()=>{
+  for(const camp of ['yi','bu'])for(const shape of shapes){
+    const g=new LobbyGame({preview:true,runningOrder});
+    g.trackShape=shape;
+    g.camps.pick('小晴',camp);
+    gift(g,'小晴');gift(g,'糖豆','加油鸭');
+    g.tick(WARMUP);g.tick(6);
+    const slots=new Map();
+    const team=()=>{const s=snap(g);return teamScene(s,s.now,s.front,slots).group};
+    const before=team();
+    gift(g,'小晴','爱你呦');
+    g.tick(.1);
+    const reveal=team();
+    assert.equal(reveal.filter(a=>a.showingOff).length,1);
+    assert.equal(reveal.find(a=>a.showingOff).p.name,'小晴');
+    assert.ok(reveal.every(a=>!a.charmed));
+    g.tick(teamRules.magic.windup);
+    const during=team();
+    const star=during.find(a=>a.showingOff);
+    assert.equal(during.length,8);
+    g.tick(.5);
+    const later=team();
+    for(const a of during){
+      const old=before.find(q=>q.p.id===a.p.id);
+      assert.equal(a.charmed,a.p.camp!==camp);
+      assert.equal(a.p.lane,old.p.lane);
+      if(a.charmed){
+        assert.equal(a.pose,'stand');
+        if(Math.abs(star.x-a.x)>1)assert.equal(a.dir,Math.sign(star.x-a.x));
+        const b=later.find(q=>q.p.id===a.p.id);
+        assert.ok(Math.hypot(b.x-a.x,b.y-a.y)<1e-6);
+      }
+    }
+    assert.equal(g.leader,g.ids.get('糖豆').id);
+    assert.equal(during.filter(a=>a.charmed).length,4);
+    const {showSeconds,seconds,windup}=teamRules.magic;
+    g.tick(showSeconds-.6-windup-.01);
+    assert.equal(team().find(a=>a.showingOff).p.name,'小晴');
+    g.tick(.01);
+    const afterShow=team();
+    assert.ok(afterShow.every(a=>!a.showingOff));
+    assert.equal(afterShow.filter(a=>a.charmed).length,4);
+    g.tick(seconds+windup-showSeconds);
+    assert.ok(team().every(a=>!a.charmed && !a.showingOff && a.pose==='run'));
   }
+});
+
+test('双方同时看呆时跳跃请求不空记，解除后可以重新起跳',()=>{
+  const g=new LobbyGame({preview:true,runningOrder});
+  g.camps.pick('小晴','yi');g.camps.pick('豆豆','bu');
+  gift(g,'小晴');gift(g,'豆豆');
+  g.tick(WARMUP);g.tick(2);
+  gift(g,'小晴','爱你呦');gift(g,'豆豆','爱你呦');
+  g.tick(teamRules.magic.windup);
+  assert.equal(g.jumpOnce().ignored,'jump_unavailable');
+  assert.equal(g.jumpsThisRound,0);
+  g.tick(teamRules.magic.seconds);
+  assert.ok(g.jumpOnce().ok);
+  assert.equal(g.jumpsThisRound,1);
 });
 
 test('单列连同队长不超过四分之一圈，六名队员通过最紧的弯道仍留有空间',()=>{

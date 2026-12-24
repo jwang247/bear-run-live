@@ -62,6 +62,7 @@ const trialGifts=new Map([
   ['rose',{name:'莓莓',gift:'玫瑰'}],
   ['water',{name:'阿浪',gift:'抖音'}],
   ['popper',{name:'小芽',gift:'鲜花'}],
+  ['magic',{name:'小桃',gift:'爱你呦'}],
 ]);
 const mediaId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 

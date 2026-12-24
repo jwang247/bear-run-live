@@ -1,8 +1,9 @@
 // All positions are in 540 × 960 screen space. The moving course camera
 // never scales the timer, captions, scores or gift labels.
+import {isCharmed} from './race-course.mjs';
 import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
-import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL,teamRules} from './game.mjs';
+import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL} from './game.mjs';
 import {giftImages,gifts} from './gifts.mjs';
 import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,giftHeading,ready,wholeMeters} from './host-display.mjs';
 import {campStyle} from './nametags.mjs';
@@ -108,7 +109,7 @@ export function header(c,s,progress,time){
   }
 }
 
-const menuItems=['heart','love','swan','flowers','hug','beer','candy','popper','rose','water','emperor','tycoon']
+const menuItems=['heart','love','swan','flowers','magic','beer','candy','popper','rose','water','emperor','tycoon']
   .map(key=>gifts.find(rule=>rule.icon===key));
 function drawGiftHeading(c,title){
   const {x,y,width}=giftPanel;
@@ -125,32 +126,40 @@ function drawGiftHeading(c,title){
   text(c,lead,start,titleY,13,lead.length*unit,'#a03039',900,'left');
   text(c,title.slice(lead.length),start+lead.length*unit,titleY,13,(title.length-lead.length)*unit,'#6e4628',750,'left');
 }
-// Shorthand leaves a full second line for the target and the time.
-// The directions and durations come from the same rules as the simulation.
-const props={water:'水枪',rose:'香蕉皮',popper:'氮气',emperor:'龙轿',tycoon:'跑车'};
+// Each gift keeps its action as the headline. The small badge is secondary.
+const features={
+  magic:  {tag:'对手看呆',bg:'#ffe4f4',badge:'#ffc4e4',ink:'#982250'},
+  water:  {tag:'对手减速',bg:'#e1f4ff',badge:'#c0e4ff',ink:'#104e87'},
+  rose:   {tag:'对手滑倒',bg:'#fff2cd',badge:'#ffde97',ink:'#863806'},
+  popper: {tag:'本队加速',bg:'#dcf9eb',badge:'#b3ebd7',ink:'#006050'},
+  emperor:{tag:'龙袍登基',bg:'#ffe8d2',badge:'#ffcd92',ink:'#9b2323'},
+  tycoon: {tag:'超级加速',bg:'#f0e7ff',badge:'#dbcbff',ink:'#51318e'},
+};
 function drawGifts(c){
   const {x:left,y:top,width:w,height:h}=giftPanel;
   box(c,left,top,w,h,15,paper,'#fff8dc',1.4,3);
   const column=(w-4)/2;
   menuItems.forEach(({gift,icon:key,action},i)=>{
     const x=left+2+(i%2)*column,y=top+43+33*Math.floor(i/2);
-    const rule=teamRules[key],slow=rule?.rate<0;
-    const ink=slow?'#ae2a35':'#086049';
+    const feature=features[key];
     const start=x+26,available=column-29;
-    if(rule)box(c,x+1,y-15.5,column-2,31,6,slow?'#ffe6df':'#e1f6e5');
-    if(i%2&&!rule)box(c,x,y-12,1,24,.5,'#efe7d4');
+    if(feature)box(c,x+1,y-15.5,column-2,31,6,feature.bg);
+    if(i%2&&!feature)box(c,x,y-12,1,24,.5,'#efe7d4');
     icon(c,key,x+13.5,y,key==='water'?24:22);
-    if(!rule){
+    if(!feature){
       text(c,gift,start,y-7.1,12.8,available,i===0?pink:'#785e49',650,'left');
       text(c,action,start,y+7.1,13.8,available,i===0?pink:'#213c2a',850,'left');
       return;
     }
-    const tag=props[key],tagWidth=tag.length*11+4;
-    text(c,gift,start,y-7.2,13,available-tagWidth-2,'#352e25',800,'left');
+    const {tag,badge,ink}=feature;
+    // Share the top line between the name and badge, including two four-character labels.
+    const unit=Math.min(10.5,(available-6)/(gift.length+tag.length));
+    const tagWidth=tag.length*unit+4;
+    text(c,gift,start,y-7.2,Math.min(13,unit+2.5),available-tagWidth-2,'#352e25',800,'left');
     const tagX=start+available-tagWidth;
-    box(c,tagX,y-13.6,tagWidth,13.4,4,slow?'#ffcfc3':'#b8e9c9');
-    text(c,tag,tagX+2,y-7.1,11.5,tagWidth-4,ink,800,'left');
-    text(c,(slow?'对方减速':'本队加速')+rule.seconds+'秒',start,y+7.2,13.4,available,ink,900,'left');
+    box(c,tagX,y-13.6,tagWidth,13.4,4,badge);
+    text(c,tag,tagX+2,y-7.1,Math.min(11.5,unit+2),tagWidth-4,ink,800,'left');
+    text(c,action,start,y+7.2,15.5,available,ink,900,'left');
   });
 }
 
@@ -242,6 +251,7 @@ export function voteFeedback(){
 // strip so a moving label can never cover a runner or their nickname.
 export function laneStatus(a,t){
   const {slow,quick,ride}=lanePowers(a);
+  if(a.banana>0 || isCharmed(a))return slow;
   if(!slow&&!quick&&!ride)return '';
   // Preserve both short effects when an attack coincides with nitro.
   if(slow && quick)return Math.floor(t/1.2)%2?quick:slow;

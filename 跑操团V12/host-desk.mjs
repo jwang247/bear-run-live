@@ -1,3 +1,4 @@
+import {isCharmed} from './race-course.mjs';
 import {venueFor} from './venues.mjs';
 import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './game.mjs';
 import {raceStanding,wholeMeters,lanePowers} from './host-display.mjs';
@@ -160,7 +161,8 @@ export function hostDesk(refresh){
         const {members,votes,boost,meters}=side;
         const total=members+'人应援 '+votes+'票';
         if(photo)return total+' · '+wholeMeters(meters)+'米';
-        const cheer=boost>0?(lobby?'开跑加速':live?'加速中':'已暂停')+Math.ceil(boost)+'秒':'';
+        const status=!live?'已暂停':isCharmed(side)||side.banana>0?'加速保留':lobby?'开跑加速':'加速中';
+        const cheer=boost>0?status+Math.ceil(boost)+'秒':'';
         return [total,cheer,deskPowers(side)].filter(Boolean).join(' · ');
       };
       const score=lobby?'等待起跑':raceStanding(camps,photo);
@@ -207,7 +209,7 @@ export function hostDesk(refresh){
         (Number.isFinite(c.lastChatMs)?'\n上次单句发布距今 '+Math.floor(c.lastChatMs/1000)+' 秒':''):'')+
       (c?.groupReplies?'\n同问合并发布 '+c.groupReplies+' 条 · 共回应 '+c.groupViewers+' 人次':'')+
       (frame.nextSeats?'\n下场已占 '+frame.nextSeats+' 席（含保留），其中排队 '+frame.waiting+' 人':'')+
-      (h.gifts&&frame.giftWindow==='mixed'?'\n全队加减速最晚到冲线。变大和公主抱时长不足时排到下场。':'')+
+      (h.gifts&&frame.giftWindow==='mixed'?'\n全队效果最晚到冲线。变大时长不足时排到下场。':'')+
       (h.gifts&&frame.giftWindow==='next'?'\n临近合影或合影中，新增礼物排入下场。':'')+
       (a?.ignored?'\n忽略或暂未回应 '+a.ignored+' 条，请结合伴侣核对':'')+
       (a?.failed?'\n未执行 '+a.failed+' 条，请核对原始记录':'')+

@@ -72,7 +72,7 @@ export function trackDuets(g){
       line(['一二','布布，怎么越跑数字越小？','上面写的是离终点还有多远。','那我盼着它变成零。']),
       line(['布布','你想骑着风过终点吗？','风跑得太快，我怕坐不稳。','我给你系根丝带当安全带。']),
       line(['一二','布布，合影的时候借我只耳朵。','要做什么呀？','挡住我头顶翘起来的毛。']),
-      line(['布布','跑道上要是有香蕉皮呢？','小心队伍打滑，会慢下来哦。','我差点以为是点心。']),
+      line(['布布','跑道上要是有香蕉皮呢？','踩中就整队滑倒，爬起来再跑。','我差点以为是点心。']),
       line(['一二','布布，你知道什么是氮气吗？','跑操时能让整队冲得更快。','我还以为是你在叹气呢。']),
       line(['布布','一二，要是龙轿和跑车碰上呢？','各在一队的话，都能加速。','我想试试抬着跑车跑。']),
       line(['一二','布布，跑过一圈记一笔好吗？','行，我画圈，你画小耳朵。','跑完咱们能画一排小熊。']),
@@ -131,9 +131,9 @@ const events={
   cheerYi:[['布布','一二，刚才有人给你加油啦！','心里一下子暖呼呼的。','耳朵也跟着暖啦？']],
   cheerBu:[['一二','布布，刚才那声加油是给你的。','怪不得我心里咚了一下。','我还以为是鼓点呢。']],
   found:[['布布','一二，刚才的图标被找到了。','这回眼力真好呀！','比我找零食还快。']],
-  emperor:[['布布','一二，队伍里怎么多了顶轿子？','这顶龙轿能让全队加速呢。','原来抬轿的熊跑得这么快。']],
-  tycoon:[['一二','布布，跑车也来跑操啦？','这辆车能带着全队加速呢。','小短腿也能跟着车轮跑啦。']],
-  hug:[['布布','一二，刚才的公主抱好稳呀。','两只熊只用一双脚跑。','另外一双负责晃呀晃。']],
+  emperor:[['布布','一二，队伍里怎么多了顶轿子？','皇帝降临，金龙给全队开路啦！','难怪抬轿的熊跑得这么快。']],
+  tycoon:[['一二','布布，跑车也来跑操啦？','星耀超跑带着全队往前冲呢。','小短腿也能跟着车轮跑啦。']],
+  magic:[['布布','一二，刚才那招叫什么呀？','美熊计！一摆造型，对手就看呆。','换我也得停下来多看一眼！']],
   candy:[['一二','布布，刚有只小熊变大啦。','要照相得往后站站吧。','不然相框只剩两只耳朵啦。']],
   love:[['布布','一二，刚才有队友来领跑啦。','我跟着前排的节拍走。','我跟着你的节拍走。']],
   swan:[['布布','一二，你刚牵上谁的手啦？','是队友呀，正好搭个伴。','那我走在旁边陪你。']],
@@ -151,7 +151,10 @@ export function trackEvent(g,kind){
   if(kind==='jump'&&!(g.lobby?.hop||g.jump))return;
   const at=motionAt(g);
   const wall=performance.now(),count=g.players.length;
-  const active=['emperor','tycoon','hug'].includes(kind)?g.effects.find(e=>e.kind===kind&&e.at<=g.now&&g.now<e.until):null;
+  // Magic can expire before the next quiet turn. Only recall an actual
+  // activation, using the same short past-tense window as jumps.
+  if(kind==='magic' && ![g.course.yi,g.course.bu].some(side=>side.magic>0))return;
+  const active=['emperor','tycoon'].includes(kind)?g.effects.find(e=>e.kind===kind&&e.at<=g.now&&g.now<e.until):null;
   const valid=(state,continuing=false)=>{
     const age=motionAt(state)-at;
     // A question already heard can finish its exchange on slower local
@@ -161,7 +164,7 @@ export function trackEvent(g,kind){
     if(gift&&(!state.host.gifts||state.players.length!==count))return false;
     if(roles[kind])return !!state[roles[kind]];
     if(kind==='candy')return state.players.some(p=>p.giant>state.now);
-    if(['emperor','tycoon','hug'].includes(kind))return !!active&&state.effects.includes(active)&&state.now<active.until;
+    if(['emperor','tycoon'].includes(kind))return !!active&&state.effects.includes(active)&&state.now<active.until;
     return true;
   };
   if(!valid(g))return;

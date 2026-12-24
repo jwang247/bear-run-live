@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
 import {WARMUP} from './lobby.mjs';
 import {parseRow,tracker} from './panel-events.mjs';
-import {ROUND,PHOTO,LAP,LIMIT,gifts} from './gameplay/game.mjs';
+import {ROUND,PHOTO,LAP,LIMIT,gifts,teamRules} from './gameplay/game.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 import {seeded} from './gameplay/field.mjs';
 import {isFactIntent} from './intents.mjs';
@@ -280,32 +280,98 @@ test('加速问题只解释应援，旧步速口令不计票，天气和场地�
   assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
 });
 
-test('攻防和氮气问答只解释效果，不发礼物也不投票',()=>{
-  const {g,chat,depart,latest}=boot();
+test('竞速礼物先讲招式和效果，新旧名称都能问，追问时才说具体时长',()=>{
+  const {g,chat,depart,latest,cues}=boot();
   depart();
   for(const [query,intent,line] of [
-    ['鲜花有什么用','flower',/本队氮气加速6秒.*4米/],
-    ['玫瑰有什么用','banana',/对方.*香蕉皮.*3秒.*2米/],
-    ['水枪扫射','water',/水枪.*对方.*5秒.*4米/],
-    ['墨镜','emperor',/龙袍.*龙轿.*金龙.*本队加速60秒/],
-    ['闪耀星辰','car',/跑车.*蓝紫星轨.*本队加速60秒/],
-    ['水枪和香蕉皮叠加吗','attackHelp',/取较强.*6秒.*4秒.*减半/],
-    ['龙轿和跑车叠加吗','rideHelp',/共用.*120秒/],
-    ['加速能叠加吗','boostHelp',/应援.*氮气.*坐骑.*叠加/],
-    ['怎么让对方减速','debuffHelp',/水枪.*5秒.*香蕉皮.*3秒/],
+    ['鲜花有什么用','flower',/氮气爆发.*尾焰.*整队/],
+    ['玫瑰有什么用','banana',/扔香蕉皮.*整队滑倒/],
+    ['水枪扫射','water',/水枪扫射.*对方整队减速/],
+    ['爱你呦','magic',/美熊计.*对手全队看呆停步/],
+    ['爱你哟有什么用','magic',/美熊计.*对手全队看呆停步/],
+    ['美熊计','magic',/爱你呦.*看呆停步/],
+    ['为什么摆造型了','magic',/美熊计.*看呆停步/],
+    ['布布队为什么看呆了','magic',/美熊计.*看呆停步/],
+    ['爱的魔力','magic',/美熊计.*看呆停步/],
+    ['公主抱','magic',/美熊计.*看呆停步/],
+    ['墨镜','emperor',/皇帝降临.*龙袍.*龙轿.*金龙.*全队加速/],
+    ['闪耀星辰','car',/星耀超跑.*蓝紫星轨.*全队/],
+    ['皇帝降临','emperor',/墨镜.*龙轿/],
+    ['皇帝驾到','emperor',/皇帝降临/],
+    ['星耀超跑','car',/闪耀星辰.*星耀超跑/],
+    ['豪华跑车','car',/星耀超跑/],
+    ['怎么让对方减速','debuffHelp',/水枪.*减速.*香蕉皮.*滑倒/],
     ['什么礼物能加速','powerHelp',/鲜花.*墨镜.*闪耀星辰.*本队加速/],
-    ['换派后礼物算谁的','giftCamp',/不加应援票.*送出时.*不转移/]
   ]){
+    const before=cues.length;
     assert.equal(chat(query).intent,intent,query);
     assert.match(latest(),line,query);
+    assert.doesNotMatch(latest(),/秒|每秒|米/);
+    assert.equal(cues.length,before+1,query);
+    assert.ok(speechText(cues.at(-1).cue.roomAnswer),query);
+  }
+  for(const [query,intent,line] of [
+    ['氮气爆发多久','flowerDetails',/加速6秒.*24米/],
+    ['主持人，玫瑰能停几秒？','bananaDetails',/整队滑倒.*一点八秒.*20米/],
+    ['玫瑰减速多久','bananaDetails',/滑倒.*停步一点八秒/],
+    ['水枪减速几秒','waterDetails',/减速5秒.*4米/],
+    ['皇帝降临持续多久','emperorDetails',/皇帝降临.*60秒.*冲线/],
+    ['星耀超跑多少秒','carDetails',/星耀超跑.*60秒.*冲线/],
+    ['水枪和香蕉皮叠加吗','attackHelp',/整队滑倒.*水枪和加速都暂停计时/],
+    ['滑倒时加速还算吗','attackHelp',/暂停计时/],
+    ['一二队滑倒了还能加速吗','attackHelp',/暂停计时/],
+    ['玫瑰和抖音有什么区别','attackCompare',/水枪减速5秒.*停步一点八秒.*20米/],
+    ['玫瑰能连送几次','bananaChain',/3次.*间隔5秒/],
+    ['水枪减速保护','waterGuard',/6秒.*4秒.*减半/],
+    ['美熊计持续多久','magicDetails',/小熊特写五秒.*亮相零点六五秒后对手看呆停步五秒/],
+    ['主持人，看呆几秒？','magicDetails',/看呆停步五秒/],
+    ['爱你呦对手怎么还在跑','magicDetails',/亮相零点六五秒后对手看呆停步五秒/],
+    ['爱你呦展示几秒','magicDetails',/小熊特写五秒/],
+    ['美熊计会少跑多少米','magicDistance',/看呆停步五秒.*常速下少跑约56米/],
+    ['爱你哟能叠加吗','magicChain',/刷新到五秒.*不叠加/],
+    ['看呆时加速还消耗吗','magicOrder',/看呆时加速和水枪都暂停/],
+    ['爱你呦和香蕉皮能一起用吗','magicSlip',/滑倒优先.*起身后继续.*特写照常结束/],
+    ['水枪连送最多多久','waterChain',/15秒.*6秒.*4秒保护/],
+    ['鲜花最多几秒','flowerDetails',/最多攒18秒/],
+    ['龙轿和跑车叠加吗','rideHelp',/共用.*120秒/],
+    ['加速能叠加吗','boostHelp',/应援.*氮气.*坐骑.*叠加/],
+    ['换派后礼物算谁的','giftCamp',/不加应援票.*送出时.*不转移/]
+  ]){
+    const before=cues.length;
+    assert.equal(chat(query).intent,intent,query);
+    assert.match(latest(),line,query);
+    assert.equal(cues.length,before+1,query);
+    assert.ok(speechText(cues.at(-1).cue.roomAnswer),query);
   }
   assert.equal(g.players.length,0);
   assert.equal(g.camps.snapshot().yi.votes+g.camps.snapshot().bu.votes,0);
   g.tick(ROUND-10);
   chat('墨镜');assert.match(latest(),/本场.*冲线/);
-  chat('公主抱');assert.match(latest(),/排到下一场/);
-  g.tick(8);
+  chat('星耀超跑多久');assert.match(latest(),/本场.*冲线/);
+  chat('美熊计');assert.match(latest(),/看呆停步/);
+  chat('棒棒糖');assert.match(latest(),/排到下一场/);
+  g.tick(7);
+  chat('美熊计');assert.match(latest(),/本场美熊计.*冲线/);
+  g.tick(1);
   chat('鲜花');assert.match(latest(),/排到下一场/);
+  chat('水枪几秒');assert.match(latest(),/排到下一场/);
+  chat('美熊计多久');assert.match(latest(),/排到下一场/);
+  chat('美熊计几米');assert.match(latest(),/排到下一场/);
+});
+
+test('带长昵称的礼物问答，后台和待播解说都保留完整结论',()=>{
+  const {chat,depart,latest,cues}=boot();
+  depart();
+  for(const name of ['栗'.repeat(28),'🌱🌸🌼⭐小茶每天开开心心']){
+    for(const query of ['怎么让对方减速','玫瑰和水枪哪个好','美熊计','爱你呦能停几秒','皇帝降临','星耀超跑','鲜花加速多久']){
+      const before=cues.length;
+      assert.ok(chat(query,name).ok);
+      assert.equal(cues.length,before+1,query);
+      const body=cues.at(-1).cue.roomAnswer;
+      assert.ok(latest().endsWith(' · '+body),latest());
+      assert.ok(Array.from(latest()).length<=36);
+    }
+  }
 });
 
 test('最后两秒和合影期间只排礼物，反复发送报名不能占座或改变排位',()=>{
@@ -366,7 +432,7 @@ test('观众之间不能再发起或接受牵手，整行、分片与直接事�
   assert.equal(JSON.stringify([g.snapshot(),g.host.recent,api.summary(),cues]),before);
 });
 
-test('一二和布布各自保留礼物牵手位，公主抱仍优先选择空闲观众，交接只改变对应位置',()=>{
+test('一二和布布各自保留礼物牵手位，美熊计使对手看呆，牵手交接只改变对应位置',()=>{
   const {g,gift,depart,chat,latest}=boot();
   for(const name of ['小雨','小风','小花','小雪'])gift('小心心',name);
   depart();
@@ -380,12 +446,27 @@ test('一二和布布各自保留礼物牵手位，公主抱仍优先选择空�
   assert.equal(d.camp,'bu');
   gift('大啤酒',d.name);
   gift('爱你呦',c.name);
-  assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
+  assert.equal(g.course.bu.magic,teamRules.magic.seconds);assert.equal(g.course.yi.magic,0);
   chat('怎么和一二牵手');assert.match(latest(),/天鹅之梦/);
   chat('怎么和布布牵手');assert.match(latest(),/送你花花/);
   gift('天鹅之梦','小月');
   assert.equal(g.yiMate,g.players.at(-1).id);assert.equal(g.buMate,b.id);
-  assert.equal(g.effects.find(e=>e.kind==='hug').partner,d.id);
+  assert.equal(g.course.bu.magic,teamRules.magic.seconds);assert.equal(g.course.yi.magic,0);
+});
+
+test('美熊计命中前照常加速，看呆后应援凑满才提示保留加速',()=>{
+  for(const waiting of [false,true]){
+    const {g,gift,depart,chat,cues}=boot();
+    depart();g.tick(8);
+    gift('爱你呦','小风');
+    assert.equal(cues.at(-1).cue.topic,'magic');
+    if(waiting)g.tick(teamRules.magic.windup);
+    for(let i=0;i<10;i++)chat('布布加油','小雨');
+    assert.match(cues.at(-1).cue.roomAnswer,waiting?/恢复跑步后加速/:/加速冲呀/);
+    assert.equal(g.course.bu.boost,8);
+    g.tick(2);
+    assert.equal(g.course.bu.boost,waiting?8:8-teamRules.magic.windup);
+  }
 });
 
 test('问答只用受控词条，提问不会制造报名、礼物、地图投票或跳跃',()=>{
@@ -470,7 +551,7 @@ const cases=[
   '我选郁金香','改投海边','我想上台合影','小心心没反应','怎么加入','上场回顾','救布布','再飞高点','布布','一二',
   '纸箱','沙发','窗帘','天气','一二穿什么','什么时候开跑','冲啊','你好','点歌','我在队伍最后一排','跳跃次数',
   '点赞','几人参加','星标是什么','每圈要多久','每轮跑多久','合影','怎么找自己','这个礼物是做什么的','怎么换性别',
-  '怎么和一二牵手','怎么和布布牵手','天鹅之梦','送你花花','水枪扫射','公主抱','换','来点花花','慢走','常速','加速',
+  '怎么和一二牵手','怎么和布布牵手','天鹅之梦','送你花花','水枪扫射','美熊计','换','来点花花','慢走','常速','加速',
 ];
 for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条面板输入和额外重复扫描',t=>{
   t.mock.method(Math,'random',seeded(43000+n)); // Include the initial racecourse and ambient animations.

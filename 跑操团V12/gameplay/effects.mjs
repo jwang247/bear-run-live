@@ -1,4 +1,4 @@
-import {drawBear} from './bears.mjs';
+import {isCharmed,teamRules} from './race-course.mjs';
 import {drawRide,rideExtents} from './rides.mjs';
 import {trackBounds,clampTrackX,track,trackCenterY,isOnCampTrack,box,oval,clamp,ease,TAU,W} from './field.mjs';
 
@@ -13,6 +13,37 @@ function heart(c,x,y,size){
   c.bezierCurveTo(6,-14,20,-5,0,9);c.closePath();
   c.fillStyle='#ff4679';c.strokeStyle='#fffcfb';c.lineWidth=2;c.fill();c.stroke();
   oval(c,-4,-4,2,1.4,'#ffdce7',-.4);c.restore();
+}
+
+// A single heart links the gift sender to the opposite captain. Both ends
+// track the actual runners, including through curved sections of the course.
+export function drawCharm(c,s,group,t){
+  for(const target of ['yi','bu']){
+    const side=s.camps?.[target];
+    if(!(side?.magicShow>0))continue;
+    const actor=group.find(a=>a.p.id===side.magicBy && a.showingOff);
+    if(!actor)continue;
+    const {x,y,size,feature}=actor;
+    const r=feature?actor.h:size*.49;
+    c.save();
+    c.translate(x,y+r*.67);
+    oval(c,0,0,r*1.22,r*.46,'#fff7c166');
+    c.strokeStyle='#ff4679';c.lineWidth=2;c.stroke();
+    oval(c,0,0,r*1.04,r*.37,'#fff4eb55');
+    c.strokeStyle='#fff6e0';c.lineWidth=1.2;c.stroke();
+    c.restore();
+    if(side.magicWindup>0){
+      const captain=group.find(a=>a.p.camp===target && a.p.pacer);
+      if(!captain)continue;
+      const p=1-side.magicWindup/teamRules.magic.windup;
+      for(let i=2;i>=0;i--){
+        const u=ease((p-i*.066)/.97);
+        if(u>0 && u<1)heart(c,x+(captain.x-x)*u,y+(captain.y-y)*u-39*Math.sin(Math.PI*u),27-7*i);
+      }
+    }else if(isCharmed(side)){
+      for(const sign of [-1,1])heart(c,x+sign*(r+4),y-r*.62+Math.sin(t*6+sign)*3,11);
+    }
+  }
 }
 
 // Rides stay upright even on the turns. Both oval and rounded-square bands
@@ -61,11 +92,9 @@ export function arrangeEffects(group,s,t,front){
     if(art){
       const scale=fitRide(a,s.trackShape,group,rides)*(.91+.09*ease(Math.min(t-e.at,e.until-t)/.25));
       Object.assign(a,{feature:e.kind,high:true,scale,half:art.half*scale,h:art.h*scale});
-    }else if(e.kind==='hug'){
-      const partner=e.partner<=-1000?{name:'小熊搭档',white:a.p.white,camp:a.p.camp}:e.partner===-1?{name:'一二',white:true}:e.partner===-2?{name:'布布',white:false}:s.players.find(p=>p.id===e.partner);
-      if(!partner)continue;
-      Object.assign(a,{feature:'hug',partner,high:true,half:44,h:38});
     }else if(e.kind==='water'){
+      // A paused spray keeps its sweep phase, but has no airborne targets.
+      if(isCharmed(s.camps?.[e.targetCamp]) || a.charmed)continue;
       a.high=true;
       const point=track(front+.001,a.p.row,a.p.lane,s.trackShape), here=track(front,a.p.row,a.p.lane,s.trackShape);
       const tangent=Math.atan2(point.y-here.y,point.x-here.x);
@@ -82,7 +111,7 @@ export function arrangeEffects(group,s,t,front){
       for(const {q,start} of shots){
         const i=sweep.indexOf(q.p.id);
         const phase=clamp((elapsed-start-.16)/1.13),arc=4*phase*(1-phase);
-        if(phase<=0||phase>=1||q.feature||q.p.pacer)continue;
+        if(phase<=0||phase>=1||q.feature||q.p.pacer||q.stoppedAt!=null)continue;
         const ahead=track(front-.006*arc,q.p.row,q.p.lane,s.trackShape);
         q.shadow=[q.x,q.y];
         q.x=clampTrackX(q.x+ahead.x-track(front,q.p.row,q.p.lane,s.trackShape).x,26);
@@ -95,7 +124,7 @@ export function arrangeEffects(group,s,t,front){
   const jump=s.jump;
   if(jump && t>=jump.at && t<jump.until){
     const a=byId.get(jump.id);
-    if(a && !a.feature && !a.shadow && !a.p.mate && !a.isLeader &&
+    if(a && !a.charmed && !a.showingOff && a.stoppedAt==null && !a.feature && !a.shadow && !a.p.mate && !a.isLeader &&
        a.size<55 && (a.pose==='run'||a.pose==='stand') &&
        !s.effects.some(e=>e.at<=t && e.until>t && (e.id===a.p.id || e.targets?.includes(a.p.id)))){
       const u=clamp((t-jump.at)/(jump.until-jump.at));
@@ -153,22 +182,8 @@ export function drawLink(c,a,b,t){
 }
 
 export function drawFeature(c,a,t){
-  const {x,y,dir,p,feature,partner}=a;
-  if(feature!=='hug')return drawRide(c,feature,x,y,dir,p.white,t,a.scale);
-  const bounce=Math.sin(t*7)**2*2;
-  oval(c,x,y+28,29,5,'#54270936');
-  drawBear(c,x-dir*9,y+3,55,{time:t,strideTime:t,dir,camp:p.camp,white:p.white,paired:true});
-  c.save();c.translate(x+dir*12,y+4-bounce);c.rotate(dir*.90);
-  drawBear(c,0,0,41,{pose:'stand',time:t,camp:partner.camp,white:partner.white,dir:-dir});c.restore();
-  for(const off of [-5,23]){
-    oval(c,x+dir*off,y+13-bounce,5.8,4.1,'#532917',-.25*dir);
-    oval(c,x+dir*off,y+13-bounce,4.6,3.1,p.white?'#fffaf8':'#e6b090',-.25*dir);
-  }
-  for(let i=0;i<3;i++){
-    const u=(t*.84+i/3)%1;
-    c.save(); c.globalAlpha=Math.sin(u*Math.PI);
-    heart(c,x+dir*(23+i*5),y-13-u*26,9+i*2); c.restore();
-  }
+  const {x,y,dir,p,feature}=a;
+  drawRide(c,feature,x,y,dir,p.white,t,a.scale);
 }
 
 function jet(c,x,y,X,Y,phase,t,life){

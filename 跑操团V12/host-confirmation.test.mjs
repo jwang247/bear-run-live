@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
 import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './gameplay/game.mjs';
 import {raceStanding,wholeMeters,lanePowers} from './gameplay/host-display.mjs';
+import {isCharmed,teamRules} from './gameplay/race-course.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 
 const source=readFileSync(new URL('./host-desk.mjs',import.meta.url),'utf8');
@@ -36,7 +37,7 @@ function desk(){
   const code=source.replace(/^import .*$/gm,'').replace('export function hostDesk','function hostDesk');
   const hostDesk=new Script(code+'\nhostDesk').runInNewContext({
     document:{getElementById:el,documentElement:{hasAttribute:()=>false}},
-    fetch,AbortSignal,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
+    fetch,AbortSignal,isCharmed,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
   });
   const ui=hostDesk(()=>{});
   const frame={round:1,phase:'race',players:[],distance:0,elapsed:0,host:{ready:true,gifts:false}};
@@ -89,6 +90,11 @@ test('主持台按赛程预计冲线时间，即使票数和整秒不变也更�
   assert.match(el('campStats').textContent,/水枪↓5秒 龙轿↑60秒.*氮气↑6秒/);
   ui.frame({...frame,camps:{...power,yi:{...power.yi,theme:'tycoon'}},remaining:309.1});
   assert.match(el('campStats').textContent,/跑车↑60秒/);
+  ui.frame({...frame,camps:{...power,bu:{...power.bu,boost:8,magic:teamRules.magic.seconds,magicWindup:teamRules.magic.windup}},remaining:309.1});
+  assert.match(el('campStats').textContent,/布布派.*加速中8秒/);
+  assert.doesNotMatch(el('campStats').textContent,/看呆|加速保留/);
+  ui.frame({...frame,camps:{...power,bu:{...power.bu,boost:8,magic:teamRules.magic.seconds}},remaining:309.1});
+  assert.match(el('campStats').textContent,/布布派.*加速保留8秒.*看呆5秒/);
   ui.frame({...frame,camps:{...camps,finished:true,winner:'yi',
     yi:{...camps.yi,meters:8000},bu:{...camps.bu,meters:7984,boost:0}},phase:'photo',remaining:0});
   assert.match(el('campStats').textContent,/8000米.*7984米.*一二率先冲线/);

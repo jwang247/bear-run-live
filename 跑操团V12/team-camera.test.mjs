@@ -256,7 +256,7 @@ for(const shape of ['oval','square']){
     assert.ok(ten>eight && ten>eighteen && eighteen>full);
   });
 
-  test(shape+' · 牵手、龙轿、跑车、氮气、变大及水枪按实际动作取景',()=>{
+  test(shape+' · 牵手、龙轿、跑车、看呆、氮气、变大及水枪按实际动作取景',()=>{
     const g=game(shape,9,['天鹅之梦','送你花花','墨镜','闪耀星辰','鲜花','棒棒糖','抖音','爱你呦']);
     const slots=new Map();
     let camera;
@@ -265,11 +265,14 @@ for(const shape of ['oval','square']){
       g.tick(.04);
       const s=snapshot(g);
       const {group}=teamScene(s,s.now,s.front,slots);
-      for(const a of group)if(a.feature)seen.add(a.feature);
+      for(const a of group){
+        if(a.feature)seen.add(a.feature);
+        if(a.charmed)seen.add('magic');
+      }
       camera=teamCamera(group,camera,.04);
       allInFrame(group,camera);
     }
-    assert.deepEqual(seen,new Set(['hug','emperor','tycoon']));
+    assert.deepEqual(seen,new Set(['magic','emperor','tycoon']));
   });
 }
 

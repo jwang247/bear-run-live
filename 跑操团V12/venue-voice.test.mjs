@@ -112,7 +112,7 @@ test('Offline request fixtures whitelist prompts and reject invented events and 
 });
 test('Run answers retain all locally grounded gift rules and avoid stale race-only instructions',async t=>{
   const f=setup(t,{mode:'ai'});
-  const questions=['duration','like','freePlay','leader','water','flower','hug','beer','giant','banana','emperor','car','holdYi','holdBu','photoHelp','jumpHelp','weather','capacity','duration','like','lapTotal','lapDuration','haltHelp','napHelp'];
+  const questions=['duration','like','freePlay','leader','water','flower','magic','beer','giant','banana','emperor','car','holdYi','holdBu','photoHelp','jumpHelp','weather','capacity','duration','like','lapTotal','lapDuration','haltHelp','napHelp'];
   let sec=24;
   for(const fact of questions){
     f.at(sec);sec+=6;
