@@ -230,7 +230,11 @@ function distanceRuler(shape,camp,wide) {
   return result;
 }
 
-export const runnerSize=(packed,weather='sun')=>(weather==='sun'?58:55)-(packed?9:0);
+// Leave room for winter hats. In two files each runner gets a 54-unit lane.
+export function runnerSize(packed,weather='sun'){
+  if(packed)return weather==='sun'?53:52;
+  return weather==='sun'?69:65;
+}
 
 // One coloured band per team. In crowded races stagger two files inside
 // that same band. Even a completely empty opposing lane stays off limits.
@@ -259,11 +263,11 @@ export function runningOrder(state,front=state.front??0) {
       Object.assign(p,{lane,baseRow,lag,row:baseRow+lag});
     };
     const first={...captain,mate:mate?.id??0};
-    place(first,gap,centre-(mate?sign*.45:0));
+    place(first,gap,centre-(mate?sign*fileOffset:0));
     captains.push(first);
     if(mate){
       mate.mate=first.id;
-      place(mate,gap,centre+sign*.45);
+      place(mate,gap,centre+sign*fileOffset);
     }
     const head=file.find(p=>p.id===leader);
     if(head)place(head,gap-duckGap);

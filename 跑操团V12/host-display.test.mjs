@@ -7,7 +7,7 @@ import {hostStatus,ready,giftsActive,photoResult,campPanel} from './gameplay/hos
 import {giftPanel,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {captionLabel} from './dialogue-caption.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
-import {runningOrder} from './gameplay/field.mjs';
+import {runnerSize,runningOrder} from './gameplay/field.mjs';
 
 globalThis.Image=class {};
 globalThis.Path2D=class {};
@@ -458,7 +458,7 @@ test('多人同时热身入队各走自己的跑道，临开跑连续落位，�
     assert.equal(before.length,3);
     assert.equal(new Set(before.map(a=>a.p.lane)).size,2);
     assert.equal(new Set(before.map(a=>a.shadow.map(Math.round).join(','))).size,3);
-    const fullSize=g.weather==='sun'?58:55;
+    const fullSize=runnerSize(false,g.weather);
     assert.ok(before.every(a=>a.high && a.busyArrival && a.size>=fullSize && a.size<=fullSize+10 && a.y<a.shadow[1]));
     g.tick(g.lobby.remaining);
     const after=entryFrame(g);

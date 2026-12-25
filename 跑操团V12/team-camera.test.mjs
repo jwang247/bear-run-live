@@ -183,6 +183,24 @@ test('牵手换到对应队长的跑道和熊形，加油鸭在自己阵营最�
   }
 });
 
+test('全景放大后单列队长和队员清晰，两组牵手并排绕一圈也留在取景框内',()=>{
+  for(const shape of ['oval','square'])for(const weather of ['sun','snow']){
+    const normal=game(shape,2),paired=game(shape,2,['天鹅之梦','送你花花']);
+    normal.tick(10);paired.tick(10);
+    const s={...snapshot(normal),weather},t={...snapshot(paired),weather};
+    const {group}=teamScene(s,s.now,0,new Map());
+    for(const {p,size} of group)assert.equal(size,(weather==='sun'?69:65)+(p.pacer?12:0));
+    for(let i=0;i<360;i++){
+      const scene=teamScene(t,t.now,i/360,new Map());
+      allInFrame(scene.group,teamCamera());
+      const four=scene.group.filter(a=>a.p.mate);
+      assert.equal(four.length,4);
+      for(const [j,a] of four.entries())for(const b of four.slice(j+1))
+        assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>(a.size+b.size)*.41);
+    }
+  }
+});
+
 test('两派人数悬殊或满员时领取独立位置，弯道上不挤出画面',()=>{
   for(const shape of ['oval','square']){
     const g=game(shape,LIMIT);

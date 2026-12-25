@@ -222,11 +222,13 @@ export function cast(s,front,t,slots,order) {
     let {x,y,dir}=position;
     const age=arrivalClock-p.warmHeartAt;
     // Leave room for a second file on crowded tracks. Keep pacers prominent.
-    const baseSize=mix(runnerSize(p.packed,s.weather),32,p.density??0);
+    // Hand-holding pairs share a row, including when both teams line up.
+    const baseSize=p.mate?(s.weather==='sun'?58:56):mix(runnerSize(p.packed,s.weather),36,p.density??0);
+    const captainBonus=p.mate?10:12;
     const arriving=age>=-1e-6 && age<2.6;
     if(waiting){
       const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
-      const size=baseSize+(p.pacer?10:high?9:0);
+      const size=baseSize+(p.pacer?captainBonus:high?9:0);
       const runner={p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false};
       if(arriving)heartArrival(runner,age,front,slot,s.trackShape,busy);
       result.push(runner);
@@ -234,7 +236,7 @@ export function cast(s,front,t,slots,order) {
     }
     const dressed=s.weather!=='sun';
     let pose='run', size=baseSize, progress=0;
-    if (p.pacer || isLeader) size+=10;
+    if (p.pacer || isLeader) size+=captainBonus;
     const high=p.highlight>t;
     // Selection changes the local pose without stealing the group camera.
     if(high&&!p.companion&&!p.pacer&&p.joined+1<t){

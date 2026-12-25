@@ -273,8 +273,8 @@ test('直道每派宽 108 逻辑像素，两列中心相隔 54，放大的单列
     const both=frame().filter(a=>!a.p.pacer);
     for(const before of single){
       const after=both.find(a=>a.p.id===before.p.id);
-      assert.equal(before.size,g.weather==='sun'?58:55);
-      assert.equal(after.size,before.size-9);
+      assert.equal(before.size,g.weather==='sun'?69:65);
+      assert.equal(after.size,g.weather==='sun'?53:52);
       assert.ok(after.size<54 && after.p.packed);
     }
     for(const [side,edge] of [['yi',-.5],['bu',1]]){
