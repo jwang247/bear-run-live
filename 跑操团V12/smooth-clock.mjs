@@ -6,6 +6,8 @@ export const VIDEO_FPS = 45;
 // An audio packet alone isn't evidence that the canvas is still rendering.
 export const outputTimeoutMs=1200;
 export const nativeGraceMs=5000;
+// Only the child process with a live private pipe gets this longer window.
+export const pipeGraceMs=15000;
 export function outputFresh(last,now){
   return Number.isFinite(last) && now>=last && now-last<outputTimeoutMs;
 }

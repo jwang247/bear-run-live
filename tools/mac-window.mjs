@@ -2,16 +2,29 @@ import {spawn} from 'node:child_process';
 import {loadPresenter} from './host-voice/presenter.mjs';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
+import {appendFile,rename,stat} from 'node:fs/promises';
 import {createStage, check} from '../跑操团V12/stage-feed.mjs';
 import {connectReader,openDesk} from '../跑操团V12/start.mjs';
 
-const stage=createStage({localPanel:true,windowMode:true,readerFactory:connectReader,commentaryOptions:{presenter:loadPresenter()}});
+// Fixed event codes, timestamps and elapsed milliseconds only. Rotate the
+// local log once; never let a disk error interrupt the race or an input scan.
+const healthFile=fileURLToPath(new URL('../.mac-runtime/stage-health.jsonl',import.meta.url));
+let writing=Promise.resolve();
+function onHealth(entry){
+  writing=writing.then(async()=>{
+    const size=await stat(healthFile).then(s=>s.size,e=>{if(e.code==='ENOENT')return 0;throw e;});
+    if(size>=128*1024)await rename(healthFile,healthFile+'.previous');
+    await appendFile(healthFile,JSON.stringify(entry)+'\n',{mode:0o600});
+  }).catch(()=>{});
+}
+const stage=createStage({localPanel:true,windowMode:true,onHealth,readerFactory:connectReader,commentaryOptions:{presenter:loadPresenter()}});
 let player, closing=false;
 async function quit() {
   if(closing)return;
   closing=true;
   if(player?.pid && player.exitCode===null)player.kill();
   await stage.stop();
+  await writing;
 }
 try{
   if(process.platform!=='darwin')throw Error('仅限 Mac 使用');

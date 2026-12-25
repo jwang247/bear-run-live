@@ -286,7 +286,7 @@ import {captionParts,captionLabel,drawPhotoCaption} from './dialogue-caption.mjs
 import {renderer,syncWarmHearts} from './paint.mjs';
 import {stageMedia,gifts,WARMUP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS} from './game.mjs';
 import {RunAudio,defaults} from './sound.mjs';
-import {VIDEO_FPS,motionClock,previewClock,outputFresh,nativeGraceMs} from './smooth-clock.mjs';
+import {VIDEO_FPS,motionClock,previewClock,outputFresh,nativeGraceMs,pipeGraceMs} from './smooth-clock.mjs';
 import {connectFrames} from './stage-stream.mjs';
 import {Dialogue,reportSpeech,formatShares} from './dialogue.mjs';
 const displayTime=motionClock();
@@ -756,7 +756,7 @@ function draw(frameIndex,stamp){
   // Keep a playing voice intact on a short delay. The meter and all
   // new replies still require fresh frames, never a grace-period sample.
   const mediaFresh=outputFresh(received,now) ||
-    (nativeWindow && now>=received && now-received<nativeGraceMs);
+    (nativeWindow && now>=received && now-received<(raceLink?pipeGraceMs:nativeGraceMs));
   if(stageMedia(state) && !mediaFresh)lostFeed();
   const t=displayTime(state,received,stamp??now,frameIndex);
   const online=stageMedia(state) && mediaFresh;

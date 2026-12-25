@@ -1,5 +1,6 @@
 const maxPendingReceipts=3;
 const no=reason=>({ok:false,reason});
+const emptyNotices=()=>({version:0,check:0,unclear:0,gap:0,missed:0});
 
 // One automatic session per game. The director owns recovery decisions.
 export class HostSession {
@@ -16,7 +17,7 @@ export class HostSession {
     this.skipped=0;
     this.grouped=0;
     this.batch=null;
-    this.notices={version:0,check:0,unclear:0};
+    this.notices=emptyNotices();
     this.receipts=0;
     game.paused=!this.ready;
   }
@@ -35,12 +36,12 @@ export class HostSession {
     this.reason=reason;
     if(reason==='closed'){
       this.recent.length=0;
-      this.notices={version:0,check:0,unclear:0};
+      this.notices=emptyNotices();
     }
     return {ok:true};
   }
   attention(key,count=1){
-    if(!this.ready||!['check','unclear'].includes(key))return;
+    if(!this.ready||!['check','unclear','gap','missed'].includes(key))return;
     this.notices[key]+=count;
     this.notices.version++;
   }
@@ -50,7 +51,7 @@ export class HostSession {
     if(!this.ready)return no('paused');
     if(action==='dismiss'){
       if(value!==this.notices.version)return no('stale');
-      this.notices.check=this.notices.unclear=0;
+      this.notices={...emptyNotices(),version:value};
     }else if(action==='guide'&&typeof value==='boolean'){
       g.activities.enabled=value;
       g.activities.reset();

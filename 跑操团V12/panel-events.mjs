@@ -197,23 +197,30 @@ function overlap(oldRows,newRows) {
 }
 export function tracker({seed=randomUUID(),conversation=false,singleChat=false}={}) {
   const previous=new Map();
+  // Private evidence only. No new fields on the event or in /status. A
+  // reconstructed ordinal alone cannot establish a gift across a gap.
+  const confirmed=new WeakSet();
   // Mac rows have no transaction ID. Keep only bounded, in-memory hashes
   // of ordered gift views. Scrolling back and then forward can look exactly
   // like appending to a suffix, even when the visible row numbers changed.
   const giftViews=new Set();
   let initial=true,serial=0,lastGifts=[],reattaching=false,previousScan=null,hadGiftRows=false;
-  const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0};
+  const health={visible:0,readable:0,identified:0,dispatched:0,reattachments:0,gapRows:0};
   const glasses=health.glasses={passed:0,baseline:0,unreadable:0,recovered:0,lastPassedAt:null,lastUnreadableAt:null};
   const badRows=new Set(),unclearRows=new Set();
   health.unclearGifts=0;
   return {
     health,
+    confirmedGift:item=>confirmed.has(item),
     // The Mac reader keeps its serial number monotonic across broadcasts.
     // Drop only the old tail, never the receipt keys or same-room history.
-    beforeBroadcast(){lastGifts=[];reattaching=false;hadGiftRows=false;},
+    beforeBroadcast(){lastGifts=[];reattaching=false;hadGiftRows=false;previousScan=null;},
     reset(){ if(!initial)health.reattachments++; initial=true; reattaching=lastGifts.length>0; },
-    tick(rows,now=Date.now()){
+    tick(rows,now=Date.now(),fromEmpty=false,liveMacPanel=false){
       const events=[],items=[],gifts=[];
+      // Only the same native reader can prove an append after a page it
+      // withheld as ambiguous. A larger local number alone proves nothing.
+      const tail=liveMacPanel ? lastGifts.at(-1)?.ref?.split('.') : null;
       const occurrences=new Map();
       health.visible=health.readable=health.identified=0;
       for(const row of rows) {
@@ -268,7 +275,12 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         occurrences.set(bucket,nth+1);
         if(timedCheer)rowKey+=':'+nth;
         const key=hash([row.area,ref ? 'node:'+ref : rowKey||('similar-'+nth),fingerprint].join('|'));
-        const item={key,ref,action,fingerprint,fallback:!ref&&!row.key,stamp:row.key};
+        // A previously withheld line can appear above an already visible
+        // anchor when its combo grows. Swift emits only its proven delta.
+        const sameReader=tail && row.anchored===true && ref?.startsWith(tail[0]+'.');
+        const delta=sameReader && row.baselineDelta===true;
+        const anchored=sameReader && (delta || Number(ref.split('.')[1])>Number(tail[1]));
+        const item={key,ref,action,fingerprint,fallback:!ref&&!row.key,stamp:row.key,anchored,delta};
         items.push(item);
         if(action.type==='gift'){
           health.readable++;
@@ -288,7 +300,10 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
       // the same history is a baseline, not a second series of transactions.
       const anchors=new Set(lastGifts.filter(g=>g.ref).map(g=>g.key));
       const anchor=gifts.findLastIndex(g=>g.ref&&anchors.has(g.key));
-      const shift=anchor<0 ? overlap(lastGifts,gifts) : 0;
+      // A proven new row may have exactly the same sender and gift as the
+      // old tail. Never alias that distinct native slot to the old combo.
+      const appendedAt=gifts.findIndex(g=>g.anchored);
+      const shift=anchor<0 ? overlap(lastGifts,appendedAt<0?gifts:gifts.slice(0,appendedAt)) : 0;
       // The Mac panel can show fewer rows after scrolling without appending
       // a new row. Preserve the surviving suffix's cumulative count even
       // when its old same-name ordinal has changed (×1,×2 → ×2).
@@ -320,13 +335,14 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
         // under the same size cap as node IDs, beyond the chat timeout.
         item.record={count,token,seen:now,retain:!!ref||(gift&&item.fallback)};
         previous.set(key,item.record);
-        const uncertain=(gift && replay) || (initial && !(gift && ref && (anchor>=0 || rebuilt))) ||
-          (gift && ref && !old && index<anchor) ||
-          (gift && ref && reattaching && anchor<0 && !rebuilt);
+        const firstAfterEmpty=fromEmpty && !lastGifts.length && !old;
+        const uncertain=(gift && replay) || (initial && !(gift && ref && (anchor>=0 || rebuilt || firstAfterEmpty || item.anchored))) ||
+          (gift && ref && !old && index<anchor && !item.delta) ||
+          (gift && ref && reattaching && anchor<0 && !rebuilt && !item.anchored);
         if(uncertain){
           // The panel can scroll through all old anchors during a short stall.
-          // Only a previously unseen, time-stamped row newer than the last
-          // good scan can bridge this gap. Never replay the startup history.
+          // Without native evidence, only an unseen time-stamped row newer
+          // than the last good scan can bridge a gap. Never replay history.
           const parts=gift && ref && !old && typeof item.stamp==='string' &&
             /^time:([01]\d|2[0-3]):([0-5]\d):([0-5]\d):\d+$/u.exec(item.stamp);
           let fresh=false;
@@ -336,7 +352,14 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
             if(+stamp>now)stamp.setDate(stamp.getDate()-1);
             fresh=+stamp>previousScan && +stamp<=now;
           }
-          if(!fresh){if(action.gift==='墨镜')glasses.baseline++;continue;}
+          if(!fresh){
+            // Skipped on reattachment, not the initial history, an exact
+            // replay, or older rows revealed above a surviving anchor.
+            if(gift && previousScan!==null && (initial || reattaching) && !replay &&
+               anchor<0 && !rebuilt)health.gapRows++;
+            if(action.gift==='墨镜')glasses.baseline++;
+            continue;
+          }
           if(action.gift==='墨镜')glasses.recovered++;
         }
         const uid='panel:'+hash(seed+'|'+action.name);
@@ -344,14 +367,20 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           action.count=count-(old?.count||0);health.dispatched++;
           if(action.gift==='墨镜'){glasses.passed+=action.count;glasses.lastPassedAt=now;}
         }
-        events.push({...action,uid,id:'row:'+token+'-'+count});
+        const event={...action,uid,id:'row:'+token+'-'+count};
+        if(gift && ref)confirmed.add(event);
+        events.push(event);
       }
       if(gifts.length){
         lastGifts=gifts.map(({key,ref,fingerprint,record,fallback})=>({key,ref,fingerprint,record,fallback}));
         reattaching=false;
       }
       hadGiftRows=gifts.length>0;
-      initial=false;previousScan=now;
+      initial=false;
+      // Empty/chat-only scans after a disconnect say nothing about the
+      // gift list. Preserve the last good comparison time, including its
+      // 30-second limit, until the gift area actually comes back.
+      if(!reattaching)previousScan=now;
       for(const [k,v] of previous) if(!v.retain && now-v.seen>90000)previous.delete(k);
       while(previous.size>4096)previous.delete(previous.keys().next().value);
       return events;

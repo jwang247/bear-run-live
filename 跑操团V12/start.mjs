@@ -16,10 +16,12 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
     ['--pipe', String(process.pid)], {windowsHide:true,stdio:['ignore','pipe','ignore']}), track = tracker({conversation:true,singleChat:true})) {
   let connected = false, closing = false, child, retry, last = 0, panelPid, seenBroadcast=false;
   const health=track.health??{};
+  let lastEmpty=null;
   Object.assign(health,{goodReads:0,peakReadMs:0,failures:0,lastIssue:null,lastIssueAt:null,
     lastIssueStage:null,workerRestarts:0,lastRestartAt:null,peakGuardMs:0});
   interactions.setReaderHealth(health);
   function offline(reason='invalid') {
+    if(!['window','panel','layout','read_error','slow'].includes(reason))lastEmpty=null;
     if(!closing){
       health.lastIssue=reason;
       health.lastIssueAt=Date.now();
@@ -33,12 +35,12 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
   function launch() {
     if (closing) return;
     let workerRestarts=0;
-    last=Date.now();
+    last=performance.now();
     const proc=child=read();
     const lines=createInterface({input:proc.stdout,crlfDelay:Infinity});
     lines.on('line',line=>{
       if(closing||child!==proc) return;
-      last=Date.now();
+      last=performance.now();
       try {
         if(line.length>200000) return offline();
         const frame=JSON.parse(line);
@@ -56,7 +58,8 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         if(!Array.isArray(frame.rows) || frame.rows.length>600) return offline();
         // A replacement of the Mac app is not a momentary read failure.
         // Keep process identity private to this pipe, never in status or logs.
-        if(panelPid!==undefined && panelPid!==frame.panelPid)offline('app_changed');
+        const samePanel=panelPid!==undefined && panelPid===frame.panelPid;
+        if(panelPid!==undefined && !samePanel)offline('app_changed');
         panelPid=Number.isSafeInteger(frame.panelPid) && frame.panelPid>0 ? frame.panelPid : undefined;
         if(!connected) track.reset();
         if(mac && panelPid && frame.emptyBeforeBroadcast===true && frame.axGifts===0 &&
@@ -68,13 +71,30 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
           seenBroadcast=true;
         }
         const previous=health.unclearGifts??0;
-        const items=track.tick(frame.rows);
+        // A real empty placeholder is stronger than a scan with no rows.
+        // Only a short gap in the same active app can bridge a first gift.
+        const active=!!panelPid && frame.broadcastActive===true;
+        const fromEmpty=active && !connected && lastEmpty!==null && last-lastEmpty<30_000;
+        lastEmpty=active && frame.confirmedEmpty===true && frame.axGifts===0 &&
+          frame.rows.every(row=>row?.area==='chat')?last:null;
+        // Swift can see a stable, disjoint page that it cannot safely send
+        // as receipts. Count that signal once, never infer it from axGifts.
+        const gap=mac && samePanel && !frame.emptyBeforeBroadcast &&
+          Number.isSafeInteger(frame.giftGapRows) && frame.giftGapRows>0 && frame.giftGapRows<=600
+          ? frame.giftGapRows : 0;
+        const before=health.gapRows??0;
+        const items=track.tick(frame.rows,Date.now(),fromEmpty,mac && samePanel && active);
+        if(gap)health.gapRows=(health.gapRows??0)+gap;
         connected=true;
         health.goodReads++;
         interactions.bindPanel?.(panelPid??0);
-        interactions.heartbeatUpdate({connected:true});
+        // An unclear receipt on the confirming scan must block recovery
+        // before the director can release any held gifts.
         if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
-        for (const item of items) interactions.event(item);
+        const skipped=(health.gapRows??0)-before;
+        if(skipped>0)interactions.giftGap?.(skipped);
+        interactions.heartbeatUpdate({connected:true});
+        for (const item of items) interactions.event(item,track.confirmedGift?.(item)===true);
       } catch { offline(); }
     });
     function lost(){
@@ -90,7 +110,7 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
   const watchdog=setInterval(()=>{
     // Allow V7 to report a slow read itself at 5.5 s. A dead pipe must
     // still fail closed before the ten-second source expiry.
-    if(child && Date.now()-last>7000) {offline('timeout');child.kill();}
+    if(child && performance.now()-last>7000) {offline('timeout');child.kill();}
   },1000);
   return () => {
     closing=true;

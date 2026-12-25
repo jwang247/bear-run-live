@@ -25,9 +25,10 @@ function desk({now=Date.now,status}={}){
     });
     return elements.get(id);
   }
-  const gifts=el('hostGifts'),dialog=el('deskConfirm');
+  const gifts=el('hostGifts'),dialog=el('deskConfirm'),dismiss=el('dismiss');
   gifts.dataset.host='gifts';
-  el('hostPanel').querySelectorAll=()=>[gifts];
+  dismiss.dataset.host='dismiss';
+  el('hostPanel').querySelectorAll=()=>[gifts,dismiss];
   dialog.showModal=()=>{assert.ok(!dialog.open);dialog.open=true};
   const fetch=async(path,request)=>{
     if(path==='/status')return {json:status};
@@ -49,6 +50,16 @@ function desk({now=Date.now,status}={}){
     dialog.returnValue=value;dialog.open=false;dialog.onclose();
   }};
 }
+test('权限恢复或换房后明确提示礼物仍关闭，手动确认后清除提示',()=>{
+  const t=desk();
+  const s={...t.director,available:true,ready:true,output:true,gifts:false,reconfirmReason:'permission'};
+  t.ui.status({director:s});
+  assert.match(t.el('safetyHint').textContent,/礼物反馈已关闭.*读取权限失效/);
+  assert.equal(t.el('safetyHint').dataset.alert,'true');
+  t.ui.status({director:{...s,reconfirmReason:'',gifts:true}});
+  assert.doesNotMatch(t.el('safetyHint').textContent,/礼物反馈已关闭/);
+  assert.deepEqual(t.calls,[]);
+});
 test('等待确认时可继续刷新画面，取消或 Esc 不开启，确认仅发送一次',()=>{
   const t=desk();
   t.gifts.onclick();
@@ -151,6 +162,110 @@ test('上一场已结束时正确提示等待面板，连通后清除过期的�
   assert.match(t.el('inputExplain').textContent,/重新确认/);
   t.ui.status({director:t.director,reader});
   assert.doesNotMatch(t.el('hostHint').textContent,/已结束/);
+});
+test('主持台显示最近三次连接变化和礼物补记，诊断只引用已知中文状态和数字',()=>{
+  const t=desk();
+  const healthLog=[
+    {kind:'open',at:1000,reason:'manual'},
+    {kind:'desk_lost',reason:'desk',at:2000},
+    {kind:'desk_back',reason:'desk',at:2063,durationMs:63},
+    {kind:'resume',reason:'敏感错误',at:6000,durationMs:2300,name:'访客名字'},
+  ];
+  const director={...t.director,healthLog,giftRecovery:{pending:1,recovered:2,missed:3}};
+  t.ui.status({director});
+  const text=t.el('hostMetrics').textContent;
+  assert.match(text,/待确认 1 条.*已补记 2 条\n未补记 3 条，请核对伴侣记录/);
+  assert.match(text,/\d\d:\d\d:\d\d 互动恢复 · 2.3 秒\n.*主持台已重连 · 63 毫秒\n.*主持台断线/);
+  assert.doesNotMatch(text,/启动跑操|敏感错误|访客名字/);
+  assert.equal(healthLog[0].kind,'open');
+  assert.deepEqual(t.calls,[]);
+  t.ui.status({director:{...t.director,healthLog:[{kind:'pause',reason:'原始错误',at:1000},{kind:'toString',at:9000},null],
+    giftRecovery:{pending:'原始错误',recovered:-1,missed:4}}});
+  assert.doesNotMatch(t.el('hostMetrics').textContent,/原始错误|toString|function|NaN/);
+  t.ui.status({preview:true,director});
+  assert.doesNotMatch(t.el('hostMetrics').textContent,/最近连接记录|重连礼物/);
+});
+test('礼物页换页后在主持台提示新旧不明，收起只提交当前提醒版本，回执保留历史',()=>{
+  const t=desk();
+  t.frame.host.reason='ready';
+  const director={...t.director,gifts:true,notices:{gap:1,version:4},
+    giftRecovery:{missed:2,unverified:3,lastUnverifiedAt:12000,name:'私人昵称'}};
+  t.ui.status({director});
+  assert.equal(t.el('hostState').textContent,'礼物待核对');
+  assert.equal(t.el('hostPanel').dataset.live,'review');
+  assert.equal(t.el('attention').hidden,false);
+  assert.match(t.el('attentionText').textContent,/1 条礼物记录无法确认新旧.*未自动计入.*核对直播伴侣.*无需重复送礼.*收起提醒不会补记/);
+  assert.match(t.el('hostHint').textContent,/新礼物仍会计入/);
+  assert.equal(t.gifts.textContent,'关闭礼物反馈');
+  assert.deepEqual(t.calls,[]);
+  t.el('dismiss').onclick();
+  assert.deepEqual(t.calls,[{action:'dismiss',value:4,round:1,phase:'race'}]);
+  t.ui.status({director:{...director,notices:{gap:0,version:4}}});
+  assert.equal(t.el('attention').hidden,true);
+  assert.equal(t.el('hostState').textContent,'互动已启用');
+  assert.equal(t.el('hostPanel').dataset.live,'true');
+  assert.match(t.el('hostMetrics').textContent,/未补记 2 条.*\n礼物记录新旧不明 · 累计 3 条 · 最近 \d\d:\d\d:\d\d（本机时间）/);
+  assert.doesNotMatch(t.el('hostMetrics').textContent,/私人昵称/);
+});
+test('重连未补记也要在顶部提示，与无法判断新旧的行分开计数',()=>{
+  const t=desk();
+  const director={...t.director,gifts:true,notices:{missed:2}};
+  t.ui.status({director});
+  assert.equal(t.el('hostState').textContent,'礼物待核对');
+  assert.match(t.el('attentionText').textContent,/2 条礼物记录未能补记.*核对直播伴侣/);
+  assert.doesNotMatch(t.el('attentionText').textContent,/确认新旧/);
+  t.ui.status({director:{...director,notices:{gap:1,missed:2}}});
+  assert.match(t.el('attentionText').textContent,/1 条礼物记录无法确认新旧.*2 条礼物记录未能补记/);
+});
+test('待核对礼物只在正式台提示，不覆盖重连、暂停或未读清提醒',()=>{
+  const t=desk();
+  const director={...t.director,notices:{gap:1},giftRecovery:{unverified:1}};
+  t.ui.status({director:{...director,reconnecting:true}});
+  assert.equal(t.el('hostState').textContent,'互动重连中');
+  assert.equal(t.el('attention').hidden,false);
+  t.ui.status({director:{...director,notices:{gap:1,unclear:2}}});
+  assert.match(t.el('attentionText').textContent,/2 条礼物记录未读清.*1 条礼物记录无法确认新旧/);
+  t.ui.frame({...t.frame,host:{ready:false,reason:'paused'}});
+  assert.equal(t.el('hostState').textContent,'互动已暂停');
+  assert.equal(t.el('dismiss').disabled,true);
+  t.ui.frame(t.frame);
+  t.ui.status({preview:true,director});
+  assert.equal(t.el('attention').hidden,true);
+  assert.doesNotMatch(t.el('hostMetrics').textContent,/新旧不明/);
+});
+test('待核对统计仅显示有效计数和本机时间，异常值不会中断渲染',()=>{
+  const t=desk();
+  for(const invalid of ['原始错误',0,-1,1.5,Infinity,NaN,Number.MAX_SAFE_INTEGER+1]){
+    t.ui.status({director:{...t.director,notices:{gap:invalid},giftRecovery:{unverified:invalid,lastUnverifiedAt:123}}});
+    assert.equal(t.el('attention').hidden,true);
+    assert.doesNotMatch(t.el('hostMetrics').textContent,/新旧不明|原始错误|NaN/);
+    t.ui.status({director:{...t.director,giftRecovery:{unverified:1,lastUnverifiedAt:invalid}}});
+    assert.match(t.el('hostMetrics').textContent,/新旧不明 · 累计 1 条$/);
+  }
+  t.ui.status({director:{...t.director,giftRecovery:{unverified:1,lastUnverifiedAt:8.64e15+1}}});
+  assert.match(t.el('hostMetrics').textContent,/新旧不明 · 累计 1 条$/);
+});
+test('区分竖屏卡顿、面板失联和主持台中断，恢复后清掉当前提示，保留历史',()=>{
+  const t=desk();
+  const d={...t.director,reconnecting:true,available:false,recoveryReason:'window_stale',giftPending:true};
+  t.ui.status({director:d,reader:{lastIssue:'broadcast_ended'}});
+  assert.match(t.el('safetyHint').textContent,/竖屏画面未更新/);
+  assert.match(t.el('hostHint').textContent,/竖屏预览/);
+  assert.doesNotMatch(t.el('hostHint').textContent,/直播已结束|照常进行/);
+  t.ui.status({director:{...d,recoveryReason:'layout'}});
+  assert.match(t.el('safetyHint').textContent,/互动区布局变化/);
+  assert.match(t.el('hostHint').textContent,/跑操和解说照常/);
+  t.ui.frame({...t.frame,host:{ready:false,reason:'output',gifts:false}});
+  const healthLog=[{kind:'pause',reason:'desk',at:1000}];
+  t.ui.status({director:{...t.director,pauseReason:'desk',healthLog}});
+  assert.match(t.el('safetyHint').textContent,/主持台连接中断.*已暂停游戏/);
+  assert.match(t.el('hostHint').textContent,/恢复互动/);
+  assert.doesNotMatch(t.el('hostState').textContent,/画面输出中断/);
+  t.ui.frame(t.frame);
+  t.ui.status({director:{...t.director,healthLog}});
+  assert.doesNotMatch(t.el('safetyHint').textContent,/暂停|连接中断/);
+  assert.match(t.el('hostMetrics').textContent,/游戏暂停 · 主持台连接中断/);
+  assert.deepEqual(t.calls,[]);
 });
 test('断线再重连后，未确认的开关失效，即使比赛没有暂停',async()=>{
   for(const action of ['gifts','thanks']){

@@ -10,7 +10,7 @@ import {LIMIT} from './gameplay/game.mjs';
 import { createInteractions } from './events.mjs';
 import {LocalVoice} from './local-voice.mjs';
 import { Commentary } from './commentary.mjs';
-import { VIDEO_FPS, outputFresh, nativeGraceMs } from './smooth-clock.mjs';
+import { VIDEO_FPS, outputFresh, nativeGraceMs, pipeGraceMs } from './smooth-clock.mjs';
 import {createMirror} from './mirror.mjs';
 import {createDirector} from './director.mjs';
 
@@ -142,7 +142,7 @@ function requireRenderer(req) {
   }
 }
 
-export function createStage({ clock, outputClock=Date.now, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
+export function createStage({ clock, outputClock=()=>performance.now(), onHealth, encoderFile, localPanel = false, preview=false, priorStats, upstream, commentaryOptions, readerFactory, mirror=false, mirrorFetch, windowMode=false } = {}) {
   if(windowMode && (!localPanel || preview || mirror || upstream || process.platform!=='darwin'))
     throw Error('竖屏窗口仅供 Mac 正式本机舞台使用');
   if(mirror && (preview||localPanel||upstream))throw Error('镜像模式只能读取原舞台，不能启用试玩或第二个读屏程序');
@@ -166,12 +166,22 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
   };
   // The native window paints separately from its status upload. A late
   // upload can suspend intake without destroying an otherwise live race.
-  const windowGraceMs=nativeGraceMs;
+  let direct=null,deskLostAt=null,pipeClosed=false;
+  const directReady=()=>!!direct && viewers.has(direct);
+  // A brief desk reload may keep an existing session alive. It must never
+  // authorize starting a game, or reopening one after a manual pause.
+  const deskActive=()=>desks.size>0 || (directReady() && team.host.ready &&
+    deskLostAt!==null && outputFreshWithin(deskLostAt,pipeGraceMs));
+  function outputFreshWithin(at,limit){
+    const age=outputClock()-at;
+    return at!==null && age>=0 && age<limit;
+  }
+  const windowGraceMs=()=>directReady()?pipeGraceMs:nativeGraceMs;
   const windowGrace=()=>{
-    if(!windowMode||!desks.size||viewers.size<=desks.size||lastPacket===null)return false;
-    const gap=outputClock()-lastPacket;
-    return gap>=0 && gap<windowGraceMs;
+    if(!windowMode || !deskActive() || viewers.size<=desks.size || pipeClosed)return false;
+    return outputFreshWithin(lastPacket,windowGraceMs());
   };
+  const outputIssue=()=>pipeClosed?'window_closed':!deskActive()?'desk':windowMode?'window_stale':'output';
   const hasMedia=()=>emitting()||windowGrace();
   const activeStage=()=>viewers.size>0&&(!localPanel||hasMedia());
   let session = '';
@@ -197,11 +207,12 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
     connected:()=>team.host.ready && (preview?activeStage():hasMedia())});
   if(preview)narrator.setMode('local');
   const director=mirror?null:createDirector({interactions,preview,localPanel,readerFactory,clock,
-    windowGrace,output:()=>desks.size>0 && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
+    windowGrace,outputIssue,onHealth,healthClock:outputClock,
+    output:()=>deskActive() && emitting(),clear:()=>localPanel?narrator.setMode('off'):narrator.clear()});
 
   function updateSpeech(){
     if(!localPanel)return;
-    const active=!muted && team.host.ready && desks.size && hasMedia();
+    const active=!muted && team.host.ready && deskActive() && hasMedia();
     narrator.setMode(active?replyPreference:'off');
   }
 
@@ -233,13 +244,13 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
 
   // Only mac-window.mjs owns these streams. No HTTP client can use them to
   // impersonate an active renderer. Desk controls stay on the loopback server.
-  let direct=null;
   function attachWindow(child){
     if(!windowMode || direct)throw Error('invalid_window');
     const {stdin:pipe,stdout}=child;
     const messages=createInterface({input:stdout,crlfDelay:Infinity});
     const close=()=>{
       if(direct!==player)return;
+      pipeClosed=true;
       direct=null;
       viewers.delete(player);
       messages.close();
@@ -264,6 +275,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
       },
       end:close
     };
+    pipeClosed=false;
     direct=player;
     pipe.on('error',close);
     stdout.on('error',close);
@@ -522,7 +534,7 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         return send(res, 200, {
           app: 'yierbubu-message-stage', release:releaseId, preview, mirror, director:director?.status(), ...gameStatus, ...relay.status(), ...telemetry,
           ...(localPanel?{replyPreference}:{}),
-          ...(windowMode?{windowMode:true,windowReady:emitting(),windowGraceMs,windowPipe:!!direct&&viewers.has(direct)}:{}),
+          ...(windowMode?{windowMode:true,windowReady:emitting(),windowGraceMs:windowGraceMs(),windowPipe:directReady()} : {}),
           ...(!windowMode&&!preview?{encodedAgeMs:lastEncoded===null?null:outputClock()-lastEncoded}:{}),
           ageMs: lastPacket===null ? null : outputClock() - lastPacket, encoder: encoder?.pid ?? null, encoderWarning,
         });
@@ -538,6 +550,13 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         res.flushHeaders();
         viewers.add(res);
         if(!windowMode||!req.headers['user-agent']?.includes('BearStage/1')){
+          if(deskLostAt!==null){
+            // A returning connection can arrive before the timer fires.
+            // Check the *old* gap before granting a new controller lease.
+            director.guard();
+            director.deskChange(true,outputClock()-deskLostAt);
+            deskLostAt=null;
+          }
           desks.add(res);
           // Load only the offline worker while the host sets up the panel.
           // Speech and model requests remain gated on a live, connected desk.
@@ -548,6 +567,10 @@ export function createStage({ clock, outputClock=Date.now, encoderFile, localPan
         const player=windowMode&&!desks.has(res);
         desks.delete(res);viewers.delete(res);
         if(player&&desks.size===viewers.size)lastPacket=null;
+        if(!player && !desks.size && directReady() && team.host.ready){
+          deskLostAt=outputClock();
+          director.deskChange(false);
+        }
         director?.guard();
         if(preview && !viewers.size){narrator.clear();trialVoice.close();}
       });

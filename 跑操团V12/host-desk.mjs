@@ -24,6 +24,38 @@ const thanksReasons={
   failed:'操作未确认，请核对公屏和草稿。',interrupted:'互动中断或礼物需核对，恢复后需重新开启。'
 };
 const reasons={waiting:'等待连接',ready:'互动已启用',paused:'互动已暂停',closed:'本机活动已结束',output:'画面输出中断',offline:'消息中断'};
+const connectionCauses={
+  desk:'主持台连接中断',window_stale:'竖屏画面未更新',window_closed:'竖屏窗口已断开',output:'画面输出中断',
+  layout:'互动区布局变化',window:'找不到伴侣窗口',slow:'面板读取过慢',permission:'读取权限失效',
+  app_changed:'伴侣进程已变更',broadcast_ended:'直播已结束',login:'需要重新登录',panel:'找不到互动区',
+  timeout:'读取超时',exited:'读取器退出',offline:'面板离线',read_error:'面板读取失败',source:'互动来源中断',
+  paused:'手动暂停',closed:'本机活动已结束',manual:'手动操作'
+};
+const connectionEvents={interrupt:'互动中断',resume:'互动恢复',pause:'游戏暂停',open:'启动跑操',
+  desk_lost:'主持台断线',desk_back:'主持台已重连',reset:'重新核对授权'};
+const connectionTime=new Intl.DateTimeFormat('zh-CN',{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const causeLabel=code=>typeof code==='string'&&Object.hasOwn(connectionCauses,code)?connectionCauses[code]:'';
+const receiptCount=n=>Number.isSafeInteger(n)&&n>0?n:0;
+function connectionHistory({giftRecovery,healthLog}){
+  // Only local times, fixed labels and aggregate counts belong in this panel.
+  const pending=receiptCount(giftRecovery?.pending), recovered=receiptCount(giftRecovery?.recovered), missed=receiptCount(giftRecovery?.missed);
+  let text=pending||recovered||missed?'\n重连礼物 · 待确认 '+pending+' 条 · 已补记 '+recovered+' 条'+
+    (missed?'\n未补记 '+missed+' 条，请核对伴侣记录':''):'';
+  const unverified=receiptCount(giftRecovery?.unverified), at=giftRecovery?.lastUnverifiedAt;
+  if(unverified)text+='\n礼物记录新旧不明 · 累计 '+unverified+' 条'+
+    (Number.isSafeInteger(at)&&at>0&&at<=8.64e15?' · 最近 '+connectionTime.format(at)+'（本机时间）':'');
+  if(!Array.isArray(healthLog))return text;
+  const lines=[];
+  for(const item of healthLog.slice(-3).reverse()){
+    if(!Number.isSafeInteger(item?.at)||item.at<0||item.at>8.64e15||
+      typeof item.kind!=='string'||!Object.hasOwn(connectionEvents,item.kind))continue;
+    const {at,kind,reason,durationMs:ms}=item;
+    const cause=['interrupt','pause','reset'].includes(kind)?causeLabel(reason):'';
+    const elapsed=Number.isFinite(ms)&&ms>0?' · '+(ms<1000?Math.round(ms)+' 毫秒':+(ms/1000).toFixed(1)+' 秒'):'';
+    lines.push(connectionTime.format(at)+' '+connectionEvents[kind]+(cause?' · '+cause:'')+elapsed);
+  }
+  return text+(lines.length?'\n最近连接记录（本机时间）\n'+lines.join('\n'):'');
+}
 const toggle=(id,pressed)=>el(id).setAttribute('aria-pressed',String(pressed));
 export function hostDesk(refresh){
   const panel=el('hostPanel');
@@ -180,37 +212,50 @@ export function hostDesk(refresh){
     el('openReply').hidden=simulated||closed;
     el('openReply').textContent=chat?'单句聊天已开启 · 解说设置':'互动解说与单句聊天设置';
     panel.hidden=false;
-    panel.dataset.live=String(live);
     if(!el('sourceDock').contains(el('start')))el('sourceDock').append(el('start'));
     el('deskBadge').textContent=simulated?'离线试玩 · 无真实礼物':'本机控制 · 请在伴侣确认开播状态';
     const reconnecting=live&&d.reconnecting;
-    const issue=info.reader?.lastIssue;
+    const issue=(reconnecting&&d.recoveryReason)||info.reader?.lastIssue;
     const ended=issue==='broadcast_ended' && d.input==='panel' && !d.available;
-    el('hostState').textContent=reconnecting?'互动重连中':reasons[h.reason]||'准备中';
+    const windowLag=reconnecting&&issue==='window_stale';
+    const attention=d.notices, gap=simulated?0:receiptCount(attention?.gap);
+    const missed=simulated?0:receiptCount(attention?.missed);
+    const review=live&&!reconnecting&&(gap>0||missed>0);
+    panel.dataset.live=review?'review':String(live);
+    el('hostState').textContent=reconnecting?'互动重连中':
+      review?'礼物待核对':
+      h.reason==='output'&&d.pauseReason==='desk'?'主持台断线后暂停':reasons[h.reason]||'准备中';
     const safe=el('safetyHint');
     safe.hidden=simulated||closed;
     const noClient=!info.windowMode&&!info.screenOpen&&info.ready&&info.activeClients===0;
     const stopped=!live&&h.reason!=='waiting';
-    safe.dataset.alert=String(stopped||noClient||reconnecting);
-    safe.textContent=reconnecting?'暂时无法接收新互动，请勿送礼。'+(d.giftPending&&!h.reviewGifts?'连接稳定后会恢复礼物反馈。':''):
+    const reconfirm=live&&!reconnecting&&!d.gifts&&causeLabel(d.reconfirmReason);
+    safe.dataset.alert=String(stopped||noClient||reconnecting||!!reconfirm);
+    const cause=causeLabel(reconnecting?d.recoveryReason:stopped?d.pauseReason:'');
+    safe.textContent=(cause?cause+'。':'')+(reconnecting?'暂时无法接收新互动，请勿送礼。'+(d.giftPending&&!h.reviewGifts?'连接稳定后会恢复礼物反馈。':''):
       stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
+      reconfirm?'礼物反馈已关闭（'+reconfirm+'）。请核对账号、场次和权限，再按需开启礼物反馈和公屏致谢。':
       noClient?'视频流暂无接收端，请核对伴侣预览和手机画面。':
-      '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。';
-    const attention=d.notices;
-    el('attention').hidden=closed||!(attention?.check||attention?.unclear);
+      '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。');
+    el('attention').hidden=closed||!(attention?.check||attention?.unclear||gap||missed);
     el('attentionText').textContent=[
       attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
+      gap?'有 '+gap+' 条礼物记录无法确认新旧，未自动计入。':'',
+      missed?'重连期间有 '+missed+' 条礼物记录未能补记。':'',
+      gap||missed?'请核对直播伴侣记录，无需重复送礼。收起提醒不会补记。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
     const routine='热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
       ended?'上一场直播已结束。返回直播伴侣主界面后会自动连接互动面板。':
+      windowLag?'请检查竖屏预览。画面恢复后，连续两次读取面板正常即可恢复互动。':
       reconnecting?'跑操和解说照常进行。连续两次读取正常后自动恢复互动。':
       !live&&!d.output?'请先启动本机画面，再连接互动消息。':
       !live&&!d.available&&info.reader?.lastIssue==='window'?'请还原直播伴侣窗口，展开互动消息，连接后点「恢复互动」。':
       !live&&!d.available?'请检查互动面板和读取权限。':
       stopped?'画面和面板已接通，请点「恢复互动」。礼物反馈需重新开启。':
-      live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':routine;
+      live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':
+      review&&d.gifts&&d.available&&!attention.unclear?'后续能确认的新礼物仍会计入。':routine;
     if(info.windowMode&&armed&&h.reason==='output'&&d.output&&d.available)
       el('hostHint').textContent='画面已接通，正在核对连续画面和互动面板。';
     el('inputSelect').hidden=simulated||closed||d.input==='external';
@@ -218,6 +263,7 @@ export function hostDesk(refresh){
     el('connectPanel').disabled=busy;
     el('inputExplain').textContent=d.input==='idle'?'未读取直播伴侣，连接后仅处理新消息。':
       ended?'新一场请重新确认礼物和公屏致谢。':
+      windowLag?'正在等待竖屏恢复输出和面板确认。':
       reconnecting&&issue==='login'?'请重新登录直播伴侣，并核对账号及互动开关。':
       reconnecting&&issue==='permission'?'请恢复读取权限，再核对礼物和致谢开关。':
       reconnecting?'正在重试，请保持伴侣的互动消息区展开。':
@@ -322,7 +368,8 @@ export function hostDesk(refresh){
       (d.overflow?' · 切场或暂停撤下 '+d.overflow+' 条待显示回执':'')+
       (d.reconnects?' · 自动恢复 '+d.reconnects+' 次':'')+
       (d.unopenedGifts?'\n礼物关闭期间收到 '+d.unopenedGifts+' 条，请核对官方记录':'')+
-      (d.rejectedWhilePaused?'\n暂停或重连期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'');
+      (d.rejectedWhilePaused?'\n暂停或重连期间 '+d.rejectedWhilePaused+' 条未处理，请核对':'')+
+      (simulated?'':connectionHistory(d));
     el('logTotal').textContent='最近 60 条内 · 共 '+d.seq+' 条';
     drawLog(closed?-2:Math.max(d.seq,h.feedback?.seq??0));
   }

@@ -111,6 +111,22 @@ for(const identified of [false,true])test((identified?'带节点标识':'无节�
 });
 
 const macGift=(who,gift,count=1)=>row([who,'送出',gift,'×'+count]);
+test('重连后的空扫描不能覆盖断线前的时间依据，跨午夜只补记可验证的新行',()=>{
+  const scan=tracker({seed:'dated-gap',...chat});
+  const at=new Date(2026,11,24,23,59,59,150).getTime();
+  const stamp=(id,time)=>({...macGift('甲'+id,'小心心'),ref:'21.'+id,key:'time:'+time+':1'});
+  scan.tick([],at-1000);
+  scan.tick([stamp(1,'23:59:59')],at);
+  scan.reset();scan.tick([],at+2100);
+  const next=[stamp(2,'23:59:58'),stamp(3,'00:00:00'),stamp(4,'00:00:10')];
+  assert.deepEqual(scan.tick(next,at+3000).map(i=>i.name),['甲3']);
+  assert.equal(scan.health.gapRows,2);
+  assert.deepEqual(scan.tick(next,at+3500),[]);
+  assert.equal(scan.health.gapRows,2);
+  scan.reset();scan.tick([],at+34000);
+  assert.deepEqual(scan.tick([stamp(5,'00:00:34')],at+36000),[]);
+  assert.equal(scan.health.gapRows,3);
+});
 test('未编号的礼物离屏超过九十秒，回看两屏旧记录再回到底部都不重发',()=>{
   const scan=tracker({seed:'gift-history',...chat});
   const h=macGift('测试甲','小心心'),d=macGift('测试甲','大啤酒'),w=macGift('测试甲','抖音');

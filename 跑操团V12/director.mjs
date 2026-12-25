@@ -5,12 +5,60 @@ import {createPublicThanks,thanksLine} from './public-thanks.mjs';
 const fail=reason=>({ok:false,reason});
 const ok={ok:true};
 const lostIdentity=new Set(['app_changed','broadcast_ended','login','permission']);
+const knownIssues=new Set([...lostIdentity,'window','panel','layout','read_error','slow','timeout','exited','offline',
+  'source','desk','output','window_closed','window_stale','manual','paused','closed']);
+const safeReason=reason=>knownIssues.has(reason)?reason:'offline';
+const pendingLimit=64,holdMs=30_000;
 // Keep the real source and output checks independent of audience activity.
-export function createDirector({interactions, preview, localPanel, readerFactory, output, windowGrace=()=>false, clear, clock=Date.now, thanksAdapter}){
+export function createDirector({interactions, preview, localPanel, readerFactory, output, windowGrace=()=>false,
+  outputIssue=()=>'output',onHealth,clear,clock=()=>performance.now(),healthClock=clock,thanksAdapter}){
   const {game:g,summary}=interactions, h=g.host;
   let input=preview?'preview':localPanel?'idle':'external', endReader;
   let rejectedWhilePaused=0, unopenedGifts=0, disconnects=0, breaks=0;
   let recovery=null, reconnects=0;
+  let pauseReason='',pausedAt=null,reconfirmReason='',recovered=0,missed=0;
+  let unverified=0,lastUnverifiedAt=null;
+  const held=new Map(),healthLog=[];
+  function record(kind,reason,durationMs){
+    if(!localPanel)return;
+    const entry={at:Date.now(),kind,reason:safeReason(reason)};
+    if(Number.isFinite(durationMs))entry.durationMs=Math.max(0,Math.round(durationMs));
+    healthLog.push(entry);
+    if(healthLog.length>32)healthLog.shift();
+    // Diagnostics are never part of the control path.
+    try{onHealth?.({...entry});}catch{}
+  }
+  function deskChange(connected,durationMs){
+    record(connected?'desk_back':'desk_lost','desk',durationMs);
+  }
+  function reportMiss(count=1){
+    if(!count)return;
+    missed+=count;
+    h.attention('missed',count);
+  }
+  function discardHeld(){
+    reportMiss(held.size);
+    held.clear();
+  }
+  function expireHeld(){
+    if(!held.size)return;
+    const now=healthClock();
+    for(const [id,receipt] of held){
+      if(now<receipt.at || now-receipt.at>=holdMs){held.delete(id);reportMiss();}
+    }
+  }
+  function releaseHeld(){
+    if(!h.gifts || !h.ready || h.notices.unclear)return discardHeld();
+    expireHeld();
+    for(const [id,{item}] of held){
+      // Run through the game's normal idempotency, capacity, and race rules.
+      // Never replay public chat sends or stale comments.
+      held.delete(id);
+      const result=interactions.event(item);
+      if(result.body?.action?.type==='gift')recovered++;
+      else if(!result.body?.ignored)reportMiss();
+    }
+  }
   let testOffline=false;
   const linked=()=>input!=='idle'&&!testOffline&&summary().source.connected;
   const available=()=>!recovery && linked();
@@ -18,7 +66,13 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     input==='panel'&&h.ready&&h.gifts&&!h.notices.unclear&&!h.notices.check&&available()&&output())});
   const pause=reason=>{
     thanks.stop('interrupted');
+    discardHeld();
     recovery=null;
+    if(h.ready||h.reason!==reason){
+      pauseReason=safeReason(reason==='output'?outputIssue():reason);
+      pausedAt=healthClock();
+      record('pause',pauseReason);
+    }
     if(h.ready){
       breaks++;
     }
@@ -27,25 +81,33 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   };
   // A lost input can span several races. It owns neither the scene clock
   // nor the voice channel. Save the operator's choices only on the first miss.
-  function interruptInput(){
+  function interruptInput(reason='source'){
     if(!h.ready)return;
     if(!recovery){
-      recovery={gifts:h.gifts,baseline:false};
+      recovery={gifts:h.gifts,baseline:false,reason:safeReason(reason),at:healthClock()};
+      record('interrupt',recovery.reason);
       disconnects++;
       thanks.suspend();
       h.gifts=false;
     }
+    if(reason!=='source')recovery.reason=safeReason(reason);
     recovery.baseline=false;
   }
-  function resetRoom(){
+  function resetRoom(reason='broadcast_ended'){
+    if(h.gifts||recovery?.gifts||held.size){
+      reconfirmReason=safeReason(reason);
+      record('reset',reconfirmReason);
+    }
+    discardHeld();
     if(recovery)recovery.gifts=false;
     h.gifts=false;
     thanks.stop('changed');
   }
   function guard(){
+    expireHeld();
     if(h.ready){
       if(!preview&&!output()){
-        if(windowGrace())interruptInput();
+        if(windowGrace())interruptInput(outputIssue());
         else pause('output');
       }else if(!linked()){
         if(preview&&!testOffline)interactions.heartbeatUpdate({connected:true});
@@ -59,23 +121,33 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     const result=interactions.heartbeatUpdate(value);
     if(!result.body.ok)return result;
     if(!value.connected){
-      interruptInput();
-      if(lostIdentity.has(value.reason))resetRoom();
+      interruptInput(value.reason??'offline');
+      if(lostIdentity.has(value.reason))resetRoom(value.reason);
     }else if(recovery && linked() && (preview || output())){
-      // Never accept the first page after a reconnect as fresh input.
+      // A second good read of the same room is required before any effect.
       if(!recovery.baseline)recovery.baseline=true;
       else{
         h.gifts=recovery.gifts && !h.notices.unclear;
+        record('resume',recovery.reason,healthClock()-recovery.at);
         recovery=null;
         reconnects++;
+        releaseHeld();
         if(h.gifts && !h.notices.check)void thanks.resume();
         else thanks.stop('interrupted');
       }
     }
     return result;
   }
-  function event(item){
+  function event(item,confirmed=false){
     guard();
+    if(item?.type==='gift' && h.ready && recovery?.gifts && input==='panel'){
+      if(confirmed && item.id && !h.notices.unclear && linked() &&
+          (held.has(item.id)||held.size<pendingLimit)){
+        if(!held.has(item.id))held.set(item.id,{item:{...item},at:healthClock()});
+        return {status:202,body:{ok:true,pending:true}};
+      }
+      reportMiss();
+    }
     if(!h.ready||!available()){
       rejectedWhilePaused++;
       return {status:409,body:fail('not_live')};
@@ -89,18 +161,29 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   // Only this private callback receives real events from the native panel.
   // Test inputs, external HTTP events and ordinary comments cannot send.
   const receiver={heartbeatUpdate,resetRoom,setReaderHealth:interactions.setReaderHealth,bindPanel:thanks.bindPanel,
-    event(item){
+    event(item,confirmed=false){
       if(item?.type==='chat' && thanks.echo(item.text))return {status:200,body:{ok:true,ignored:'self'}};
-      const result=event(item);
+      const result=event(item,confirmed);
       if(result.body?.ok && result.body.action?.type==='gift')void thanks.receipt(item,result.body.action);
       return result;
     },
+    // An unanchored page is not evidence of a missed transaction. Report
+    // skipped rows separately, without stopping the next verifiable gift.
+    giftGap(count){
+      if(input!=='panel'||!h.ready||!(h.gifts||recovery?.gifts))return;
+      if(!Number.isSafeInteger(count)||count<=0)return;
+      unverified+=count;
+      lastUnverifiedAt=Date.now();
+      h.attention('gap',count);
+    },
     reviewGifts(count){
       if(input==='panel' && h.ready && (h.gifts||recovery?.gifts))h.attention('unclear',count);
+      if(h.notices.unclear)discardHeld();
       thanks.guard();
     }};
   function close(){
     thanks.stop();
+    discardHeld();
     recovery=null;
     if(endReader){const end=endReader;endReader=undefined;end();}
   }
@@ -120,6 +203,8 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     const {action,value}=cmd;
     if(action==='thanks' && value===false){thanks.stop();return ok;}
     if(action==='gifts' && value===false && h.ready){
+      discardHeld();
+      reconfirmReason='';
       if(recovery)recovery.gifts=false;
       thanks.stop();
       return h.control(action,false);
@@ -144,7 +229,12 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       if(h.ready)return ok;
       recovery=null;
       if(preview)h.gifts=true;
-      return h.open();
+      const opened=h.open();
+      if(opened.ok){
+        record('open',pauseReason||'manual',pausedAt===null?undefined:healthClock()-pausedAt);
+        pauseReason='';pausedAt=null;
+      }
+      return opened;
     }
     if(!h.ready)return fail('paused');
     if(!preview&&!output())return fail('output');
@@ -157,6 +247,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       // Gate the switch only. An already-enabled source still needs to
       // acknowledge members, rejected arrivals and next-round reservations.
       if(g.players.length>=LIMIT||nextFull||giftWindow==='next')return fail('capacity');
+      reconfirmReason='';
     }
     if(action==='record'||action==='trialHeart'||action==='trialBeer'||action==='trialCheer'){
       if(!preview)return fail('preview_only');
@@ -192,9 +283,11 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   }
   function status(){
     return {input,available:available(),output:preview||output(),reason:h.reason,ready:h.ready,notices:{...h.notices},
+      healthLog:healthLog.slice(),pauseReason,reconfirmReason,recoveryReason:recovery?.reason??'',
+      giftRecovery:{pending:held.size,recovered,missed,...(unverified?{unverified,lastUnverifiedAt}:{})},
       gifts:h.gifts,giftPending:!!recovery?.gifts,thanks:thanks.status(),seq:h.seq,receipts:h.receipts,overflow:h.skipped,grouped:h.grouped,
       rejectedWhilePaused,unopenedGifts,disconnects,breaks,reconnecting:!!recovery,reconnects};
   }
-  return {event,heartbeatUpdate,refresh,guard,command,status,close,
+  return {event:item=>event(item),heartbeatUpdate,refresh,guard,command,status,close,deskChange,
     reconnecting:()=>!!recovery,pollLikes:()=>input==='panel'&&h.ready&&available(),previewOnline:()=>!testOffline};
 }

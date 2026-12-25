@@ -117,7 +117,7 @@ func validZones(_ gift: CGRect, _ chat: CGRect, _ win: CGRect) -> Bool {
 final class Scan {
     var nodes = 0, truncated = false
     var startButtons = 0, liveButtons = 0
-    var endHeading = false, backButton = false
+    var endHeading = false, backButton = false, loginHeading = false
     var messageHeadings: [Piece] = []
     var pieces: [Piece] = []
     var groups: [CGRect] = []
@@ -144,6 +144,7 @@ final class Scan {
         if role == "AXHeading" {
             let names = ["AXTitle","AXDescription","AXValue"].compactMap { attr(a,$0) as? String }
             if names.contains("直播已结束") { endHeading = true }
+            if names.contains("扫码登录") { loginHeading = true }
             if names.contains(where: { ["互动消息","互动消息 打开互动消息窗口"].contains($0) }),
                let rect = bounds(a) {
                 messageHeadings.append(Piece(box:rect,text:"互动消息",image:false))
@@ -179,18 +180,45 @@ final class Scan {
 var learned: (pid_t, CGRect, CGRect, CGRect, CGRect)?
 var announced: pid_t?
 func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
-    // Some trees expose only the heading, others also have a text child.
-    // Never count both, and never add title text to the receipt list.
-    let children = scan.pieces.filter { !$0.image && $0.text == "互动消息" && $0.box.midX > win.midX }
-    let labels = children.isEmpty ? scan.messageHeadings.filter { $0.box.midX > win.midX } : children
+    // A real login heading takes precedence even if the old pane is still
+    // visible behind a dialog. A chat message is just an AXStaticText.
+    if scan.loginHeading {
+        learned = nil
+        return ["connected":false, "reason":"login"]
+    }
+    let headings = scan.messageHeadings.filter { $0.box.midX > win.midX }
+    // Prefer the semantic heading. On text-only trees, the header must be
+    // above both panes. Validate any extra matches against those panes below.
+    let titles = scan.pieces.filter {
+        !$0.image && $0.text == "互动消息" && $0.box.midX > win.midX && $0.box.height >= 6
+    }.sorted { $0.box.minY < $1.box.minY }
+    let labels = headings.isEmpty ? Array(titles.prefix(1)) : headings
     guard !scan.truncated, labels.count == 1, let label = labels.first else {
+        // A missing header can coincide with a partial panel scan. Keep
+        // rejecting that scan, but don't revoke the room for a nickname
+        // inside a known live list. An unverified login still fails closed.
+        let login = scan.pieces.contains { item in
+            guard item.text == "扫码登录" else { return false }
+            guard scan.liveButtons == 1, scan.startButtons == 0, item.box.midX > win.midX else { return true }
+            let point = CGPoint(x:item.box.midX, y:item.box.midY)
+            if let (owner, rect, _, g, c) = learned, owner == pid, rect == win,
+               scan.groups.contains(g), scan.groups.contains(c),
+               g.contains(point) || c.contains(point) { return false }
+            // A second consecutive failed scan no longer has a calibration.
+            // Require both the paired lists and a gift-pane marker again.
+            let markers = scan.pieces.filter { $0.image ? $0.text == "gift-icon" : $0.text == "展示本场直播的礼物消息" }
+            return !scan.groups.contains { g in
+                markers.contains { g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) } &&
+                scan.groups.contains { c in validZones(g,c,win) && (g.contains(point) || c.contains(point)) }
+            }
+        }
         learned = nil
         // A chat line alone must never be treated as a room change.
         if !scan.truncated, labels.isEmpty, scan.liveButtons == 0, scan.startButtons == 0,
            scan.backButton, scan.endHeading || scan.pieces.contains(where: { !$0.image && $0.text == "直播已结束" }) {
             return ["connected":false, "reason":"broadcast_ended"]
         }
-        return ["connected":false, "reason":scan.pieces.contains(where: {$0.text=="扫码登录"}) ? "login":"panel"]
+        return ["connected":false, "reason":login ? "login":"panel"]
     }
     let zones = scan.groups.filter { $0.minY >= label.box.maxY - 2 && $0.width >= 120 && $0.midX > win.midX && $0.width < win.width * 0.48 }
     func contains(_ frame: CGRect, _ text: Set<String>) -> Bool {
@@ -257,12 +285,24 @@ func feeds(_ scan: Scan, _ win: CGRect, _ pid: pid_t) -> JSON {
         if panes.count == 1 { pair = panes.first }
     }
     guard let (g,c) = pair else { return ["connected":false,"reason":"layout"] }
+    // A name or a comment may equal the heading. Ignore it only for title
+    // selection, never strip it from the actual gift or chat rows. Two
+    // independent title candidates outside the lists remain ambiguous.
+    let extra = titles.dropFirst(headings.isEmpty ? 1 : 0)
+    guard extra.allSatisfy({ item in
+        let point = CGPoint(x:item.box.midX, y:item.box.midY)
+        return g.contains(point) || c.contains(point) || (!headings.isEmpty && label.box.intersects(item.box))
+    }) else {
+        learned = nil
+        return ["connected":false, "reason":"layout"]
+    }
     learned = (pid,win,label.box,g,c)
     let gifts = accessibleGifts(scan.pieces,g)
     let structured = scan.pieces.contains { $0.image && $0.text == "gift-icon" &&
         g.contains(CGPoint(x:$0.box.midX,y:$0.box.midY)) }
     let giftRows = structured ? gifts.map { $0.row } : rows(scan.pieces,g,"gift")
-    return ["connected":true,"rows":giftRows + rows(scan.pieces,c,"chat")]
+    return ["connected":true,"rows":giftRows + rows(scan.pieces,c,"chat"),
+            "confirmedEmpty":emptyGiftPane(g)]
 }
 // The content filter is bound to a single Webcast Mate window. Only the
 // previously validated gift rectangle is requested. No audio or file output.
@@ -462,58 +502,87 @@ struct GiftWindow {
     private struct Slot {
         var mark: Mark
         let number: Int
-        // A disjoint page is history. Only later combo increments may fire.
+        // The opening amount of an unaligned row is unverified.
         let baseline: Int
+        let anchored: Bool
     }
     private var serial = 0
     private var live: [Slot] = []
     private var confirmed: [Slot] = []
     private var pages: [Int] = []
-    private var pending: [Mark] = []
-    private var repeats = 0
+    private var pending: [[Mark]] = []
+    private var unreported = 0
+    private var owner: pid_t?
 
-    // Reset only at a confirmed empty, pre-broadcast panel. Never recycle
-    // the reference numbers that the parent process may still remember.
+    // Never recycle references or carry alignment across app processes.
+    mutating func bind(_ pid: pid_t) {
+        if let prior = owner, prior != pid { beginBroadcast() }
+        owner = pid
+    }
     mutating func beginBroadcast() {
         live.removeAll()
         confirmed.removeAll()
         pages.removeAll()
         pending.removeAll()
-        repeats = 0
+        unreported = 0
     }
 
-    private mutating func slot(_ mark: Mark, history: Bool = false) -> Slot {
+    // A slow scan may have advanced the ledger even though its rows will
+    // not reach the host. Report any gap once on the next usable sample.
+    mutating func publish(_ frame: JSON, elapsed: Int) -> JSON {
+        if frame["connected"] as? Bool != true { pending=[] }
+        if let reason=frame["reason"] as? String, ["login","permission","broadcast_ended"].contains(reason) {
+            unreported = 0
+        }
+        guard elapsed <= 3500 else { return ["connected":false,"reason":"slow","readMs":elapsed] }
+        var result = frame
+        result["readMs"] = elapsed
+        if unreported > 0, frame["connected"] as? Bool == true {
+            result["giftGapRows"] = unreported
+            unreported = 0
+        }
+        return result
+    }
+
+    private mutating func slot(_ mark: Mark, anchored: Bool, baseline: Int = 0) -> Slot {
         serial += 1
-        return Slot(mark:mark,number:serial,baseline:history ? mark.count : 0)
+        return Slot(mark:mark,number:serial,baseline:baseline,anchored:anchored)
     }
     private func rows(_ gifts: [Gift]) -> [JSON] {
         zip(gifts.suffix(live.count),live).compactMap { gift, saved in
             guard gift.count > saved.baseline else { return nil }
             var row = gift.row
             row["ref"] = "\(getpid()).\(saved.number)"
+            if saved.anchored { row["anchored"] = true }
             if saved.baseline > 0 {
+                // The hidden opening amount is never sent. Its later growth
+                // can appear *above* a surviving row already seen by JS.
+                row["baselineDelta"] = true
                 row["parts"] = [gift.sender,"送出",gift.name,"x\(gift.count-saved.baseline)"]
             }
             return row
         }
     }
     mutating func observe(_ gifts: [Gift]) -> [JSON] {
-        guard !gifts.isEmpty else { pending=[]; repeats=0; return [] }
+        guard !gifts.isEmpty else { pending=[]; return [] }
         let marks = gifts.map(Mark.init)
         // Looking at another page must not erase the last confirmed tail.
         // Restore it when the operator scrolls down to the live feed.
         if marks == confirmed.map({ $0.mark }) { live=confirmed }
         if marks == live.map({ $0.mark }) {
-            pending=[]; repeats=0
+            pending=[]
             return rows(gifts)
         }
 
         // A redraw can expose the same page minutes later. Remember only
         // hashes, not nicknames, images or chat. Chat never enters this path.
-        var hash = Hasher()
-        for mark in marks { hash.combine(mark.key); hash.combine(mark.count) }
-        let page = hash.finalize()
-        if pages.contains(page) { pending=[]; repeats=0; return [] }
+        func signature(_ sample: [Mark]) -> Int {
+            var hash = Hasher()
+            for mark in sample { hash.combine(mark.key); hash.combine(mark.count) }
+            return hash.finalize()
+        }
+        let page = signature(marks)
+        if pages.contains(page) { pending=[]; return [] }
 
         // Match the longest surviving end of the list. A counter can grow
         // in place. A smaller counter cannot prove a new combo.
@@ -535,20 +604,41 @@ struct GiftWindow {
             // previously clipped, even if it has never been read before.
             var next = Array(live.suffix(match.length))
             for i in 0..<match.length { next[i].mark = marks[match.start+i] }
-            for mark in marks.dropFirst(match.start+match.length) { next.append(slot(mark)) }
+            for mark in marks.dropFirst(match.start+match.length) {
+                next.append(slot(mark,anchored:match.length > 0))
+            }
             live=next
             confirmed=next
         } else {
-            // No anchor: wait out rapid scrolling and transient OCR gaps.
-            // Once stable, resume at this page without replaying its rows.
-            if pending == marks { repeats += 1 }
-            else { pending=marks; repeats=1 }
-            guard repeats >= 3 else { return [] }
-            live = marks.map { slot($0,history:true) }
+            // Clipping the bottom of a known page can hide the tail. A
+            // contiguous slice of it needs neither a credit nor a warning.
+            if [live,confirmed].contains(where: { slots in
+                marks.count < slots.count && (0...(slots.count-marks.count)).contains { i in
+                    slots[i..<(i+marks.count)].map(\.mark) == marks
+                }
+            }) { pending=[]; return [] }
+            // Three consecutive reads must keep every row in order. During
+            // confirmation, only tail appends and counter growth can survive.
+            // GiftMerger has already verified OCR-only additions twice.
+            if let prior=pending.last, marks.count < prior.count || !zip(prior,marks).allSatisfy({
+                $0.key == $1.key && $0.count <= $1.count
+            }) { pending=[] }
+            pending.append(marks)
+            guard pending.count == 3 else { return [] }
+            let base = pending[0]
+            unreported += base.count
+            live = marks.enumerated().map { i, mark in
+                slot(mark,anchored:true,baseline:i < base.count ? base[i].count : 0)
+            }
+            // A subsequent scroll to an intermediate page is not a new gap.
+            for sample in pending.dropLast() {
+                let key = signature(sample)
+                if key != page && !pages.contains(key) { pages.append(key) }
+            }
         }
-        pending=[]; repeats=0
+        pending=[]
         pages.append(page)
-        if pages.count > 1024 { pages.removeFirst() }
+        if pages.count > 1024 { pages.removeFirst(pages.count-1024) }
         return rows(gifts)
     }
 }
@@ -606,12 +696,14 @@ func mergePanel(_ scan: Scan, _ rect: CGRect, _ pid: pid_t) -> JSON {
     }
     guard let lines = tokens else {
         // Only complete, visible receipt rows are safe without Vision.
-        return ["connected":true,"rows":giftWindow.observe(exact) + chat,"axGifts":exact.count]
+        return ["connected":true,"rows":giftWindow.observe(exact) + chat,"axGifts":exact.count,
+                "confirmedEmpty":exact.isEmpty && frame["confirmedEmpty"] as? Bool == true]
     }
     let visual = visionGifts(lines)
     let merged = merger.combine(exact,visual)
     let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
     return ["connected":true, "giftMs":ms, "rows":giftWindow.observe(merged) + chat,
+            "confirmedEmpty":exact.isEmpty && visual.isEmpty && merged.isEmpty && frame["confirmedEmpty"] as? Bool == true,
             "axGifts":exact.count, "visualGifts":visual.count, "emptyGiftPane":lines.contains { $0.text.contains("礼物消息") }]
 }
 
@@ -631,6 +723,7 @@ func readPanelOnce(renew: Bool) -> JSON {
     guard AXIsProcessTrusted() else { return ["connected":false,"reason":"permission"] }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
           !app.isHidden else { learned=nil; return ["connected":false,"reason":"window"] }
+    giftWindow.bind(app.processIdentifier)
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax, 0.35)
     // Electron may expose only a top-level window until a trusted assistive
@@ -704,6 +797,12 @@ func fixture() -> CGImage {
     return rep.cgImage!
 }
 
+// Synthetic rows use the same output path as --pipe, including slow reads.
+func fixtureFrame(_ window: inout GiftWindow, _ gifts: [Gift], elapsed: Int = 20) -> JSON {
+    let rows = window.observe(gifts)
+    return window.publish(["connected":true,"rows":rows,"axGifts":gifts.count],elapsed:elapsed)
+}
+
 let args = CommandLine.arguments
 if args.contains("--self-test") {
     let w=CGRect(x:0,y:0,width:1200,height:800), g=CGRect(x:900,y:350,width:260,height:100), c=CGRect(x:900,y:460,width:260,height:255)
@@ -736,9 +835,27 @@ if args.contains("--self-test") {
     }
     shell.pieces.append(part(314,"互动消息"))
     precondition(feeds(shell,w,1)["connected"] as? Bool == true)
+    shell.pieces.append(part(498,"互动消息"))
+    precondition(feeds(shell,w,1)["connected"] as? Bool == true)
     shell.pieces.removeLast()
     shell.messageHeadings.append(part(312,"互动消息"))
     precondition(feeds(shell,w,1)["connected"] as? Bool == false)
+    let login = Scan()
+    login.pieces = [part(490,"扫码登录")]
+    precondition(feeds(login,w,1)["reason"] as? String == "login")
+    login.groups = [g,c]
+    login.liveButtons = 1
+    login.pieces += [part(390,"展示本场直播的礼物消息"),part(314,"互动消息"),part(530,"展示本场直播的评论互动消息")]
+    precondition(feeds(login,w,1)["connected"] as? Bool == true)
+    login.pieces.removeAll { $0.text == "互动消息" }
+    for _ in 0..<2 {
+        precondition(feeds(login,w,1)["reason"] as? String == "panel")
+    }
+    login.pieces.append(part(250,"扫码登录"))
+    precondition(feeds(login,w,1)["reason"] as? String == "login")
+    login.pieces = [part(314,"互动消息"),part(390,"展示本场直播的礼物消息"),part(530,"展示本场直播的评论互动消息")]
+    login.loginHeading = true
+    precondition(feeds(login,w,1)["reason"] as? String == "login")
     s.groups = [g,c]
     s.pieces = [part(314,"互动消息"),part(492,"A：送出墨镜")]
     precondition(feeds(s,w,1)["connected"] as? Bool == false)
@@ -750,6 +867,7 @@ if args.contains("--self-test") {
     arriving.pieces = [part(314,"互动消息"),placeholder,part(485,"甲：送出墨镜")]
     precondition(feeds(arriving,w,21)["connected"] as? Bool == false)
     arriving.liveButtons=1
+    precondition(feeds(arriving,w,21)["confirmedEmpty"] as? Bool == true)
     let cold = feeds(arriving,w,21)["rows"] as? [JSON]
     precondition(cold?.count == 1 && cold?.first?["area"] as? String == "chat")
     arriving.groups.append(CGRect(x:900,y:461,width:260,height:190))
@@ -773,6 +891,43 @@ if args.contains("--self-test") {
     ledger.beginBroadcast()
     let nextRef = ledger.observe([openingGift])[0]["ref"] as! String
     precondition(nextRef != ref && ledger.observe([openingGift])[0]["ref"] as? String == nextRef)
+    do {
+        let a=openingGift, b=Gift(sender:"乙",name:"小心心",count:1,y:20)
+        let b3=Gift(sender:"乙",name:"小心心",count:3,y:20)
+        let c=Gift(sender:"丙",name:"小心心",count:1,y:40)
+        func sample(_ gifts:[Gift], gap:Int? = nil, elapsed:Int = 20) -> [JSON] {
+            let frame = fixtureFrame(&ledger,gifts,elapsed:elapsed)
+            precondition(frame["giftGapRows"] as? Int == gap)
+            if elapsed > 3500 {
+                precondition(frame["reason"] as? String == "slow" && frame["rows"] == nil)
+                return []
+            }
+            return frame["rows"] as! [JSON]
+        }
+        precondition(sample([a])[0]["anchored"] == nil)
+        precondition(sample([b]).isEmpty && sample([b,c]).isEmpty)
+        let appended = sample([b,c],gap:1)
+        precondition(appended.count == 1 && appended[0]["anchored"] as? Bool == true && appended[0]["baselineDelta"] == nil)
+        precondition(appended[0]["parts"] as? [String] == ["丙","送出","小心心","x1"])
+        precondition(sample([b,c])[0]["ref"] as? String == appended[0]["ref"] as? String)
+        let delta = sample([b3,c])
+        precondition(delta.count == 2 && delta[0]["anchored"] as? Bool == true)
+        precondition(delta[0]["baselineDelta"] as? Bool == true && delta[1]["baselineDelta"] == nil)
+        precondition(delta[0]["parts"] as? [String] == ["乙","送出","小心心","x2"])
+        for _ in 0..<3 { precondition(sample([b]).isEmpty && sample([b3]).isEmpty) }
+        ledger.beginBroadcast()
+        precondition(sample([a])[0]["anchored"] == nil)
+        precondition(sample([b]).isEmpty && sample([c]).isEmpty && sample([b]).isEmpty)
+        precondition(sample([b]).isEmpty && sample([b],elapsed:3600).isEmpty)
+        precondition(ledger.publish(["connected":false,"reason":"window"],elapsed:2)["giftGapRows"] == nil)
+        precondition(sample([b],gap:1).isEmpty && sample([b]).isEmpty)
+        precondition(sample([b,c])[0]["anchored"] as? Bool == true)
+        ledger.bind(1)
+        let d=Gift(sender:"丁",name:"小心心",count:1,y:20)
+        precondition(sample([d]).isEmpty && sample([d]).isEmpty && sample([d],elapsed:3600).isEmpty)
+        ledger.bind(2)
+        precondition(sample([a])[0]["anchored"] == nil)
+    }
     precondition(!newRoom.observe(s,giftArea:g) && !newRoom.observe(s,giftArea:g))
     s.startButtons=0
     s.pieces = [part(314,"互动消息"),part(383,"小熊送出墨镜"),part(492,"A：送出墨镜")]
@@ -804,6 +959,27 @@ if args.contains("--self-test") {
     let heart=fragment(1010,"小心心"), icon=fragment(1050,"gift-icon",true), amount=fragment(1080,"x1")
     let receipt=[sender,verb,heart,icon,amount]
     let combined=[sender,fragment(975,"送出 小心心"),icon,fragment(1080,"×12")]
+    // Both a gift sender and a separate comment body equal the title.
+    // Cover cold starts with and without an AXHeading and an ambiguous
+    // second title outside the panes. Never mistake a row for the header.
+    let collision = Scan()
+    collision.groups=[g,c]
+    collision.liveButtons=1
+    collision.pieces=[fragment(905,"互动消息"),verb,heart,icon,amount,part(500,"互动消息")]
+    precondition(feeds(collision,w,31)["connected"] as? Bool == false)
+    collision.messageHeadings=[part(314,"互动消息")]
+    for owner: pid_t in [32,33] {
+        if owner == 33 {
+            collision.messageHeadings=[]
+            collision.pieces.append(part(314,"互动消息"))
+        }
+        let events=feeds(collision,w,owner)["rows"] as? [JSON]
+        precondition(events?.count == 2 && events?[0]["area"] as? String == "gift")
+        precondition(events?[0]["parts"] as? [String] == ["互动消息","送出","小心心","x1"])
+        precondition(events?[1]["area"] as? String == "chat")
+    }
+    collision.pieces.append(part(306,"互动消息"))
+    precondition(feeds(collision,w,33)["connected"] as? Bool == false)
     precondition(hasReceipt(receipt) && hasReceipt(combined))
     precondition(!hasReceipt([sender,verb,heart,fragment(1050,"gift-icon"),amount]))
     precondition(!hasReceipt([sender,heart,icon,amount]))
@@ -931,7 +1107,12 @@ if args.contains("--self-test") {
     let again=history + [[x,f,h],[x,f,h],[x,f,combo],[x,f,combo]]
     let jump=[[r,x,f],[d,h,w],[w,h,h],[w,h,h],[w,h,h],[r,x,f],[x,f,h],[x,f,combo]]
     let back=[[r,x,f],[r,x],[],[r,x,f],[x,f],[r,x,f],[r,x,f,h],[r,x,f,h]]
-    emit(["normal":frames(first+again),"jump":frames(jump),"back":frames(back)])
+    let b=make("测试乙","小心心"), c=make("测试丙","小心心"), c2=make("测试丙","小心心",2)
+    let b3=make("测试乙","小心心",3)
+    let gap:[[Gift]]=[[],[h],[],[b],[b],[b],[b,c],[b,c],[b,c2],[b3,c2],[b3,c2]]
+    var window=GiftWindow()
+    let gapFrames=gap.map { fixtureFrame(&window,$0) }
+    emit(["normal":frames(first+again),"jump":frames(jump),"back":frames(back),"gapFrames":gapFrames])
 } else if args.contains("--vision-fixture") {
     _ = NSScreen.main
     let tokens = try recognizeGiftText(fixture())
@@ -951,14 +1132,13 @@ if args.contains("--self-test") {
     while getppid() == parent {
         autoreleasepool {
             let start = ProcessInfo.processInfo.systemUptime
-            var result = readPanel()
+            let frame = readPanel()
             let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
-            if ms > 3500 { result = ["connected":false, "reason":"slow"] }
+            let result = giftWindow.publish(frame,elapsed:ms)
             if result["connected"] as? Bool != true {
                 visionAvailable = nil
                 merger = GiftMerger()
             }
-            result["readMs"] = ms
             emit(result)
         }
         Thread.sleep(forTimeInterval:learned == nil ? 2 : 0.65)

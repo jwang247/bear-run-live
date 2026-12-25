@@ -37,6 +37,218 @@ function connected(t){
   return {...ctx,chat};
 }
 
+function recoveryFixture(t){
+  const x=setup(t,true);
+  const read=(rows=[],extra={})=>x.send(rows,true,undefined,73,{broadcastActive:true,...extra});
+  const drop=(reason='layout')=>x.send([],false,reason);
+  const heart=(id,n=1)=>({area:'gift',structured:true,ref:'70.'+id,parts:['跑友'+id,'送出','小心心','x'+n]});
+  const count=()=>x.rx.summary().hearts.received;
+  const state=()=>x.stage.status();
+  assert.ok(x.command('input','panel').ok);read();
+  assert.ok(x.command('open').ok);
+  assert.ok(x.command('gifts',true).ok);
+  return {...x,read,drop,heart,count,state};
+}
+
+test('同一直播间重连首屏的新礼物等待第二次确认，连击只记增量，不回放评论',t=>{
+  const {read,drop,heart,count,state,g,advance,rx}=recoveryFixture(t);
+  read([heart(1)]);
+  drop();advance(650);
+  read([heart(1),heart(2),{area:'chat',structured:true,parts:['观众','一二加油']}]);
+  assert.equal(count(),1);
+  assert.deepEqual(state().giftRecovery,{pending:1,recovered:0,missed:0});
+  assert.equal(g.players.length,1);
+  assert.doesNotMatch(JSON.stringify(state()),/跑友|观众|70\.2/);
+  advance(650);
+  read([heart(1),heart(2,3),heart(3)]);
+  read([heart(1),heart(2,3),heart(3)]);
+  assert.equal(count(),5);
+  assert.equal(g.players.length,3);
+  assert.equal(rx.summary().interaction.comments,0);
+  assert.deepEqual(state().giftRecovery,{pending:0,recovered:1,missed:0});
+  assert.equal(state().rejectedWhilePaused,0);
+  assert.equal(state().healthLog.at(-1).durationMs,1300);
+});
+
+test('断线后空扫描再整页替换，未核实的首行提醒一次，后续追加和连送照常处理',t=>{
+  const {read,drop,heart,count,state,command,rx,g}=recoveryFixture(t);
+  read([heart(1)]);drop();read([]);read([heart(2)]);read([heart(2),heart(3)]);
+  assert.equal(count(),2);
+  assert.equal(state().notices.gap,1);
+  assert.equal(state().giftRecovery.unverified,1);
+  assert.ok(state().giftRecovery.lastUnverifiedAt>0);
+  assert.equal(state().giftRecovery.missed,0);
+  assert.equal(state().notices.unclear,0);
+  assert.ok(state().available && state().gifts && !g.paused);
+  assert.equal(rx.summary().reader.dispatched,2);
+  const seen=state().notices.version;
+  read([heart(2),heart(3)]);read([heart(2,3),heart(3)]);
+  assert.equal(count(),4);
+  assert.equal(state().notices.version,seen);
+  assert.ok(command('dismiss',seen).ok);
+  assert.equal(state().notices.gap,0);
+  assert.equal(state().giftRecovery.unverified,1);
+  drop();read([heart(2,3),heart(3)]);read([heart(2,3),heart(3)]);
+  assert.equal(state().notices.gap,0);
+  assert.equal(count(),4);
+  assert.doesNotMatch(JSON.stringify([state(),rx.summary().reader]),/跑友|70\.2|小心心/);
+});
+
+test('无锚点新页按行提醒，回看历史、正常重建和主动关闭礼物不重复报警',t=>{
+  const {read,drop,heart,count,state,command}=recoveryFixture(t);
+  read([heart(1)]);drop();read([heart(2,9),heart(3)]);read([heart(2,9),heart(3)]);
+  assert.equal(count(),1);
+  assert.equal(state().notices.gap,2);
+  const prior=state().notices.version;
+  drop();read([heart(1)]);read([heart(1)]);
+  drop();read([{...heart(1),ref:'81.2'}]);read([{...heart(1),ref:'81.2'}]);
+  assert.equal(state().notices.version,prior);
+  drop();read([heart(4)]);read([heart(4)]);
+  assert.equal(state().notices.gap,3);
+  assert.equal(command('dismiss',prior).reason,'stale');
+  command('gifts',false);drop();read([heart(5)]);read([heart(5)]);
+  assert.equal(state().giftRecovery.unverified,3);
+  assert.equal(count(),1);
+});
+
+test('Mac 原生页缺口只报警，锚定的新尾行和后续连送不被旧页挡住',{skip:process.platform!=='darwin'},t=>{
+  const {read,drop,heart,count,state}=recoveryFixture(t);
+  read([heart(1)]);drop();read([]);read([]);read([],{giftGapRows:1,axGifts:1});
+  const c=n=>({...heart(3,n),anchored:true});
+  read([c(1)]);read([c(1)]);read([c(2)]);read([c(2)]);
+  assert.equal(count(),3);
+  assert.equal(state().notices.gap,1);
+  assert.equal(state().giftRecovery.unverified,1);
+  for(const giftGapRows of [0,-1,1.5,'3',601])read([],{giftGapRows});
+  assert.equal(state().notices.gap,1);
+  const delta={...heart(2,2),anchored:true,baselineDelta:true};
+  read([delta,c(2)]);read([delta,c(2)]);
+  assert.equal(count(),5);
+  read([{...heart(0),anchored:true},{...heart(8),anchored:true},delta,c(2)]);
+  assert.equal(count(),5,'翻到历史行不能触发');
+});
+
+test('同名同礼物有新尾行证据时按新行计入，不把旧行重建当连送',{skip:process.platform!=='darwin'},t=>{
+  const {read,drop,heart,count,state}=recoveryFixture(t);
+  read([heart(1)]);drop();
+  const same={...heart(1),ref:'70.2',anchored:true};
+  read([same]);read([same]);read([same]);
+  assert.equal(count(),2);
+  assert.equal(state().giftRecovery.recovered,1);
+  assert.equal(state().notices.gap,0);
+  drop();read([{...same,ref:'75.1'}]);read([{...same,ref:'75.1'}]);
+  assert.equal(count(),2);
+});
+
+test('重连后只有同一 Mac 读取器的追加证据能补记完全换页的新行',{skip:process.platform!=='darwin'},t=>{
+  for(const mode of ['same','restarted','inactive','changed','wrongType']){
+    const {read,drop,heart,count,state}=recoveryFixture(t);
+    read([heart(1)]);drop();read([]);
+    const b={...heart(2),ref:mode==='restarted'?'85.2':'70.2',anchored:mode==='wrongType'?'true':true};
+    const options=mode==='inactive'?{broadcastActive:false}:mode==='changed'?{panelPid:90}:{};
+    read([b],options);read([b,heart(3)],options);read([b,heart(3)],options);
+    assert.equal(count(),mode==='same'?3:mode==='changed'?1:2,mode);
+    assert.equal(state().notices.gap,['same','changed'].includes(mode)?0:1,mode);
+  }
+});
+
+test('反复断开仍保留可证实的新增回执，首屏相同组合与历史记录不重放',t=>{
+  const {read,drop,heart,count,state}=recoveryFixture(t);
+  read([heart(1)]);
+  drop('slow');read([heart(1,2),heart(2)]);
+  drop('window');read([heart(1,2),heart(2)]);
+  assert.equal(count(),1);
+  assert.equal(state().giftRecovery.pending,2);
+  read([heart(1,2),heart(2)]);
+  assert.equal(count(),3);
+  drop();read([heart(1,2),heart(2)]);read([heart(1,2),heart(2)]);
+  assert.equal(count(),3);
+  assert.equal(state().giftRecovery.recovered,2);
+});
+
+test('仅已确认直播中的空礼物区允许重连首礼，普通空扫描和无锚点历史不追补',t=>{
+  for(const mode of ['empty','normal','inactive','changed','unknown','history']){
+    const {read,drop,heart,count,state}=recoveryFixture(t);
+    if(mode==='history')read([heart(11)]);
+    read([],{confirmedEmpty:mode!=='normal',axGifts:0,broadcastActive:mode!=='inactive'});
+    drop();
+    const r=heart(2);
+    if(mode==='unknown')delete r.ref;
+    const extra=mode==='changed'?{panelPid:400}:{};
+    read([r],extra);read([r],extra);read([r],extra);
+    assert.equal(count(),['empty','history'].includes(mode)?1:0,mode);
+    assert.equal(state().giftRecovery.recovered,mode==='empty'?1:0,mode);
+  }
+});
+
+for(const condition of ['pause','close','off','login','permission','pid','broadcast_ended','review','ttl','output']){
+  test('重连暂存不越过停用、身份、复核或时效边界 '+condition,t=>{
+    const {command,read,drop,heart,count,state,advance,output,stage}=recoveryFixture(t);
+    read([heart(1)]);drop();read([heart(1),heart(2)]);
+    assert.equal(state().giftRecovery.pending,1);
+    const more=condition==='pid'?{panelPid:999}:{};
+    const rows=[heart(1),heart(2)];
+    if(condition==='pause'||condition==='close')command(condition);
+    else if(condition==='off')command('gifts',false);
+    else if(condition==='review')rows.push(heart(3,'未知'));
+    else if(condition==='ttl')advance(30000);
+    else if(condition==='output'){output(false);stage.guard();output(true);}
+    else if(condition!=='pid')drop(condition);
+    read(rows,more);read(rows,more);read(rows,more);
+    assert.equal(count(),1);
+    assert.deepEqual(state().giftRecovery,{pending:0,recovered:0,missed:1});
+    if(condition!=='ttl')assert.equal(state().gifts,false);
+  });
+}
+
+test('连接诊断有上限，不保留面板原文、昵称或进程号',t=>{
+  const {stage,command,reader}=connected(t);
+  for(let i=0;i<24;i++){
+    reader().heartbeatUpdate({connected:false,reason:'测试昵称'});
+    reader().heartbeatUpdate({connected:true});reader().heartbeatUpdate({connected:true});
+  }
+  command('pause');
+  const s=stage.status();
+  assert.equal(s.healthLog.length,32);
+  assert.equal(s.pauseReason,'paused');
+  assert.equal(s.healthLog.at(-1).kind,'pause');
+  assert.doesNotMatch(JSON.stringify(s),/测试昵称|panelPid/);
+});
+
+test('确认直播间后可手动恢复礼物，短断恢复不会带回旧场授权',t=>{
+  const {read,drop,heart,state,command,count}=recoveryFixture(t);
+  read([heart(1)]);drop('permission');read([heart(1),heart(2)]);read([heart(1),heart(2)]);
+  assert.equal(state().gifts,false);
+  assert.equal(state().reconfirmReason,'permission');
+  assert.ok(command('gifts',true).ok);
+  assert.equal(state().reconfirmReason,'');
+  read([heart(1),heart(2),heart(3)]);
+  assert.equal(count(),2);
+});
+
+test('已读记录超时后保持未补记提醒，收起后仍保留累计数且不影响新礼物',t=>{
+  const {read,drop,heart,state,count,advance,command}=recoveryFixture(t);
+  read([heart(1)]);drop();read([heart(1),heart(2)]);
+  advance(30000);
+  read([heart(1),heart(2)]);read([heart(1),heart(2),heart(3)]);
+  assert.equal(count(),2);
+  assert.equal(state().notices.gap,0);
+  assert.equal(state().notices.missed,1);
+  assert.ok(command('dismiss',state().notices.version).ok);
+  assert.equal(state().notices.missed,0);
+  assert.equal(state().giftRecovery.missed,1);
+});
+
+test('重连期间暂存有上限，溢出只计未补记，关闭礼物后全部清空',t=>{
+  const {read,drop,heart,state,command}=recoveryFixture(t);
+  read([heart(1)]);drop();
+  read(Array.from({length:68},(_,i)=>heart(i+1)));
+  assert.deepEqual(state().giftRecovery,{pending:64,recovered:0,missed:3});
+  assert.equal(state().notices.missed,3);
+  command('gifts',false);
+  assert.deepEqual(state().giftRecovery,{pending:0,recovered:0,missed:67});
+});
+
 test('正式场默认不读屏，连接需要明确选择，禁止手动代录、开麦和模拟输入',t=>{
   const {g,stage,output,command,started,reader}=setup(t);
   assert.equal(stage.status().input,'idle');
