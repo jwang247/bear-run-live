@@ -4,8 +4,7 @@ import {createTrackHud,voteFeedback} from './gameplay/track-hud.mjs';
 import {campPanel,leadPanel,photoResult} from './gameplay/host-display.mjs';
 import {standings,LAP_METERS,WARMUP} from './gameplay/game.mjs';
 import {LobbyGame} from './lobby.mjs';
-import {teamFrame} from './gameplay/team-camera.mjs';
-import {giftPanel,phoneCrop,photoCam} from './gameplay/phone-stage.mjs';
+import {phoneCrop,photoCam} from './gameplay/phone-stage.mjs';
 
 globalThis.Path2D=class {};
 after(()=>{delete globalThis.Path2D});
@@ -51,7 +50,7 @@ function checkSlots(board){
 }
 
 function readLead(lines){
-  const strip=lines.filter(l=>l.top>teamFrame.bottom&&l.bottom<campPanel.y);
+  const strip=lines.filter(l=>l.top>139&&l.bottom<campPanel.y);
   assert.ok(strip.every(l=>l.top>=leadPanel.y && l.bottom<=leadPanel.y+leadPanel.h));
   checkSlots(strip);
   return strip.map(l=>l.value).join('');
@@ -63,7 +62,7 @@ test('应援显示口令、总票和本轮进度，双派加速与解说可同�
     for(const value of ['6只小熊一起跑','这场大家跑得真快。','未开启礼物，暂勿送礼']){
       assert.ok(lines.some(l=>l.value===value),value);
     }
-    const board=lines.filter(l=>l.top>campPanel.y&&l.bottom<giftPanel.y);
+    const board=lines.filter(l=>l.top>campPanel.y&&l.bottom<campPanel.y+campPanel.h);
     const side=(command,votes,seconds)=>[votes+'票','发弹幕',command,
       ...(seconds?['加速'+Math.ceil(seconds)+'秒']:[]),votes%10+'/10'];
     assert.deepEqual(board.map(l=>l.value),[...side('一二加油',yi,a),...side('布布加油',bu,b),
@@ -192,7 +191,7 @@ test('新弹幕按两派分别弹出真实增量，跨十票高亮，入场、�
     const labels=[];
     const c=new Proxy({
       fillText(value,x,y,max){
-        assert.ok(y>teamFrame.bottom && y<giftPanel.y);
+        assert.ok(y>campPanel.y && y<campPanel.y+campPanel.h);
         assert.ok(x-max/2>=54 && x+max/2<=486);
         labels.push([value,c.fillStyle]);
       }

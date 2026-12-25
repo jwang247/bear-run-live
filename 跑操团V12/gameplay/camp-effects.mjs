@@ -134,12 +134,14 @@ function bubbleSpot({a,badge},view,zoom,{placed,obstacles,scale},width,preferred
   const dx=28*zoom+10+width/2,dy=11*zoom+24;
   const headX=(a.x-x)*zoom,headY=(a.y-a.size*.1-y)*zoom;
   const edgeX=a.size*.45*zoom+9+width/2;
+  // A small offset below the captain clears the infield sign on either straight.
+  const below=(a.y+a.size*.5-y)*zoom+24;
   const slots=[[0,-dy,0],[width*.42,-dy,0],[-width*.42,-dy,0],
     [dx,0,1],[-dx,0,-1],[headX+edgeX,headY,1],[headX-edgeX,headY,-1],
-    [headX,(a.y+a.size*.5-y)*zoom+24,2]];
+    [headX,below,2],[headX+6,below,2],[headX-6,below,2]];
   const left=(view.left-x)*zoom+width/2+3,right=(view.right-x)*zoom-width/2-3;
   const top=(view.top-y)*zoom+17,bottom=(view.bottom-y)*zoom-17;
-  for(const slot of preferred==null?[0,1,2,3,4,5,6,7]:[preferred]){
+  for(const slot of preferred==null?slots.keys():[preferred]){
     const [ox,oy,side]=slots[slot];
     if(oy<top||oy>bottom)continue;
     const cx=clamp(ox,left,right);

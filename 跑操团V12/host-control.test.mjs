@@ -197,7 +197,12 @@ for(const condition of ['pause','close','off','login','permission','pid','broadc
     read(rows,more);read(rows,more);read(rows,more);
     assert.equal(count(),1);
     assert.deepEqual(state().giftRecovery,{pending:0,recovered:0,missed:1});
-    if(condition!=='ttl')assert.equal(state().gifts,false);
+    assert.equal(state().gifts,condition==='ttl'||condition==='review');
+    if(condition==='review'){
+      assert.equal(state().notices.unclear,1);
+      read([...rows,heart(4)]);
+      assert.equal(count(),2);
+    }
   });
 }
 
@@ -319,7 +324,7 @@ test('专用面板的普通礼物也需要开启礼物反馈，不追补关闭�
   assert.equal(g.players.length,1);
 });
 
-test('明确菜单礼物数量异常时不加人，暂勿赠送并核对，仍接收可读事件',t=>{
+test('明确菜单礼物数量异常时不加人，后台记录待核对项，仍接收可读事件',t=>{
   const {g,command,stage,send,rx}=setup(t,true);
   const row=(n,gift='小心心')=>({area:'gift',structured:true,parts:['小花','送出',gift,'x'+n]});
   const snap=()=>({...g.snapshot(),source:rx.summary().source});
@@ -334,8 +339,9 @@ test('明确菜单礼物数量异常时不加人，暂勿赠送并核对，仍�
   assert.equal(n.unclear,1);
   assert.equal(g.players.length,0);
   assert.equal(rx.summary().hearts.received,0);
-  assert.equal(giftsActive(snap()),false);
-  assert.match(signUp(snap()),/礼物记录不清，暂勿送礼/);
+  assert.equal(snap().host.reviewGifts,true);
+  assert.equal(giftsActive(snap()),true);
+  assert.equal(signUp(snap()),'任意礼物都可以参加跑步哦');
   send([bad,row(1),{area:'chat',parts:['小雨','小熊跳一下']}]);
   assert.equal(rx.summary().hearts.received,1);
   assert.equal(g.players.length,1);
@@ -524,7 +530,31 @@ test('Mac 直播结束后再回到空面板，新一场不会继承旧场礼物�
   assert.ok(g.host.ready && stage.status().available && !g.host.gifts);
 });
 
-test('重连不会跨越直播伴侣进程、等待复核的礼物或未启动的场次',t=>{
+test('历史未读清提醒不影响同场重连后的新礼物，首屏有据才补记，连送只记增量',t=>{
+  const {read,drop,heart,count,state,g}=recoveryFixture(t);
+  const bad=heart(2,'未知');
+  read([heart(1),bad]);
+  assert.equal(state().notices.unclear,1);
+  drop('read_error');
+  const rows=n=>[heart(1),bad,heart(3,n)];
+  read(rows(1));
+  assert.equal(state().gifts,false);
+  assert.equal(count(),1);
+  assert.equal(state().giftRecovery.pending,1);
+  read(rows(1));read(rows(1));
+  assert.equal(state().gifts,true);
+  assert.equal(count(),2);
+  assert.equal(state().giftRecovery.recovered,1);
+  read(rows(3));read(rows(3));
+  assert.equal(count(),4);
+  read([...rows(3),heart(4)]);
+  assert.equal(count(),5);
+  assert.equal(g.players.length,3);
+  assert.equal(state().notices.unclear,1);
+  assert.equal(state().unopenedGifts,0);
+});
+
+test('同场重连保留未读清提醒和原礼物开关，不跨越伴侣进程或未启动的场次',t=>{
   const {g,stage,command,send,rx}=setup(t,true);
   command('input','panel');
   const frame=pid=>send([],true,undefined,pid);
@@ -533,7 +563,8 @@ test('重连不会跨越直播伴侣进程、等待复核的礼物或未启动�
   command('open');command('gifts',true);
   g.host.attention('unclear');
   send([],false,'slow');frame(21);frame(21);
-  assert.ok(g.host.ready && !g.host.gifts);
+  assert.ok(g.host.ready && g.host.gifts);
+  assert.equal(stage.status().notices.unclear,1);
   send([],false,'window');frame(22);frame(22);
   assert.equal(stage.status().reconnecting,false);
   assert.ok(g.host.ready && !g.host.gifts);

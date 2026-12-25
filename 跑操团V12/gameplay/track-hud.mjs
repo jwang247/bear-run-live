@@ -1,5 +1,4 @@
-// All positions are in 540 × 960 screen space. The moving course camera
-// never scales the timer, captions, scores or gift labels.
+// All positions are in 540 × 960 screen space.
 import {isCharmed} from './race-course.mjs';
 import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
@@ -168,6 +167,7 @@ function speakerTag(speaker,label){
   return speaker?(label?label+' · '+speaker:speaker):'';
 }
 
+const speechY=campPanel.y+campPanel.h+23;
 function drawBubble(c,line,speaker,label){
   const white=speaker==='一二',host=speaker==='主持人';
   const tag=speakerTag(speaker,label);
@@ -175,18 +175,18 @@ function drawBubble(c,line,speaker,label){
   const lineSize=speaker?16:15;
   const lineWidth=Math.min(344-tagSize,Array.from(line).length*lineSize);
   const width=51+tagSize+lineWidth,x=270-width/2;
-  box(c,x,149,width,34,17,'#fffbe9','',1,2);
+  box(c,x,speechY-17,width,34,17,'#fffbe9','',1,2);
   if(host){
-    oval(c,x+17,166,17,17,'#d5f1e4');
-    [6,13,20,10,6].forEach((h,i)=>box(c,x+6+i*4.8,166-h/2,2.8,h,1.4,green));
+    oval(c,x+17,speechY,17,17,'#d5f1e4');
+    [6,13,20,10,6].forEach((h,i)=>box(c,x+6+i*4.8,speechY-h/2,2.8,h,1.4,green));
   }else{
-    oval(c,x+17,166,17,17,white?campStyle.yi.tint:campStyle.bu.tint);
+    oval(c,x+17,speechY,17,17,white?campStyle.yi.tint:campStyle.bu.tint);
     c.save();c.clip();
-    drawBear(c,x+17,173,36,{white,pose:'stand'});
+    drawBear(c,x+17,speechY+7,36,{white,pose:'stand'});
     c.restore();
   }
-  if(tag)text(c,tag,x+39,166,14,tagSize-4,white?campStyle.yi.ink:campStyle.bu.ink,900,'left');
-  text(c,line,x+39+tagSize,166,lineSize,lineWidth,'#573624',800,'left');
+  if(tag)text(c,tag,x+39,speechY,14,tagSize-4,white?campStyle.yi.ink:campStyle.bu.ink,900,'left');
+  text(c,line,x+39+tagSize,speechY,lineSize,lineWidth,'#573624',800,'left');
 }
 
 // Store only the last frame for each panel. In particular,
@@ -264,7 +264,7 @@ export function createTrackHud(){
   const panels={
     gifts:cached(giftPanel.x-8,giftPanel.y-8,giftPanel.width+16,giftPanel.height+16,drawGifts),
     heading:cached(giftPanel.x-1,giftPanel.y-1,giftPanel.width+2,27,drawGiftHeading),
-    bubble:cached(65,144,410,46,drawBubble),
+    bubble:cached(65,speechY-22,410,46,drawBubble),
     lead:cached(leadPanel.x-5,leadPanel.y-4,leadPanel.w+10,leadPanel.h+9,leadBoard),
     camps:cached(campPanel.x-5,campPanel.y-4,campPanel.w+10,campPanel.h+9,campBoard),
   };

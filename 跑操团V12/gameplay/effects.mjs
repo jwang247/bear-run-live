@@ -125,7 +125,7 @@ export function arrangeEffects(group,s,t,front){
   if(jump && t>=jump.at && t<jump.until){
     const a=byId.get(jump.id);
     if(a && !a.charmed && !a.showingOff && a.stoppedAt==null && !a.feature && !a.shadow && !a.p.mate && !a.isLeader &&
-       a.size<55 && (a.pose==='run'||a.pose==='stand') &&
+       !(a.p.giant>t) && (a.pose==='run'||a.pose==='stand') &&
        !s.effects.some(e=>e.at<=t && e.until>t && (e.id===a.p.id || e.targets?.includes(a.p.id)))){
       const u=clamp((t-jump.at)/(jump.until-jump.at));
       const air=clamp((u-.105)/.76);

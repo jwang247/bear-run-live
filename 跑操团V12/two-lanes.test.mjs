@@ -233,7 +233,7 @@ test('双方同时看呆时跳跃请求不空记，解除后可以重新起跳',
   assert.equal(g.jumpsThisRound,1);
 });
 
-test('单列连同队长不超过四分之一圈，六名队员通过最紧的弯道仍留有空间',()=>{
+test('全景单列六名队员与队长拉开至约 5.4/20 圈，最紧的弯道仍留有空间',()=>{
   for(const shape of shapes){
     const g=new LobbyGame({preview:true,runningOrder});
     g.trackShape=shape;
@@ -242,7 +242,8 @@ test('单列连同队长不超过四分之一圈，六名队员通过最紧的�
     for(const camp of ['yi','bu']){
       const file=runningOrder(s).team.filter(p=>p.camp===camp);
       assert.equal(file.length,7);
-      assert.ok(file.at(-1).row-file[0].row<=5);
+      const span=file.at(-1).row-file[0].row;
+      assert.ok(span>5.3 && span<=5.4);
       for(let i=0;i<256;i++){
         const pts=file.map(p=>track(i/256,p.row,p.lane,shape));
         for(let j=1;j<pts.length;j++){
@@ -253,7 +254,7 @@ test('单列连同队长不超过四分之一圈，六名队员通过最紧的�
   }
 });
 
-test('直道每派宽 108 逻辑像素，两列中心相隔 54，切换时保留原本的熊身大小',()=>{
+test('直道每派宽 108 逻辑像素，两列中心相隔 54，放大的单列熊在分列后给相邻队员留出空间',()=>{
   for(const shape of shapes){
     const g=new LobbyGame({preview:true,runningOrder});
     g.trackShape=shape;
@@ -271,7 +272,10 @@ test('直道每派宽 108 逻辑像素，两列中心相隔 54，切换时保留
     pair(4);g.tick(6);
     const both=frame().filter(a=>!a.p.pacer);
     for(const before of single){
-      assert.equal(both.find(a=>a.p.id===before.p.id).size,before.size);
+      const after=both.find(a=>a.p.id===before.p.id);
+      assert.equal(before.size,g.weather==='sun'?58:55);
+      assert.equal(after.size,before.size-9);
+      assert.ok(after.size<54 && after.p.packed);
     }
     for(const [side,edge] of [['yi',-.5],['bu',1]]){
       const x=lane=>track(.25,0,lane,shape).x;

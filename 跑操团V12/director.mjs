@@ -48,7 +48,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     }
   }
   function releaseHeld(){
-    if(!h.gifts || !h.ready || h.notices.unclear)return discardHeld();
+    if(!h.gifts || !h.ready)return discardHeld();
     expireHeld();
     for(const [id,{item}] of held){
       // Run through the game's normal idempotency, capacity, and race rules.
@@ -84,7 +84,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   function interruptInput(reason='source'){
     if(!h.ready)return;
     if(!recovery){
-      recovery={gifts:h.gifts,baseline:false,reason:safeReason(reason),at:healthClock()};
+      recovery={gifts:h.gifts,baseline:false,unclear:false,reason:safeReason(reason),at:healthClock()};
       record('interrupt',recovery.reason);
       disconnects++;
       thanks.suspend();
@@ -127,12 +127,14 @@ export function createDirector({interactions, preview, localPanel, readerFactory
       // A second good read of the same room is required before any effect.
       if(!recovery.baseline)recovery.baseline=true;
       else{
-        h.gifts=recovery.gifts && !h.notices.unclear;
+        // A receipt warning is not a change to the operator's gift switch.
+        // A room reset or manual cancellation has already cleared recovery.gifts.
+        h.gifts=recovery.gifts;
         record('resume',recovery.reason,healthClock()-recovery.at);
         recovery=null;
         reconnects++;
         releaseHeld();
-        if(h.gifts && !h.notices.check)void thanks.resume();
+        if(h.gifts && !h.notices.unclear && !h.notices.check)void thanks.resume();
         else thanks.stop('interrupted');
       }
     }
@@ -141,7 +143,7 @@ export function createDirector({interactions, preview, localPanel, readerFactory
   function event(item,confirmed=false){
     guard();
     if(item?.type==='gift' && h.ready && recovery?.gifts && input==='panel'){
-      if(confirmed && item.id && !h.notices.unclear && linked() &&
+      if(confirmed && item.id && !recovery.unclear && linked() &&
           (held.has(item.id)||held.size<pendingLimit)){
         if(!held.has(item.id))held.set(item.id,{item:{...item},at:healthClock()});
         return {status:202,body:{ok:true,pending:true}};
@@ -178,7 +180,12 @@ export function createDirector({interactions, preview, localPanel, readerFactory
     },
     reviewGifts(count){
       if(input==='panel' && h.ready && (h.gifts||recovery?.gifts))h.attention('unclear',count);
-      if(h.notices.unclear)discardHeld();
+      // Only an unclear scan in this recovery invalidates its buffered rows.
+      // Keep the desk notice until dismissed, even after the reader recovers.
+      if(recovery){
+        recovery.unclear=true;
+        discardHeld();
+      }
       thanks.guard();
     }};
   function close(){

@@ -14,11 +14,11 @@ export const ready=s=>stageMedia(s) && !!s.host?.ready && !s.paused;
 const nextOnly=s=>s.giftWindow==='next'||raceRemaining(s)<=2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
 const spectating='仅观赛 · 未开放入队';
-const acceptsGifts=s=>ready(s)&&!!s.source?.connected&&s.host.gifts===true&&!s.host.reviewGifts;
+// Pending receipt checks stay on the host desk. The game still admits verified gifts.
+const acceptsGifts=s=>ready(s)&&!!s.source?.connected&&s.host.gifts===true;
 const canJoin=s=>acceptsGifts(s) && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s);
 export const giftsActive=s=>canJoin(s) && s.giftWindow!=='mixed';
 function reminder(s){
-  if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
   if(noSeats(s))return '下场已满，暂勿送礼';
   if(!acceptsGifts(s))return '未开启礼物，暂勿送礼';
   if(nextOnly(s))return '';
@@ -69,15 +69,12 @@ function receipt(c,item,x,y,width,height,size){
 }
 
 const hints=[
-  '任意礼物都可以加入跑操哦！',
-  '发「找我」点亮自己的小熊吧～',
-  '发「小熊跳一下」随机一只小熊跳起来～',
+  '任意礼物都可以参加跑步哦',
   '双击屏幕点赞和大家一起玩吧！',
 ];
 
 export function signUp(s){
   if(!ready(s)||!s.source?.connected)return '暂勿送礼';
-  if(s.host.reviewGifts)return '礼物记录不清，暂勿送礼';
   if(!acceptsGifts(s))return spectating;
   if(noSeats(s))return '下场名额已满';
   if(nextOnly(s))return '本场入队已结束';
@@ -99,8 +96,8 @@ export function giftHeading(s,t=0){
 
 // Two mirrored score ribbons. The outer portraits and the lane colours
 // identify the teams, even when a gift changes a runner's costume.
-export const campPanel=Object.freeze({x:62,y:592,w:416,h:56});
-export const leadPanel=Object.freeze({x:121,y:558,w:298,h:32});
+export const campPanel=Object.freeze({x:62,y:181,w:416,h:56});
+export const leadPanel=Object.freeze({x:121,y:145,w:298,h:32});
 export const voteFace=key=>({x:key==='yi'?86:454,y:campPanel.y+19});
 function teamPortrait(c,x,y,r,white){
   c.save();
@@ -266,7 +263,7 @@ export function photoResult(c,s,t){
   }
   const finish=tally?.winner?raceStanding(tally)+'，赢得比赛！':tally?.finished===false?'一起看镜头，茄子！':
     s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！';
-  const warning=s.host.reviewGifts||noSeats(s);
+  const warning=noSeats(s);
   const status=warning?reminder(s):!acceptsGifts(s)?spectating:'';
   if(item?.text)receipt(c,item,270,y,414,46,19);
   else text(c,finish,270,y,22,416,green,900);

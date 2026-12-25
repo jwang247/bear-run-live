@@ -31,20 +31,24 @@ function canvas(){
   })});
 }
 
-test('入场特写在左下角，不占用口令或礼物板。热身只登记，暂停、重连核对和合照不画',t=>{
+test('入场特写在内场上方，不占用口令或礼物板。热身只登记，暂停、重连核对和合照不画',t=>{
   globalThis.Path2D=class {};
   t.after(()=>delete globalThis.Path2D);
   const {g,send,frame}=scene();
   const crop=phoneCrop(9,20);
-  assert.ok(stageRect.x>crop.left&&stageRect.x+stageRect.width<giftPanel.x);
-  assert.ok(stageRect.y>campPanel.y+campPanel.h&&stageRect.y+stageRect.height<=879);
+  assert.ok(stageRect.x>crop.left&&stageRect.x+stageRect.width<crop.right);
+  assert.equal(stageRect.x*2+stageRect.width,540);
+  assert.ok(campPanel.y+campPanel.h<stageRect.y&&stageRect.y+stageRect.height<giftPanel.y);
   send('墨镜');send('闪耀星辰','蜜糖');
   const c=canvas();
   assert.equal(drawGiftArrival(c,frame(),g.now),false);
   g.tick(WARMUP);g.tick(.5);
-  for(const state of [{...frame(),paused:true},{...frame(),host:{ready:true,reviewGifts:true}}]){
+  const review={...frame(),host:{ready:true,gifts:true,reviewGifts:true}};
+  for(const state of [{...frame(),paused:true},{...review,host:{...review.host,gifts:false}},
+                     {...review,source:{connected:false}}]){
     assert.equal(drawGiftArrival(c,state,g.now),false);
   }
+  assert.equal(drawGiftArrival(canvas(),review,g.now),true);
   assert.equal(drawGiftArrival(c,frame(),g.now),true);
   assert.equal(c.depth,0);
   for(const label of ['云朵','皇帝降临','一二队加速'])assert.ok(!c.labels.includes(label),label);

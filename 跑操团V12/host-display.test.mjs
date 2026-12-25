@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {createInteractions} from './events.mjs';
 import {LIMIT,ROUND,PHOTO,gifts,PACER_ROW,LAP_METERS} from './gameplay/game.mjs';
-import {hostStatus,ready,giftsActive,photoResult} from './gameplay/host-display.mjs';
+import {hostStatus,ready,giftsActive,photoResult,campPanel} from './gameplay/host-display.mjs';
 import {giftPanel,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {captionLabel} from './dialogue-caption.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
@@ -40,8 +40,8 @@ const photo=s=>({...race(s),album:{at:ROUND},elapsed:ROUND,now:ROUND+2,photoUnti
 const meter=s=>capture(c=>{header(c,s,0,s.lobby.time);menu(c,s,s.lobby.time)});
 const board=(s,t=0)=>capture(c=>menu(c,s.lobby?race(s):s,t));
 const result=s=>capture(c=>photoResult(c,photo(s),ROUND+2));
-const hints=['任意礼物都可以加入跑操哦！','发「找我」点亮自己的小熊吧～','发「小熊跳一下」随机一只小熊跳起来～','双击屏幕点赞和大家一起玩吧！'];
-const topLine=frame=>frame.labels.filter(l=>l.y>=145&&l.y<=185).map(l=>l.label);
+const hints=['任意礼物都可以参加跑步哦','双击屏幕点赞和大家一起玩吧！'];
+const topLine=frame=>frame.labels.filter(l=>l.y>campPanel.y+campPanel.h&&l.y<teamFrame.top).map(l=>l.label);
 function assertNoBubble(frame){
   assert.deepEqual(topLine(frame),[]);
 }
@@ -122,7 +122,11 @@ function fixedList(panel){
     const labels=rows.filter(({label})=>label===gift);
     assert.equal(labels.length,1,gift);
     const {x,y,w}=labels[0],power=powers[gift];
-    if(gift==='闪耀星辰')assert.ok(w>=32,'闪耀星辰应与超级加速均分文字空间');
+    if(gift==='闪耀星辰'){
+      const partner=rows.find(l=>l.label===power[0] && Math.abs(l.y-y)<1);
+      assert.equal(w,partner.w,'闪耀星辰应与超级加速均分文字空间');
+      assert.ok(w>=((giftPanel.width-4)/2-35)/2);
+    }
     if(power)assert.ok(rows.some(l=>l.label===power[0] && Math.abs(l.y-y)<1 &&
       l.x>x+w && l.x+l.w<=x+73),gift);
     assert.ok(rows.some(l=>l.x===x && l.y>y && l.y<y+19 &&
@@ -132,22 +136,22 @@ function fixedList(panel){
   return rows;
 }
 
-test('右下角十二种礼物的名称和玩法全程固定，候跑、礼物关闭、核对和满员只改状态栏',()=>{
+test('内场十二种礼物的名称和玩法全程固定，候跑、礼物关闭、核对和满员不改布局',()=>{
   const s=state();
   s.feed=[{message:'不应显示的旧引导',until:99}];
   s.host.gifts=true;
   assert.ok(giftsActive(s));
   const positions=fixedList(board(s));
   assert.equal(positions.length,30);
-  assert.ok(positions.every(l=>l.x>=282 && l.x+l.w<=478));
+  assert.ok(positions.every(l=>l.x>=giftPanel.x+10 && l.x+l.w<=giftPanel.x+giftPanel.width));
   assert.deepEqual(positions.slice(4,8).map(l=>l.label),['天鹅之梦','和一二牵手','送你花花','和布布牵手']);
   const names=positions.filter(l=>gifts.some(row=>row.gift===l.label));
   assert.equal(new Set(names.map(l=>l.x)).size,2);
   assert.equal(new Set(names.map(l=>Math.round(l.y))).size,6);
   for(const [flags,hint] of [
-    [{},'任意礼物都可以加入跑操哦！'],
+    [{},hints[0]],
     [{gifts:false},'未开启礼物，暂勿送礼'],
-    [{reviewGifts:true},'礼物记录不清，暂勿送礼'],
+    [{reviewGifts:true},hints[0]],
   ]){
     for(const feedback of [null,{seq:7,kind:'chat',text:'小树 · 第2圈'}]){
       const v={...s,host:{...s.host,...flags,feedback}};
@@ -158,10 +162,10 @@ test('右下角十二种礼物的名称和玩法全程固定，候跑、礼物�
       }
     }
   }
-  checkHeading(board(s,10),hints[2]);
+  checkHeading(board(s,10),hints[0]);
   assert.match(result(s).text,/今天也一起跑过啦！.*6 秒后回起跑线/);
   assert.doesNotMatch(result(s).text,/礼物排下场|暂勿送礼|入队已结束|系统陪跑/);
-  checkHeading(board({...s,source:{connected:true,preview:true}},10),hints[2]);
+  checkHeading(board({...s,source:{connected:true,preview:true}},10),hints[0]);
   const full={...s,players:Array(LIMIT).fill(s.players[0])};
   assert.equal(giftsActive(full),false);
   assert.deepEqual(fixedList(board(full)),positions);
@@ -454,7 +458,8 @@ test('多人同时热身入队各走自己的跑道，临开跑连续落位，�
     assert.equal(before.length,3);
     assert.equal(new Set(before.map(a=>a.p.lane)).size,2);
     assert.equal(new Set(before.map(a=>a.shadow.map(Math.round).join(','))).size,3);
-    assert.ok(before.every(a=>a.high && a.size<=46 && a.y<a.shadow[1]));
+    const fullSize=g.weather==='sun'?58:55;
+    assert.ok(before.every(a=>a.high && a.busyArrival && a.size>=fullSize && a.size<=fullSize+10 && a.y<a.shadow[1]));
     g.tick(g.lobby.remaining);
     const after=entryFrame(g);
     for(const a of before){
@@ -611,13 +616,13 @@ test('右上角按领跑里程显示距终点米数，最后不足一米不提�
   }
 });
 
-test('四句提示只在礼物表头轮播，每五秒切换，静默时顶部不画气泡',()=>{
+test('两句提示只在礼物表头轮播，每五秒切换，静默时顶部不画气泡',()=>{
   const s=state();
   s.host.gifts=true;
   const slots=fixedList(board(s));
   for(const phase of [s,race(s)]){
     for(const players of [[],s.players,Array(LIMIT-1).fill(s.players[0])]){
-      for(const [t,i] of [[0,0],[4.99,0],[5,1],[9.99,1],[10,2],[14.99,2],[15,3],[19.99,3],[20,0]]){
+      for(const [t,i] of [[0,0],[4.99,0],[5,1],[9.99,1],[10,0],[14.99,0],[15,1],[19.99,1],[20,0]]){
         const frame=capture(c=>menu(c,{...phase,players},t));
         checkHeading(frame,hints[i]);
         assertNoBubble(frame);
@@ -652,7 +657,7 @@ test('异常和满员提示优先，回执不占用顶部，临近合影只替�
   s.host.gifts=true;
   const slots=fixedList(board(s));
   for(const [i,hint] of hints.entries()){
-    for(const [flags,status] of [[{reviewGifts:true},'礼物记录不清，暂勿送礼'],
+    for(const [flags,status] of [[{reviewGifts:true},hint],
       [{gifts:false},'未开启礼物，暂勿送礼'],[{ready:false},'礼物玩法 · 暂勿送礼']]){
       const frame=board({...s,host:{...s.host,...flags}},i*5);
       checkHeading(frame,status);
@@ -669,6 +674,21 @@ test('异常和满员提示优先，回执不占用顶部，临近合影只替�
       assert.doesNotMatch(frame.text,/观众回执|谁带着小星星|下一段怎么跑/);
     }
   }
+});
+
+test('待核对记录留在后台，已开启入场时展示双句轮播，断开、关闭和满员时不发送入场提示',()=>{
+  const s=race(state());
+  s.host.gifts=true;
+  s.host.reviewGifts=true;
+  const original=structuredClone(s);
+  for(const [i,hint] of hints.entries()){
+    checkHeading(board(s,i*5),hint);
+    checkHeading(board({...s,source:{connected:false}},i*5),'礼物玩法 · 暂勿送礼');
+    checkHeading(board({...s,host:{...s.host,gifts:false}},i*5),'未开启礼物，暂勿送礼');
+    checkHeading(board({...s,players:Array(LIMIT).fill(s.players[0])},i*5),'本场已满，暂勿送礼');
+  }
+  assert.doesNotMatch(result(s).text,/礼物记录不清|暂勿送礼/);
+  assert.deepEqual(s,original);
 });
 
 test('无人入队的热身与开跑都可递水，寻物图标跟随两只领队，长屏不裁切',()=>{

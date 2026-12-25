@@ -88,8 +88,8 @@ export function connectReader(interactions, read = () => spawn(fileURLToPath(new
         connected=true;
         health.goodReads++;
         interactions.bindPanel?.(panelPid??0);
-        // An unclear receipt on the confirming scan must block recovery
-        // before the director can release any held gifts.
+        // Invalidate held rows before the confirming heartbeat can release
+        // them. A receipt warning does not disable subsequent new gifts.
         if(health.unclearGifts>previous)interactions.reviewGifts?.(health.unclearGifts-previous);
         const skipped=(health.gapRows??0)-before;
         if(skipped>0)interactions.giftGap?.(skipped);

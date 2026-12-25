@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {leadPanel,campPanel} from './gameplay/host-display.mjs';
-import {giftPanel,pawWindow,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
+import {giftPanel,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
 import {menu,header} from './gameplay/track-hud.mjs';
 import {launchMode} from './start.mjs';
@@ -11,26 +11,26 @@ const screens=[[1206,2622],[9,20],[9,19.5],[9,16]].map(([w,h])=>({...phoneCrop(w
 const inside=(a,b)=>a.left>=b.left && a.right<=b.right && a.top>=b.top && a.bottom<=b.bottom;
 const disjoint=(a,b)=>a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top;
 
-test('手机裁切保留完整跟拍区、熊爪窗及等比居中合影',()=>{
+test('手机裁切保留顶部比分和应援、全景跑道、内场礼物板及等比居中合影',()=>{
   const transforms=[];
   playSpace({translate:(...p)=>transforms.push(p),scale:(...p)=>transforms.push(p)},photoCam);
   const {x,y,scale}=photoCam;
   assert.deepEqual(transforms,[[x,y],[scale,scale]]);
   const photo={left:x,right:x+540*scale,top:y,bottom:y+960*scale};
-  const paw={left:pawWindow.deskX,right:pawWindow.deskX+pawWindow.deskWidth,
-    top:pawWindow.y,bottom:pawWindow.y+pawWindow.height};
+  const board={left:giftPanel.x,right:giftPanel.x+giftPanel.width,
+    top:giftPanel.y,bottom:giftPanel.y+giftPanel.height};
   assert.ok(Math.abs(photo.left+photo.right-540)<1e-7);
   assert.equal(teamFrame.left+teamFrame.right,540);
   assert.ok(teamFrame.right-teamFrame.left>=400 && teamFrame.bottom-teamFrame.top>=365);
-  assert.ok(teamFrame.top>185 && teamFrame.bottom<leadPanel.y);
-  assert.ok(leadPanel.y+leadPanel.h<campPanel.y && campPanel.y+campPanel.h<giftPanel.y);
-  assert.ok(giftPanel.x>paw.right);
+  assert.ok(leadPanel.y>139 && leadPanel.y+leadPanel.h<campPanel.y);
+  assert.ok(campPanel.y+campPanel.h<teamFrame.top && teamFrame.bottom<=881);
+  assert.ok(inside(board,teamFrame));
   for(const crop of screens)for(const {x,y,w,h} of [leadPanel,campPanel]){
     assert.ok(inside({left:x,top:y,right:x+w,bottom:y+h},crop));
   }
   assert.deepEqual(phoneCrop(1080,1920),{left:0,right:540});
   assert.deepEqual(phoneCrop(9,20),{left:54,right:486});
-  for(const crop of screens)for(const area of [photo,teamFrame,paw])assert.ok(inside(area,crop));
+  for(const crop of screens)for(const area of [photo,teamFrame,board])assert.ok(inside(area,crop));
 });
 test('phone framing is display-only and the saved live URL works on later starts',()=>{
   const page=readFileSync(new URL('./stage-feed.html',import.meta.url),'utf8');
@@ -74,8 +74,9 @@ test('满员时双熊标题、冲刺提醒、距离与字幕在所有手机裁�
       {speaker:'一二',label:'',text:'给你看我新学的热身动作！'},
       {speaker:'主持人',text:'一二布布跑操团，两边的小熊都在做最后的冲刺。'}]){
       const {boxes,labels}=captureCard(c=>menu(c,state,60,caption));
-      const bubble=boxes.find(box=>box.top>score.bottom && box.bottom<teamFrame.top);
-      const lines=labels.filter(l=>l.top>score.bottom && l.bottom<teamFrame.top);
+      assert.ok(score.bottom<leadPanel.y);
+      const bubble=boxes.find(box=>box.top>campPanel.y+campPanel.h && box.bottom<teamFrame.top);
+      const lines=labels.filter(l=>l.top>campPanel.y+campPanel.h && l.bottom<teamFrame.top);
       if(!caption){
         assert.equal(bubble,undefined);
         assert.deepEqual(lines,[]);

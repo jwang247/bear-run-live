@@ -1,12 +1,11 @@
-// Close-up in the left margin, clear of the moving team, speech, votes and
-// gift legend. Use the same live drawings as the track, never a replay.
+// Show the latest confirmed arrival just above the infield gift board.
 import {box,ease,grad,oval,text,TAU} from './field.mjs';
 import {drawRide} from './rides.mjs';
 import {drawBear} from './bears.mjs';
 import {drawNitro} from './race-effects.mjs';
 import {drawName,fitName} from './nametags.mjs';
 import {ready} from './host-display.mjs';
-import {giftPanel} from './phone-stage.mjs';
+import {giftPanel,pawWindow} from './phone-stage.mjs';
 import {gifts} from './gifts.mjs';
 import {teamRules,isCharmed} from './race-course.mjs';
 
@@ -17,7 +16,7 @@ const styles={
   popper:{rim:'#a1ffea',top:'#023e61',mid:'#00bda8',base:'#06305b',glow:'#c6ff68'}
 };
 for(const {icon,action} of gifts)if(styles[icon])styles[icon].title=action;
-const left=64,width=giftPanel.x-left-10,top=giftPanel.y+3,height=giftPanel.height-6;
+const width=144,height=pawWindow.height,left=giftPanel.x+(giftPanel.width-width)/2,top=pawWindow.y;
 export const stageRect={x:left,y:top,width,height};
 
 function glint(c,x,y,r,colour){
@@ -146,32 +145,23 @@ function sprite(c,entry,x,y,k,time,age){
 function plate(c,entry,time,lane){
   const w=width,h=height;
   const age=time-entry.at,style=styles[entry.kind];
-  const {title,rim,glow,base}=style;
+  const {title,rim,base}=style;
   const show=ease(age/.18)*ease((entry.until-time)/.33);
-  c.save();c.translate(left,top+(1-show)*10);c.globalAlpha*=show;
+  c.save();c.translate(left,top+(1-show)*3);c.globalAlpha*=show;
   box(c,0,0,w,h,17,base,'#fffdf4',3,3);
   c.save();c.beginPath();c.roundRect(0,0,w,h,17);c.clip();
   backdrop(c,entry.kind,style,age,w,h);
-  const mid=w*.5;
-  sprite(c,entry,mid,h*.44,1.18,time,age);
-  for(let i=0;i<18;i++){
-    const u=(i*.273+age*(.34+i%3*.12))%1;
-    const offset=(i%2===0?1:-1)*(w*(.31+(i%6)*.026)+4*Math.cos(11*u+i));
-    glint(c,w/2+offset,h*(1-u),Math.sin(u*Math.PI)*(3+i%4),i%2?glow:'#fffde7');
-  }
+  c.save();c.translate(29,h/2);c.scale(.43,.43);
+  sprite(c,entry,0,0,1.18,time,age);
   c.restore();
-  box(c,5,h-63,w-10,58,12,base+'eb');
-  c.save();c.shadowColor=base;c.shadowBlur=6;
-  text(c,title,mid,24,26,141,base,900);
-  text(c,title,mid,22,26,141,'#fff7cd',900);c.restore();
-  for(const sign of [-1,1])glint(c,mid+65*sign,22,6,rim);
-  const layout=fitName(c,entry.name,w-19,20,2,30);
-  drawName(c,layout,mid,h-46,'#ffffff');
+  const mid=97;
+  box(c,54,3,w-57,h-6,13,base+'e8');
+  text(c,title,mid,10,12,79,'#fff7cd',900);
+  drawName(c,fitName(c,entry.name,79,12,1,12),mid,23,'#fff');
   const tag=entry.tag??(entry.camp==='yi'?'一二队':'布布队')+(lane?.banana>0?'滑倒啦':isCharmed(lane)?'看呆了':'加速');
-  const tagY=h-18;
-  box(c,mid-64,tagY-11,128,22,11,rim);
-  text(c,tag,mid,tagY,16,114,base,900);
-  c.beginPath();c.roundRect(1,1,w-2,h-2,16);c.lineWidth=2.8;c.strokeStyle=rim;c.stroke();
+  text(c,tag,mid,36,11,79,rim,900);
+  c.restore();
+  c.beginPath();c.roundRect(1,1,w-2,h-2,16);c.lineWidth=2;c.strokeStyle=rim;c.stroke();
   c.restore();
 }
 
@@ -196,7 +186,8 @@ function entryFor(s,t){
 }
 
 export function drawGiftArrival(c,s,t){
-  if(s.lobby||s.photoUntil>s.now||s.camps?.finished||!ready(s)||s.host.reviewGifts)return false;
+  if(s.lobby||s.photoUntil>s.now||s.camps?.finished||!ready(s))return false;
+  if(s.host.reviewGifts&&!(s.host.gifts&&s.source?.connected))return false;
   const entry=entryFor(s,t);
   if(!entry||!styles[entry.kind]||t<entry.at||t>=entry.until)return false;
   plate(c,entry,t,s.camps?.[entry.camp]);

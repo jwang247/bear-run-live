@@ -217,6 +217,19 @@ test('重连未补记也要在顶部提示，与无法判断新旧的行分开�
   t.ui.status({director:{...director,notices:{gap:1,missed:2}}});
   assert.match(t.el('attentionText').textContent,/1 条礼物记录无法确认新旧.*2 条礼物记录未能补记/);
 });
+test('未读清提示保留在主持台，按实际开关说明后续礼物能否计入',()=>{
+  const t=desk();
+  const director={...t.director,gifts:true,notices:{unclear:1}};
+  t.ui.frame({...t.frame,host:{ready:true,gifts:true,reviewGifts:true}});
+  t.ui.status({director});
+  assert.equal(t.el('hostState').textContent,'礼物待核对');
+  assert.match(t.el('attentionText').textContent,/1 条礼物记录未读清.*无需重复送礼/);
+  assert.match(t.el('hostHint').textContent,/后续能确认的新礼物仍会计入/);
+  t.ui.status({director:{...director,gifts:false,reconnecting:true,giftPending:true}});
+  assert.match(t.el('safetyHint').textContent,/连接稳定后会恢复礼物反馈/);
+  t.ui.status({director:{...director,gifts:false}});
+  assert.match(t.el('hostHint').textContent,/礼物反馈已关闭/);
+});
 test('待核对礼物只在正式台提示，不覆盖重连、暂停或未读清提醒',()=>{
   const t=desk();
   const director={...t.director,notices:{gap:1},giftRecovery:{unverified:1}};

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {LAP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS,LAP_METERS} from './gameplay/game.mjs';
-import {runningOrder,track} from './gameplay/field.mjs';
+import {runningOrder,track,trackCenterY,isOnCampTrack} from './gameplay/field.mjs';
+import {giftPanel} from './gameplay/phone-stage.mjs';
+import {stageRect} from './gameplay/gift-arrival.mjs';
 import {drawBadges} from './gameplay/nametags.mjs';
 import {teamCamera,teamFrame,visibleTeamArea} from './gameplay/team-camera.mjs';
 import {drawTeam,teamScene,raceFrame} from './gameplay/paint.mjs';
@@ -226,13 +228,13 @@ test('满员单派冲刺时同道队员避开陪跑，队尾不追上加油鸭�
 });
 
 for(const shape of ['oval','square']){
-  test(shape+' · 队首过线时队尾不裁切，双列缩短队伍后镜头随动拉近',()=>{
-    const zoom=[];
+  test(shape+' · 整圈不裁切，增加观众、换队形及冲线时画面位置和比例不变',()=>{
+    const initial=teamCamera([]);
     for(const n of [0,5,8,10,18,LIMIT]){
       const g=game(shape,n);
       g.tick(8);
       const s=snapshot(g),slots=new Map();
-      let camera,sum=0;
+      let camera;
       const frames=LAP*45;
       for(let i=0;i<frames+1;i++){
         const front=(s.front+i/frames)%1;
@@ -240,23 +242,13 @@ for(const shape of ['oval','square']){
         assert.equal(group.length,n+6);
         const next=teamCamera(group,camera,1/45);
         allInFrame(group,next);
-        if(camera){
-          assert.ok(Math.abs(next.scale-camera.scale)<.01);
-          const a=group[0],ds=next.scale-camera.scale;
-          assert.ok(Math.hypot(next.x-camera.x+a.x*ds,next.y-camera.y+a.y*ds)<4);
-        }
-        camera=next;sum+=next.scale;
+        assert.deepEqual(next,initial);
+        camera=next;
       }
-      zoom.push(sum/(frames+1));
     }
-    const [empty,five,eight,ten,eighteen,full]=zoom;
-    assert.ok(empty>1 && empty>five && five>eight);
-    // Four viewers per team occupy six single-file slots including escorts.
-    // The fifth viewer opens a second file, so both teams fit at a closer zoom.
-    assert.ok(ten>eight && ten>eighteen && eighteen>full);
   });
 
-  test(shape+' · 牵手、龙轿、跑车、看呆、氮气、变大及水枪按实际动作取景',()=>{
+  test(shape+' · 牵手、龙轿、跑车、看呆、氮气、变大及水枪固定取景',()=>{
     const g=game(shape,9,['天鹅之梦','送你花花','墨镜','闪耀星辰','鲜花','棒棒糖','抖音','爱你呦']);
     const slots=new Map();
     let camera;
@@ -302,7 +294,7 @@ test('全员长昵称沿弯道和直道移动，名牌不进入提示区、礼�
   }
 });
 
-test('手机跟拍给两派队尾各留出一个普通跟跑位，直道、过弯和跨线时都能看见',()=>{
+test('全景下两派队尾在直道、过弯和跨线时均保留安全距离',()=>{
   const {left,right,top,bottom}=teamFrame;
   for(const shape of ['oval','square'])for(const n of [0,3,8,10,LIMIT]){
     const g=game(shape,n);
@@ -317,66 +309,65 @@ test('手机跟拍给两派队尾各留出一个普通跟跑位，直道、过�
         const {group}=teamScene(s,s.now+i*LAP/180,front,slots);
         camera=teamCamera(group,camera,LAP/180);
         assert.equal(group.length,n+6);
-        if(!n&&!lead)assert.ok(camera.scale<=1.05);
+        assert.deepEqual(camera,teamCamera([]));
         for(const camp of ['yi','bu']){
           const tail=group.filter(a=>a.p.camp===camp).reduce((a,b)=>a.p.row>b.p.row?a:b);
           // Project a full single-file stride along the track, including
           // the far side of the finish line and the inside of tight turns.
           const pt=track(front,tail.p.row+.72,tail.p.lane,shape);
           const x=camera.x+pt.x*camera.scale,y=camera.y+pt.y*camera.scale;
-          assert.ok(Math.min(x-left,right-x,y-top,bottom-y)>=24);
+          assert.ok(Math.min(x-left,right-x,y-top,bottom-y)>=13);
         }
       }
     }
   }
 });
 
-test('放大跑道后，直道和弯道上两位队长仍带着原大小的队伍通过',()=>{
+test('固定全景下小队的队员留出名牌间距',()=>{
   for(const shape of ['square','oval']){
     const s=snapshot(game(shape,0));
     for(const phase of [.075,.325,.575,.825]){
       const {group}=teamScene(s,s.now,phase,new Map());
       const camera=teamCamera(group);
       allInFrame(group,camera);
-      // A proportionately stretched team would zoom back out to ~0.85.
-      assert.ok(camera.scale>.94 && camera.scale<=1.04);
+      assert.deepEqual(camera,teamCamera([]));
       for(const camp of ['yi','bu']){
         const runners=group.filter(a=>a.p.camp===camp).sort((a,b)=>a.p.row-b.p.row);
         const [first,second]=runners.slice(1);
-        assert.ok(Math.abs(second.p.row-first.p.row-.72*198/328)<1e-8);
+        assert.ok(Math.abs(second.p.row-first.p.row-1.45*198/328)<1e-8);
         const separation=Math.hypot(first.x-second.x,first.y-second.y);
-        assert.ok(separation>36 && separation<88);
+        assert.ok(separation*camera.scale>25 && separation*camera.scale<75);
       }
     }
   }
 });
 
-test('两侧直道都多露出一点内场，不挤占外侧队员和队尾的位置',()=>{
-  const {left,right}=teamFrame;
-  for(const shape of ['oval','square'])for(const front of [.25,.75]){
-    const group=[.25,1.75].map((lane,id)=>({p:{id},...track(front,0,lane,shape),size:42,
-      trail:track(front,1,lane,shape)}));
-    const camera=teamCamera(group);
-    allInFrame(group,camera);
-    const centre=track(front,0,1,shape);
-    const shift=camera.x+centre.x*camera.scale-(left+right)/2;
-    assert.ok((front===.25?shift:-shift)>14 && Math.abs(shift)<26);
-    for(const {trail} of group){
-      const x=camera.x+trail.x*camera.scale;
-      assert.ok(Math.min(x-left,right-x)>33);
+test('内场礼物板与跑道同心，特写和礼物板在两种场地都不占用赛道',()=>{
+  const {x,y,scale}=teamCamera();
+  assert.equal(giftPanel.x+giftPanel.width/2,x+270*scale);
+  assert.equal(giftPanel.y+giftPanel.height/2,y+trackCenterY*scale);
+  for(const shape of ['oval','square']){
+    for(const rect of [giftPanel,stageRect]){
+      for(const dx of [0,rect.width])for(const dy of [0,rect.height]){
+        const px=(rect.x+dx-x)/scale,py=(rect.y+dy-y)/scale;
+        for(const camp of ['yi','bu'])assert.equal(isOnCampTrack(px,py,shape,camp),false);
+      }
+    }
+    const {left,right,top,bottom}=teamFrame;
+    for(let i=0;i<1440;i++){
+      const pt=track(i/1440,0,-.5,shape);
+      assert.ok(x+pt.x*scale>=left && x+pt.x*scale<=right);
+      assert.ok(y+pt.y*scale>=top && y+pt.y*scale<=bottom);
     }
   }
 });
 
-test('队尾新增留白时镜头逐帧后移，不瞬间拉远，也不改变小熊位置',()=>{
-  const a={p:{id:1},x:240,y:310,size:32},b={p:{id:2},x:400,y:310,size:32};
-  const start=teamCamera([a,b]);
-  const group=[{...a,trail:{x:100,y:310}},b];
-  const first=teamCamera(group,start,1/45),end=teamCamera(group);
-  assert.ok(start.scale>first.scale && first.scale>end.scale);
-  const screenX=cam=>cam.x+cam.scale*a.x;
-  assert.ok(screenX(first)>screenX(start) && screenX(first)<screenX(end));
-  allInFrame(group,first);
+test('空画面、过时镜头和队尾变化均不能平移或拉远镜头',()=>{
+  const group=[{p:{id:1},x:240,y:310,size:32,trail:{x:100,y:310}}];
+  const previous={x:-97,y:232,scale:1.04};
+  const initial=teamCamera([]);
+  for(const dt of [0,1/45,.25,5])assert.deepEqual(teamCamera(group,previous,dt),initial);
+  allInFrame(group,initial);
 });
 
 test('近景中两个相邻队员的名牌之间看得见跑道',()=>{

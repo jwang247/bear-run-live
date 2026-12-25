@@ -1,13 +1,13 @@
 // The app sends 9:16, but Douyin centre-crops that picture on tall phones.
 // All coordinates below are in the 540 x 960 logical stage. Scenery bleeds
 // to the four edges. Physics, name tags, props and runners share one camera.
-import {oval,grad,layer,seeded} from './field.mjs';
+import {oval,grad,layer,seeded,W} from './field.mjs';
 
 export const photoCam=Object.freeze({x:64.8,y:116,scale:.76});
-// Leave the bottom 81 logical pixels clear for phone controls.
-const lowerEdge=879;
-export const giftPanel=Object.freeze({x:272,y:lowerEdge-226,width:206,height:226});
-export const pawWindow=Object.freeze({deskX:68,deskWidth:116,y:784,height:69,radius:13});
+export const infieldY=582;
+const width=198,height=226;
+export const giftPanel=Object.freeze({x:(W-width)/2,y:infieldY-height/2,width,height});
+export const pawWindow=Object.freeze({deskX:W/2-38,deskWidth:76,y:giftPanel.y-53,height:46,radius:10});
 export function playSpace(c,f){
   c.translate(f.x,f.y);
   c.scale(f.scale,f.scale);
@@ -29,7 +29,7 @@ function shade(key){
     const q=document.createElement('canvas');q.width=4;q.height=1920;
     const b=q.getContext('2d'),g=b.createLinearGradient(0,0,0,1920);
     for(const [p,color] of [[0,night+'ce'],[.075,night+'87'],[.13,night+'52'],[.185,night+'00'],
-      [.678,earth+'00'],[.753,earth+'16'],[.835,earth+'65'],[.929,earth+'ab'],[1,earth+'e7']])
+      [.91,earth+'00'],[.929,earth+'16'],[.95,earth+'65'],[.975,earth+'ab'],[1,earth+'e7']])
       g.addColorStop(p,color);
     b.fillStyle=g;b.fillRect(0,0,4,1920);
     masks.set(key,q);

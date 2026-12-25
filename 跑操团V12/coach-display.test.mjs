@@ -4,7 +4,8 @@ import {coachDesk} from './gameplay/coach.mjs';
 import {coachTiming} from './gameplay/coach-cues.mjs';
 import {pawWindow,phoneCrop} from './gameplay/phone-stage.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
-import {liveNotice} from './gameplay/paint.mjs';
+import {liveNotice,renderer} from './gameplay/paint.mjs';
+import {LobbyGame} from './lobby.mjs';
 import {menu} from './gameplay/track-hud.mjs';
 import {WARMUP} from './gameplay/game.mjs';
 
@@ -42,7 +43,33 @@ function frame(calls){
   assert.fail('缺少卡片外框');
 }
 
-test('热身、开跑和最后一圈时无字熊爪窗固定在左下，右下礼物板保持完整且不挡跟拍区',t=>{
+test('正式渲染器在热身和开跑时均不绘制鼠标熊爪小窗',t=>{
+  globalThis.Path2D=class {};
+  const makeCanvas=()=>{
+    const canvas={};
+    const gradient=()=>({addColorStop(){}});
+    const context=new Proxy({canvas,globalAlpha:1,
+      createLinearGradient:gradient,createRadialGradient:gradient,
+      measureText:s=>({width:s.length*12}),
+      translate(x,y){
+        assert.ok(x!==pawWindow.deskX || y!==pawWindow.y,'旧鼠标小窗重新出现');
+      }
+    },{get:(o,k)=>o[k]??(()=>{})});
+    canvas.getContext=()=>context;
+    return canvas;
+  };
+  globalThis.document={createElement:makeCanvas};
+  t.after(()=>{delete globalThis.Path2D;delete globalThis.document});
+  const draw=renderer(makeCanvas());
+  const game=new LobbyGame({preview:true,random:()=>0});
+  for(const seconds of [1,WARMUP-1,1]){
+    game.tick(seconds);
+    const s={...game.snapshot(),source:{connected:true}};
+    draw(s,s.lobby?.time??s.now,null);
+  }
+});
+
+test('独立熊爪动画素材若单独绘制，保留原裁切和内场礼物板间距',t=>{
   globalThis.Path2D=class {};
   t.after(()=>delete globalThis.Path2D);
   const draw=coachDesk();
@@ -66,10 +93,10 @@ test('热身、开跑和最后一圈时无字熊爪窗固定在左下，右下�
       const hud=capture(menu,s),board=frame(hud);
       assert.ok(hud.some(([op,label])=>op==='fillText' && label==='小心心'));
       assert.equal(hud.some(([op,label])=>op==='fillText' && label==='弹幕投步速'),false);
-      assert.ok(desk.right<270 && board.left>270);
-      assert.ok(board.top>teamFrame.bottom && board.bottom<=880);
-      assert.ok(board.top>=650 && desk.top>=780);
-      assert.equal(desk.bottom,853);
+      assert.equal(desk.left+desk.right,540);
+      assert.equal(board.left+board.right,540);
+      assert.ok(desk.top>teamFrame.top && desk.bottom<board.top);
+      assert.ok(board.bottom<teamFrame.bottom);
       if(previous)assert.deepEqual({desk,board},previous);
       previous={desk,board};
       for(const [a,b] of [[9,16],[1206,2622],[9,20]]){

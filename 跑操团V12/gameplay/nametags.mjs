@@ -69,7 +69,7 @@ function overlap(a,b,pad=1) {
 export function drawBadges(c,tags,obstacles,view,zoom) {
   // Apply only part of the camera zoom to the type. Keep the text legible
   // on a full course and avoid oversized labels in a close-up.
-  const scale=clamp(.5+.5/zoom,.84,1.38);
+  const scale=clamp(.5+.5/zoom,.84,1.57);
   c.save();c.scale(scale,scale);
   for(const a of tags){a.x/=scale;a.top/=scale;a.bottom/=scale;}
   for(const o of obstacles){o.x/=scale;o.y/=scale;o.w/=scale;o.h/=scale;}

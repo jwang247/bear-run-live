@@ -220,7 +220,7 @@ export function hostDesk(refresh){
     const windowLag=reconnecting&&issue==='window_stale';
     const attention=d.notices, gap=simulated?0:receiptCount(attention?.gap);
     const missed=simulated?0:receiptCount(attention?.missed);
-    const review=live&&!reconnecting&&(gap>0||missed>0);
+    const review=live&&!reconnecting&&!simulated&&(gap>0||missed>0||attention?.unclear>0);
     panel.dataset.live=review?'review':String(live);
     el('hostState').textContent=reconnecting?'互动重连中':
       review?'礼物待核对':
@@ -232,17 +232,17 @@ export function hostDesk(refresh){
     const reconfirm=live&&!reconnecting&&!d.gifts&&causeLabel(d.reconfirmReason);
     safe.dataset.alert=String(stopped||noClient||reconnecting||!!reconfirm);
     const cause=causeLabel(reconnecting?d.recoveryReason:stopped?d.pauseReason:'');
-    safe.textContent=(cause?cause+'。':'')+(reconnecting?'暂时无法接收新互动，请勿送礼。'+(d.giftPending&&!h.reviewGifts?'连接稳定后会恢复礼物反馈。':''):
+    safe.textContent=(cause?cause+'。':'')+(reconnecting?'暂时无法接收新互动，请勿送礼。'+(d.giftPending?'连接稳定后会恢复礼物反馈。':''):
       stopped?'已暂停游戏和礼物反馈。直播伴侣可能仍在播，请检查输出和消息来源。':
       reconfirm?'礼物反馈已关闭（'+reconfirm+'）。请核对账号、场次和权限，再按需开启礼物反馈和公屏致谢。':
       noClient?'视频流暂无接收端，请核对伴侣预览和手机画面。':
       '本机自动运行。公开使用前请确认平台允许此类玩法，并按要求完成内容声明。');
     el('attention').hidden=closed||!(attention?.check||attention?.unclear||gap||missed);
     el('attentionText').textContent=[
-      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清，礼物表已提示暂勿送礼。请核对伴侣记录，无需重复赠送。':'',
+      attention?.unclear?'有 '+attention.unclear+' 条礼物记录未读清。':'',
       gap?'有 '+gap+' 条礼物记录无法确认新旧，未自动计入。':'',
       missed?'重连期间有 '+missed+' 条礼物记录未能补记。':'',
-      gap||missed?'请核对直播伴侣记录，无需重复送礼。收起提醒不会补记。':'',
+      attention?.unclear||gap||missed?'请核对直播伴侣记录，无需重复送礼。收起提醒不会补记。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
     const routine='热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
@@ -254,8 +254,8 @@ export function hostDesk(refresh){
       !live&&!d.available&&info.reader?.lastIssue==='window'?'请还原直播伴侣窗口，展开互动消息，连接后点「恢复互动」。':
       !live&&!d.available?'请检查互动面板和读取权限。':
       stopped?'画面和面板已接通，请点「恢复互动」。礼物反馈需重新开启。':
-      live&&h.reviewGifts?'有礼物未能识别，暂勿送礼。可继续评论互动。':
-      review&&d.gifts&&d.available&&!attention.unclear?'后续能确认的新礼物仍会计入。':routine;
+      review&&d.gifts&&d.available?'后续能确认的新礼物仍会计入。':
+      live&&h.reviewGifts&&!d.gifts?'礼物反馈已关闭。请核对记录，收起提醒后再按需开启。':routine;
     if(info.windowMode&&armed&&h.reason==='output'&&d.output&&d.available)
       el('hostHint').textContent='画面已接通，正在核对连续画面和互动面板。';
     el('inputSelect').hidden=simulated||closed||d.input==='external';

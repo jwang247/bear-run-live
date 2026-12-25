@@ -149,6 +149,20 @@ test('模拟完整面板反复断线，跨场后首笔新礼物只入队、感�
   }
 });
 
+test('重连时有未读清记录，后续礼物能入场，公屏致谢保持关闭',async t=>{
+  const x=scene(t,{pipe:true});
+  await x.enable();
+  x.drop();x.rows(1);
+  x.panel.reviewGifts(1);
+  x.rows(1);x.rows(2);x.rows(2);
+  await settle();
+  assert.equal(x.hearts(),1);
+  assert.equal(x.g.host.gifts,true);
+  assert.equal(x.stats().enabled,false);
+  assert.equal(x.stats().suspended,false);
+  assert.deepEqual(x.calls.map(r=>r.op),['probe']);
+});
+
 test('发送中掉线立即取消，核验后只感谢新礼物，不补发旧消息',async t=>{
   let finish;
   const x=scene(t,{adapter:req=>req.op==='probe'?{ok:true,target:'1.2.3'}:new Promise(resolve=>finish=resolve)});

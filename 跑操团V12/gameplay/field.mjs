@@ -230,6 +230,8 @@ function distanceRuler(shape,camp,wide) {
   return result;
 }
 
+export const runnerSize=(packed,weather='sun')=>(weather==='sun'?58:55)-(packed?9:0);
+
 // One coloured band per team. In crowded races stagger two files inside
 // that same band. Even a completely empty opposing lane stays off limits.
 export function runningOrder(state,front=state.front??0) {
@@ -248,7 +250,7 @@ export function runningOrder(state,front=state.front??0) {
   const captains=[];
   for(const captain of pacers){
     const {camp}=captain,centre=campLane(camp),sign=camp==='yi'?1:-1;
-    // The camera origin follows the faster captain. Keep the full deficit
+    // The formation is relative to the faster captain. Keep the full deficit
     // (including complete laps) outside the formation's slot interpolation.
     const lag=Math.max(0,-sign*diff);
     const file=runners.filter(p=>p.camp===camp);
@@ -276,16 +278,18 @@ export function runningOrder(state,front=state.front??0) {
     const step=wide?.5:1;
     const ruler=distanceRuler(trackShape,camp,wide);
     const unit=ruler.lap/20;
-    // A row is 1/20 of a lap. Keep physical gaps stable as the track
-    // grows so the camera need not zoom back out to fit the same team.
-    const pitch=(wide?1.04:.72)/trackScale;
-    const captainGap=1.08/trackScale;
+    // Spread out the files so the name above each runner has room
+    // on the vertical straights in the full-stage view.
+    const pitch=(wide?1.65:1.45)/trackScale;
+    const captainGap=1.65/trackScale;
     const span=head?17.8-duckGap:18.9;
     // Reserve room before and after each large prop. A pair of vehicles
     // needs more space than a vehicle alongside an ordinary runner.
-    const radius=p=>p && roles.has(p.id)?56:24;
+    // Reserve space for the largest outfit using the clearance in fitRide().
+    const runnerRadius=Math.ceil(runnerSize(wide)*.56);
+    const radius=p=>p && roles.has(p.id)?56:runnerRadius;
     const widths=special.map((p,i)=>(radius(p)+radius(special[i-1]))/unit);
-    const trailing=special.length && normal.length?(radius(special.at(-1))+24)/unit:0;
+    const trailing=special.length && normal.length?(radius(special.at(-1))+runnerRadius)/unit:0;
     const reserve=widths.reduce((a,b)=>a+b,trailing);
     const firstFile=special.length?stars:pack;
     const fileGaps=n=>Math.max(0,n-1)*step;
@@ -294,7 +298,7 @@ export function runningOrder(state,front=state.front??0) {
     // Keep the last runner well behind the head of the previous lap.
     const ratio=clamp((span-.57*intervals/trackScale)/Math.max(1,reserve+headroom));
     const spacing=Math.min(pitch,(span-(reserve+headroom)*ratio)/Math.max(1,intervals));
-    const compact=clamp((pitch-spacing)*trackScale/.29);
+    const compact=clamp(((wide?1.04:.72)-spacing*trackScale)/.29);
     // Vehicles and the inner file need uniform physical distances through bends.
     const correction=(special.length || (wide && camp==='bu'))?1:compact;
     const behind=correction?ruler.behind(front,first.row):null;

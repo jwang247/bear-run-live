@@ -3,22 +3,21 @@ import {clockInBeijing} from './beijing-clock.mjs';
 export {clockInBeijing};
 import {createTrackHud,icon} from './track-hud.mjs';
 import {teamCamera,visibleTeamArea} from './team-camera.mjs';
-import {coachDesk} from './coach.mjs';
 import {ready,atStart,hostMast,photoResult,waterCup,activityCue} from './host-display.mjs';
 import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
-import {playSpace,paintShade,paintAlbum,photoCam} from './phone-stage.mjs';
+import {playSpace,paintShade,paintAlbum,photoCam,giftPanel} from './phone-stage.mjs';
 import {arrangeEffects,drawCharm,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {teamPainter} from './bears.mjs';
 import {drawAlbum} from './race-album.mjs';
 import {drawRaceLanes,drawNitro,drawPeels,drawPowerTrails} from './race-effects.mjs';
-import {drawGiftArrival} from './gift-arrival.mjs';
+import {drawGiftArrival,stageRect} from './gift-arrival.mjs';
 import {sprintRibbon,teamDisc,captainBadge,drawCaptainCheer} from './camp-effects.mjs';
 import {campStyle,drawBadges} from './nametags.mjs';
 import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules,holdLaneEffects} from './game.mjs';
-import {trackScale,trackBounds,clampTrackX,trackLayer,track,runningOrder,layer,oval,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {trackBounds,clampTrackX,trackLayer,track,runningOrder,runnerSize,layer,oval,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
 
 const rand=seeded(8283);
 const drops=Array.from({length:138},()=>({x:rand()*W,y:rand()*H,r:rand(),v:rand()+.55}));
@@ -202,8 +201,6 @@ function drawWelcome(c,a){
   c.restore();
 }
 
-// One ordinary gap plus a little room for the trailing name tag.
-const tailRows=1/trackScale;
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -211,7 +208,7 @@ export function cast(s,front,t,slots,order) {
   const entering=props.some(e=>slots.get(e.id)?.prop!==e.kind);
   if(entering) for(const e of props)slots.delete(e.id);
   const leader=s.leader;
-  const result=[],tails=new Map();
+  const result=[];
   const waiting=atStart(s);
   const racing=!!s.camps && !waiting && !s.photo && ready(s);
   const arrivalClock=waiting?s.now-(WARMUP-Math.min(t,WARMUP)):t;
@@ -219,16 +216,13 @@ export function cast(s,front,t,slots,order) {
   for (const p of order.team) {
     const isLeader=leader===p.id;
     const slot=formation(slots,p,t);
-    // Use the visible row during a change of formation. Each team may be
-    // rounding a different bend, even when the two tails share a lap.
-    const tail=tails.get(p.camp);
-    if(!tail||slot.row>tail.slot.row)tails.set(p.camp,{slot,index:result.length});
     const prop=props.find(e=>e.id===p.id);
     slots.get(p.id).prop=prop?.kind;
     const position=track(front,slot.row,slot.lane,s.trackShape);
     let {x,y,dir}=position;
     const age=arrivalClock-p.warmHeartAt;
-    const baseSize=mix(s.weather==='sun'?35:32,28,p.density??0);
+    // Leave room for a second file on crowded tracks. Keep pacers prominent.
+    const baseSize=mix(runnerSize(p.packed,s.weather),32,p.density??0);
     const arriving=age>=-1e-6 && age<2.6;
     if(waiting){
       const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
@@ -249,7 +243,6 @@ export function cast(s,front,t,slots,order) {
     if (p.giant>t) {
       const u=ease((p.giant-t)/.5);
       size=mix(size,3*(dressed ? 34 : 38),u);
-      // Keep the runner on its lane. The group camera fits the enlarged pose.
     }
     // The lane clock also covers untargeted teammates. Read the projected
     // trip, not just p.fall from the last server snapshot, at touchdown.
@@ -295,9 +288,6 @@ export function cast(s,front,t,slots,order) {
        !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon'].includes(e.kind)))
       heartArrival(runner,age,front,slot,s.trackShape,busy);
     result.push(runner);
-  }
-  for(const {slot,index} of tails.values()){
-    result[index].trail=track(front,slot.row+tailRows,slot.lane,s.trackShape);
   }
   // An empty lane can still be hit. Keep linked captains holding hands.
   for(const a of result)if(a.stoppedAt!=null && a.p.pacer && !a.p.mate &&
@@ -364,7 +354,11 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
     if(b)drawLink(c,a,b,t);
   }
   group.sort((a,b)=>Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
-  const tags=[],obstacles=[],captains=[];
+  const tags=[],captains=[];
+  // Keep names out of the screen-space gift board.
+  const obstacles=[giftPanel,stageRect].map(({x,y,width,height})=>({
+    x:(x+width/2-camera.x)/camera.scale, y:(y+height/2-camera.y)/camera.scale,
+    w:(width+6)/camera.scale,h:(height+6)/camera.scale,weight:1000}));
   for (const a of group) {
     const {p,x,y,size,dir,pose,progress,high,isLeader}=a;
     if(a.feature){
@@ -412,47 +406,36 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
 
 export {drawAlbum as portrait};
 
-// Cache the moving lanes separately from the fixed skyline and foreground.
-// Fade just the ends of the track into the same landscape, under the HUD.
+// The whole track stays inside the stage, clear of the header and votes.
 function course(v,shape,teams){
   const background=layer(),cold=winter(v.key);
   (cold?drawWinter:drawSummer)(background,v.key);
   const lanes=trackLayer(v,shape,teams);
-  const edges=layer();
-  edges.drawImage(background.canvas,0,0,W,H);
-  edges.globalCompositeOperation='destination-in';
-  const fade=edges.createLinearGradient(0,0,0,H);
-  for(const [y,alpha] of [[140,1],[202,0],[675,0],[885,1]])
-    fade.addColorStop(y/H,'rgba(0,0,0,'+alpha+')');
-  edges.fillStyle=fade;
-  edges.fillRect(0,0,W,H);
   return (c,camera,t,state)=>{
     c.drawImage(background.canvas,0,0,W,H);
     c.save();
-    c.beginPath();c.rect(0,140,W,745);c.clip();
     playSpace(c,camera);
     c.drawImage(lanes,trackBounds.left,trackBounds.top,trackBounds.width,trackBounds.height);
     drawRaceLanes(c,state,t);
     c.restore();
-    for(const [y,h] of [[140,62],[675,210]])c.drawImage(edges.canvas,0,y*2,W*2,h*2,0,y,W,h);
     (cold?winterMotion:summerMotion)(c,v.key,t);
   };
 }
 
 export function renderer(canvas) {
-  const drawCoach=coachDesk(),drawHud=createTrackHud();
+  const drawHud=createTrackHud();
   const c=canvas.getContext('2d',{alpha:false});
   const slots=new Map(),paintRunner=teamPainter();
-  let photoImage,lastPhoto,drawCourse,courseId,camera,lastRound,lastTime;
+  const camera=teamCamera();
+  let photoImage,lastPhoto,drawCourse,courseId,lastRound,lastTime;
   c.setTransform(2,0,0,2,0,0);
   return (s,t,caption)=>{
     const dt=t-lastTime;
     if(s.round!==lastRound || dt<-.25){
-      slots.clear();camera=undefined;
+      slots.clear();
     }
     lastRound=s.round;lastTime=t;
     if(s.photoUntil>s.now && s.album) {
-      camera=undefined;
       // A reconnected preview can reuse a round number with a different result.
       const photoKey=[s.album.round,s.album.at,s.album.camps?.winner].join('/');
       if(lastPhoto!==photoKey) {photoImage=drawAlbum(s.album);lastPhoto=photoKey;}
@@ -471,14 +454,13 @@ export function renderer(canvas) {
     const v=venueFor(s.venue);
     const id=v.key+'/'+s.trackShape;
     if(courseId!==id){
-      drawCourse=course(v,s.trackShape,campStyle);courseId=id;camera=undefined;
+      drawCourse=course(v,s.trackShape,campStyle);courseId=id;
     }
     const waiting=atStart(s);
     s=raceFrame(s,t);
     const state=waiting?startingLine(s):s;
     const front=waiting?PACER_ROW/20:s.front;
     const scene=teamScene(state,t,front,slots);
-    camera=teamCamera(scene.group,camera,Math.max(0,dt));
     drawCourse(c,camera,t,state);
     weather(c,s.weather,t,v.key);
     paintShade(c,v.key);
@@ -487,6 +469,6 @@ export function renderer(canvas) {
     c.restore();
     liveNotice(c,s);
     drawHud(c,s,s.distance,t,caption);
-    if(!drawGiftArrival(c,s,t))drawCoach(c,s,t);
+    drawGiftArrival(c,s,t);
   };
 }
