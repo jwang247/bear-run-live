@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
 import {createInteractions} from './events.mjs';
 import {parseRow} from './panel-events.mjs';
+import {hostedCommand} from './intents.mjs';
 import {Commentary} from './commentary.mjs';
 import {PHOTO,ROUND,WARMUP} from './gameplay/game.mjs';
 
@@ -123,12 +124,40 @@ test('整句加油兼容常用表情、空格和队名，不走模型，重复�
   assert.deepEqual(offers,[]);
 });
 
+test('两队都接受队名后逗号、末尾语气词和常用正向表情，每条只加一票',()=>{
+  const {chat,count,offers}=scene();
+  let seq=0;
+  for(const [team,action] of [['布布','campBu'],['一二','campYi']]){
+    for(const cheer of ['，加油！','队, 加油呀！','派，加油啦','加油啊.','加油.',
+      '加油[送心]','加油[爱你]','加油[握拳]','加油[心动]','加油[加油加油]']){
+      const text=team+cheer,id='new'+(++seq);
+      assert.equal(chat(text,'a',id).intent,action,text);
+      assert.equal(chat(text,'a',id).ignored,'duplicate');
+    }
+  }
+  assert.deepEqual(count(),[10,10]);
+  assert.deepEqual(offers,[]);
+});
+
+test('口令只兼容紧跟在表情后的变体选择符',()=>{
+  for(const icon of ['⚡\ufe0f','⛽\ufe0e','💪\ufe0f','👍\ufe0f','❤️']){
+    assert.equal(hostedCommand('布布加油'+icon)?.action,'campBu',icon);
+    assert.equal(hostedCommand(icon+'一二加油')?.action,'campYi',icon);
+  }
+  for(const text of ['布\ufe0f布加油','一二加油\ufe0e','布布加油👎\ufe0f','一二加油？⚡\ufe0f']){
+    assert.ok(!['campYi','campBu'].includes(hostedCommand(text)?.action),text);
+  }
+});
+
 test('引用、问句、否定、并列和礼物名称即使有装饰也不投票',()=>{
   const {io,g,count}=scene();
   g.tick(WARMUP);
   for(const text of ['“一二加油”','发「布布加油」','一二队加油？','布布加油❓','一二加油？❤️',
     '布布加油会换道吗','一二加油吗','一二加油[不要]','不要布布加油','一二加油👎',
-    '给一二加油','布布加油鸭','一二加油布布加油','一二加油！一二加油！','一二加油[布布]','一二[加油]']){
+    '给一二加油','布布加油鸭','一二加油布布加油','一二加油！一二加油！','一二加油[布布]','一二[加油]',
+    '布布，加油呀？','一二加油啦吗','一二，加油鸭','布布,加油呀呀','布布，加油加油','布布，加油！布布，加油！',
+    '一二加油呀，布布加油啦','「布布，加油呀！」','不要布布，加油呀','一二加油[不要]','布布[加油加油]',
+    '布布[加油]啊','[握拳][加油]','[一二]加油','布布[爱你]加[油]']){
     io.event({type:'chat',name:'小茶',uid:'a',text});
     assert.deepEqual(count(),[0,0],text);
   }

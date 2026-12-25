@@ -451,8 +451,43 @@ internal static class StudioPanel {
   }
   class Row { public string area; public string[] parts; public bool structured=true; public string key; public string @ref; }
   class GiftRow : Row { public int[] images; }
+  class ChatRow : Row { public int[] images; public string cheerKey; }
+  // A new "布布加油" can push an identical line out of a full chat panel.
+  // Track the position of the message body, not the sender or the number
+  // of identical lines. Keep only the previous page's node IDs, never text.
+  sealed class ChatWindow {
+    readonly string prefix="win-cheer-"+Guid.NewGuid().ToString("N")+"-";
+    Dictionary<string,long> previous=new Dictionary<string,long>();
+    long first;
+    public string[] Keys(string[] nodes) {
+      var keys=new string[nodes.Length];
+      // Never change an already anchored page to ordinal deduplication
+      // just because IA2 is temporarily unavailable on the next pass.
+      if(!nodes.Any(n=>n!=null))return previous.Count==0 ? keys : Enumerable.Repeat("",nodes.Length).ToArray();
+      // Anchor on the last surviving body. If everything is repainted
+      // without an anchor, retain the old positions instead of voting again.
+      long position;
+      for(int i=nodes.Length-1;i>=0;i--){
+        if(nodes[i]==null || !previous.TryGetValue(nodes[i],out position))continue;
+        first=position-i;
+        break;
+      }
+      var current=new Dictionary<string,long>();
+      for(int i=0;i<nodes.Length;i++){
+        string node=nodes[i];
+        if(node==null){keys[i]="";continue;}
+        if(!previous.TryGetValue(node,out position))position=first+i;
+        current[node]=position;
+        keys[i]=position<0 ? "" : prefix+position;
+      }
+      previous=current;
+      return keys;
+    }
+  }
+  static readonly ChatWindow chatWindow=new ChatWindow();
   static Row FormatRow(string area,Fragment[] ordered,string key,string originalRef) {
-    if(area!="gift")return new Row{area=area,parts=ordered.Select(p=>p.Text).ToArray(),key=key};
+    if(area!="gift")return new ChatRow{area=area,parts=ordered.Select(p=>p.Text).ToArray(),key=key,
+      images=Enumerable.Range(0,ordered.Length).Where(i=>ordered[i].Image).ToArray()};
     var kept=NormalizeGift(ordered);
     var parts=kept.Select(p=>p.Text).ToArray();
     MapGlassesField(parts);
@@ -473,6 +508,8 @@ internal static class StudioPanel {
       line.Add(part);
     }
     var timeOccurrences=new Dictionary<string,int>();
+    var chatNodes=new List<string>();
+    int start=rows.Count;
     foreach(var line in lines){
       var ordered=line.OrderBy(p=>p.Bounds.X).Take(46).ToArray();
       // Determine identity from the original, visible node before stripping
@@ -488,7 +525,22 @@ internal static class StudioPanel {
         key="time:"+time+":"+occurrence;
         ordered=ordered.Where(p=>p.Text!=times[0]).ToArray();
       }
+      if(area=="chat"){
+        // Skip badges, avatar and author. Other messages also anchor the
+        // scroll, but only a standalone cheer will consume its position.
+        int colon=Array.FindIndex(ordered,p=>p.Text==":" || p.Text=="：");
+        int from=colon>=0 ? colon+1 : Math.Min(1,ordered.Length-1);
+        var body=ordered.Skip(from).FirstOrDefault(p=>!p.Image);
+        chatNodes.Add(body==null ? null : RowRef(body.Bounds));
+      }
       rows.Add(FormatRow(area,ordered,key,area=="gift" && anchor!=null ? RowRef(anchor.Bounds) : null));
+    }
+    if(chatNodes.Count>0){
+      var keys=chatWindow.Keys(chatNodes.ToArray());
+      for(int i=0;i<keys.Length;i++){
+        var chat=(ChatRow)rows[start+i];
+        if(chat.key==null)chat.cheerKey=keys[i];
+      }
     }
   }
   class Snapshot {
@@ -828,8 +880,14 @@ internal static class StudioPanel {
     }
   }
   [STAThread] static int Main(string[] args) {
-    SetProcessDPIAware();
     Console.OutputEncoding=new UTF8Encoding(false);
+    // Offline regression fixture. Does not open or inspect any window.
+    if(args.Length==1 && args[0]=="--chat-window-fixture" && Console.IsInputRedirected){
+      foreach(var nodes in json.Deserialize<string[][]>(Console.ReadLine()))
+        Console.WriteLine(json.Serialize(chatWindow.Keys(nodes)));
+      return 0;
+    }
+    SetProcessDPIAware();
     if(args.Length==0)return Scan(null);
     if(args.Length!=2 || !Console.IsOutputRedirected || (args[0]!="--pipe" && args[0]!="--worker"))return 2;
     workerMode=args[0]=="--worker";

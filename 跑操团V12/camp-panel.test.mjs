@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {tracker} from './panel-events.mjs';
 import {createInteractions} from './events.mjs';
 
@@ -96,4 +98,75 @@ test('只放开同秒应援增量，普通聊天和跳跃口令仍按原规则�
     .map((text,i)=>stamped.Windows(cheer('阿茶',text),'17:05:09',i));
   assert.deepEqual(scan.tick(batch).map(e=>e.text),['加速','小熊跳一下','布布加油！','布布加油！']);
   assert.deepEqual(scan.tick(batch),[]);
+});
+
+function windowKeys(pages){
+  const bin=fileURLToPath(new URL('./StudioPanel-v8.exe',import.meta.url));
+  return execFileSync(bin,['--chat-window-fixture'],{
+    input:JSON.stringify(pages)+'\n',encoding:'utf8',windowsHide:true,timeout:5000
+  }).trim().split(/\r?\n/u).map(line=>JSON.parse(line));
+}
+
+test('Windows 同名连发十条，三行无时钟窗口逐条滚动，重扫和整页重绘不加票',
+  {skip:process.platform!=='win32'},()=>{
+  const pages=[];
+  for(let i=1;i<=10;i++){
+    const ids=Array.from({length:Math.min(3,i)},(_,j)=>'node'+(Math.max(1,i-2)+j));
+    pages.push(ids,ids);
+  }
+  const keys=windowKeys([...pages,['new1','new2','new3'],['new2','new3','new4']]);
+  const io=createInteractions(()=>0,null,()=>{},false,()=>true);
+  io.heartbeatUpdate({connected:true});
+  io.game.host.open();
+  for(const [camp,text] of [['bu','布布加油'],['yi','一二加油']]){
+    const scan=reader(),page=ids=>ids.map(cheerKey=>({...cheer('阿茶',text),cheerKey}));
+    scan.tick([]);
+    for(const [i,ids] of keys.slice(0,21).entries()){
+      const delta=scan.tick(page(ids));
+      assert.equal(delta.length,i<20&&i%2===0?1:0,'scan '+i);
+      for(const event of delta)assert.equal(io.event(event).body.ok,true);
+    }
+    const result=io.game.camps.snapshot()[camp];
+    assert.equal(result.votes,10);
+    assert.equal(result.boost,8);
+    assert.deepEqual(scan.tick(page(keys.at(-2))),[]);
+    assert.equal(scan.tick(page(keys.at(-1))).length,1);
+    scan.reset();
+    assert.deepEqual(scan.tick(page(keys.at(-1))),[]);
+  }
+});
+
+test('Windows 旧行回滚、非应援文字和无节点退回原去重规则',{skip:process.platform!=='win32'},()=>{
+  const keys=windowKeys([['a','b','c'],['b','c','d'],['a','b','c'],['b','c','d'],[null,null]]);
+  assert.deepEqual(keys[0],keys[2]);
+  assert.deepEqual(keys[1],keys[3]);
+  assert.deepEqual(keys[4],['','']);
+  assert.deepEqual(windowKeys([[null,null]])[0],[null,null]);
+  for(const text of ['布布加油','小熊跳一下','加速']){
+    const scan=reader(),page=i=>keys[i].map(cheerKey=>({...cheer('阿茶',text),cheerKey}));
+    assert.deepEqual(scan.tick(page(0)),[]);
+    assert.equal(scan.tick(page(1)).length,text==='布布加油'?1:0);
+    assert.deepEqual(scan.tick(page(2)),[]);
+    assert.deepEqual(scan.tick(page(3)),[]);
+    assert.deepEqual(scan.tick(page(4)),[]);
+  }
+});
+
+test('有时间列、昵称后连冒号、表情冗余选择符的完整口令可通过真实面板解析',()=>{
+  const scan=reader();
+  scan.tick([]);
+  const rows=[
+    {...row('17:00:00','小北','：','布布，加油！','送心'),images:[4]},
+    {...row('小西：','一二加油','爱心'),images:[2]},
+    cheer('小东','布布加油⚡️'),cheer('小南','一二加油👍️'),
+    cheer('拒绝','布\u200b布加油⚡️'),cheer('拒绝','一二加油？⚡️'),
+    cheer('拒绝','一二加油\ufe0f'),cheer('拒绝','布布加油👎️'),
+    row('拒绝：','布布加油','送心')
+  ];
+  const io=createInteractions(()=>0,null,()=>{},false,()=>true);
+  io.heartbeatUpdate({connected:true});io.game.host.open();
+  for(const event of scan.tick(rows))io.event(event);
+  const {bu,yi}=io.game.camps.snapshot();
+  assert.deepEqual([bu.votes,yi.votes],[2,2]);
+  assert.deepEqual(scan.tick(rows),[]);
 });

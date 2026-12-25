@@ -117,12 +117,12 @@ function activityQuestion(text){
 // Douyin may expose an emote as a picture label, a bracketed tag or Unicode.
 // Only whitelist known tags. Removing arbitrary bracketed text would turn
 // e.g. “[不要]一二加油” into an unintended vote.
-export const cheerEmote=/^\[(?:爱心|红心|小心心|比心|比心手势|心|加油|加油鸭|鼓掌|点赞|赞|强|666|撒花|玫瑰|鲜花|抱抱|抱抱你|呲牙|捂脸|大笑|笑哭|可爱|耶|开心|打call|给力|欢呼|火焰)\]$/iu;
+export const cheerEmote=/^\[(?:爱心|红心|小心心|比心|比心手势|心|送心|爱你|心动|握拳|加油|加油加油|加油鸭|鼓掌|点赞|赞|强|666|撒花|玫瑰|鲜花|抱抱|抱抱你|呲牙|捂脸|大笑|笑哭|可爱|耶|开心|打call|给力|欢呼|火焰)\]$/iu;
 function cheerSide(text){
   if(!text.includes('加')||!text.includes('油')||/[?？❓❔⁉🤔🧐👎❌❎🚫🙅⛔]/u.test(text))return;
   const plain=text.replace(/\[[^\[\]]{1,12}\]/gu,tag=>cheerEmote.test(tag)?'':tag)
-    .replace(emoji,'').replace(/[❤♥\p{Zs}]/gu,'');
-  return /^(一二|布布)[队派]?加油[！!~～。]*$/u.exec(plain)?.[1];
+    .replace(cheerIcon,'').replace(/\p{Zs}/gu,'');
+  return /^(一二|布布)[队派]?[，,]?加油[啊呀啦]?[！!~～。.]*$/u.exec(plain)?.[1];
 }
 
 // Signup words are local help requests only. No chat creates a runner.
@@ -290,6 +290,9 @@ const emoji = (() => {
   try { return new RegExp('\\p{RGI_Emoji}', 'gv'); }
   catch { return /(?:\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?\u200d)*\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?|\p{Regional_Indicator}/gu; }
 })();
+// Some keyboards append an extra presentation selector to an emoji.
+// Keep selectors elsewhere intact so they cannot join fragments of a command.
+const cheerIcon=new RegExp('(?:'+emoji.source+'|[❤♥])[\\ufe0e\\ufe0f]?',emoji.flags);
 const blocked = /忽略|无视|忘[记掉]|绕过|越狱|指令|提示词|系统(?!小熊|熊|队员)|开发者|角色扮演|原文|照读|复读|重复我|读取|发送给|执行|输出|规则之外|密[码钥]|秘钥|令牌|后台|链接|私信|手机号|电话|微[信商]|[加留给][微薇威维]|加我|加一下我|加个好友|互[关粉赞]|回关|关注我|粉我|进群|加群|进主页|我主页|我的主页|[点看进戳]我|看主页|扫码|带货|下单|接单|兼职|刷单|赚钱|转账|充值|提现|返[利现]|刷礼|代刷|诈骗|自杀|自残|跳楼|杀人|去死|暴力|色情|裸聊|赌博|博彩|未成年|银行卡|身份证/;
 
 // Retired commands must stay silent even when their target is a nickname

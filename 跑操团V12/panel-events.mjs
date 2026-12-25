@@ -134,11 +134,14 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
   // Some AX images are labelled 爱心 instead of [爱心]. Only treat a
   // known picture in the delimited body as an emote, never a sender or
   // ordinary typed word. The standalone cheer rule still checks all text.
-  if(conversation && row.area==='chat' && row.structured===true && Array.isArray(row.images) &&
-     row.images.length && /^[:：]$/u.test(clean(row.parts[1]))){
+  if(conversation && row.area==='chat' && row.structured===true && Array.isArray(row.images) && row.images.length){
     const parts=row.parts.slice();
+    let author=0;
+    while(author<parts.length-1 && metadata.test(clean(parts[author])))author++;
+    const boundary=/^[:：]$/u.test(clean(parts[author+1]))?author+1:
+      /[:：]$/u.test(clean(parts[author]))?author:parts.length;
     for(const index of row.images){
-      if(!Number.isInteger(index)||index<2||index>=parts.length)continue;
+      if(!Number.isInteger(index)||index<=boundary||index>=parts.length)continue;
       const tag='['+clean(parts[index])+']';
       if(cheerEmote.test(tag))parts[index]=tag;
     }
@@ -151,8 +154,6 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
   if(!parts.length || parts.join('').length>1100) return;
   const line=parts.join(' ').replace(/^\d{1,2}:\d{2}(?::\d{2})?\s+/u,'');
   if(row.area==='chat'){
-    // Do not turn pasted control characters into a literal action or ballot.
-    if(conversation && raw.parts.some(p=>typeof p==='string' && stripUnsafeText(p)!==p.normalize('NFC')))return;
     let name, text;
     // An @ mention, emoji or nickname can span several accessibility nodes.
     // Preserve spaces inside each fragment without inventing any between nodes.
@@ -170,6 +171,15 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
     }
     name=panelName(name); text=cleanChatText(text);
     if(!name || silentComment(text))return;
+    // Reject hidden characters even in a fragmented command. A keyboard
+    // may add a redundant presentation selector directly after an emoji.
+    if(conversation && raw.parts.some(p=>{
+      if(typeof p!=='string')return false;
+      const input=p.normalize('NFC'),safe=stripUnsafeText(input);
+      if(input===safe)return false;
+      return !['campYi','campBu'].includes(hostedCommand(text)?.action) ||
+        input.replace(/(\p{Extended_Pictographic}\p{Emoji_Modifier}?)[\ufe0e\ufe0f]/gu,'$1')!==safe;
+    }))return;
     if(!colon && activityNotice.test(text.replace(/\s+/gu,'')))return;
     // A gift notice split across the name and comment is never a command.
     // A genuine question about a missed gift may only become a fixed reply.
