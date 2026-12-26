@@ -105,6 +105,21 @@ const units=new Intl.Segmenter('zh',{granularity:'grapheme'});
 // Keep them on screen only at the edges of a readable nickname.
 const ornament=/^(?:[ʚɞꨄღ꧁꧂ᰔᥫ᭡𓆩𓆪ᴗᵕ]|꧔ꦿ)\p{Mark}{0,3}$/u;
 const namePart=s=>/[\u3400-\u9fffA-Za-z0-9]/u.test(s);
+// Preserve a separate foreign spelling next to a readable Chinese name.
+// Local speech uses the Chinese part. Don't splice letters out of the
+// middle of a word or accept obfuscated account/contact text.
+const foreignSpelling=/^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}0-9]+$/u;
+const similarLetters={а:'a',е:'e',і:'i',к:'k',м:'m',о:'o',р:'p',с:'c',т:'t',у:'y',х:'x',ѡ:'w',ν:'v',χ:'x',ο:'o',ι:'i'};
+function mixedName(raw,han){
+  if(han.length<2 || raw.length>MAX_NICKNAME_LENGTH)return anonymous();
+  const spelling=raw.startsWith(han)?raw.slice(han.length).replace(/^[ .·_-]+/u,''):
+    raw.endsWith(han)?raw.slice(0,-han.length).replace(/[ .·_-]+$/u,''):'';
+  if(!foreignSpelling.test(spelling))return anonymous();
+  const folded=raw.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu,'')
+    .replace(/\p{Letter}/gu,ch=>similarLetters[ch]??ch);
+  if(unsafe(folded)||unsafe(folded.replace(/[^a-z]/gu,''))||/\.(?:com|cn|net|org|top|me|cc|xyz|vip|co|io|app|tv|shop)$/u.test(folded))return anonymous();
+  return {display:raw,voice:han};
+}
 export function publicName(value) {
   if(typeof value!=='string' || value.length>512)return anonymous();
   // A single leading @ before a Chinese nickname is a display decoration.
@@ -148,8 +163,9 @@ export function publicName(value) {
   // alphabet or a decorated contact address must not be read as a new name.
   const first=symbols.findIndex(namePart),last=symbols.findLastIndex(namePart);
   const decoration=(s,i)=>(i<first || i>last) && ornament.test(s);
-  if(joined.length>MAX_NICKNAME_LENGTH || symbols.some((s,i)=>
-      !decoration(s,i) && /\p{Letter}/u.test(s.replace(/[\u3400-\u9fffA-Za-z]/gu,''))))return anonymous();
+  if(joined.length>MAX_NICKNAME_LENGTH)return anonymous();
+  if(symbols.some((s,i)=>!decoration(s,i) && /\p{Letter}/u.test(s.replace(/[\u3400-\u9fffA-Za-z]/gu,''))))
+    return mixedName(raw,han);
   const pretty=symbols.filter((s,i)=>decoration(s,i) || /^[\u3400-\u9fffA-Za-z0-9_.·•~()+ \-]$/u.test(s) ||
     /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s)).join('').trim();
   // A combining decoration can occupy the same grapheme as a Han letter.

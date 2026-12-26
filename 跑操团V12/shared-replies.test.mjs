@@ -61,6 +61,15 @@ test('热身和跑操的相同问题只答一次，分别显示昵称、读音�
   }
 });
 
+test('带外文后缀的中文昵称在合并解说中只念中文，不截成半个外文单词',async t=>{
+  const {send,advance,heard,published}=setup(t);
+  send('小云.Pandaснёж','怎么加入','a');
+  send('小梨','怎么加入','b');
+  await advance(2400);
+  assert.match(heard[0],/^小云、小梨，/);
+  assert.match(published[0].text,/^小云、小梨，/);
+});
+
 test('只留一个同问组，长昵称和批量弹幕不溢出、不重播、不跨题',async t=>{
   const {send,n,advance,heard,published}=setup(t);
   for(let i=0;i<10;i++)send('山茶小熊团团圆圆快乐每一天'+i,'加入～');
