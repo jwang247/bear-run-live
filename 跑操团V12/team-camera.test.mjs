@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {LAP,LIMIT,CAMP_GOAL,CAMP_SECONDS,CAMP_EXTRA_METERS,LAP_METERS} from './gameplay/game.mjs';
 import {runningOrder,track,trackCenterY,isOnCampTrack} from './gameplay/field.mjs';
-import {giftPanel} from './gameplay/phone-stage.mjs';
+import {giftPanel,joinPanel} from './gameplay/phone-stage.mjs';
 import {stageRect} from './gameplay/gift-arrival.mjs';
 import {drawBadges} from './gameplay/nametags.mjs';
 import {teamCamera,teamFrame,visibleTeamArea} from './gameplay/team-camera.mjs';
@@ -365,7 +365,8 @@ test('内场礼物板与跑道同心，特写和礼物板在两种场地都不�
   assert.equal(giftPanel.x+giftPanel.width/2,x+270*scale);
   assert.equal(giftPanel.y+giftPanel.height/2,y+trackCenterY*scale);
   for(const shape of ['oval','square']){
-    for(const rect of [giftPanel,stageRect]){
+    assert.ok(giftPanel.y+giftPanel.height<joinPanel.y);
+    for(const rect of [giftPanel,stageRect,joinPanel]){
       for(const dx of [0,rect.width])for(const dy of [0,rect.height]){
         const px=(rect.x+dx-x)/scale,py=(rect.y+dy-y)/scale;
         for(const camp of ['yi','bu'])assert.equal(isOnCampTrack(px,py,shape,camp),false);

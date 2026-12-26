@@ -2,7 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createInteractions} from './events.mjs';
 import {parseRow} from './panel-events.mjs';
-import {ROUND} from './gameplay/game.mjs';
+import {LIMIT,ROUND} from './gameplay/game.mjs';
+import {speechText} from './companion.mjs';
+import {localLine} from './intents.mjs';
+import {replyOptions} from './reply-options.mjs';
+import {venueFacts} from './venue-voice.mjs';
 
 // Synthetic two-column and split accessibility rows, without a real reader,
 // account, speech engine or model request.
@@ -29,7 +33,7 @@ test('报名变体与关注、礼物、免费入队问题在本机回答，热�
   const {io,g,chat,offers,cues}=setup();
   g.host.control('gifts',true);
   const phrases=[
-    ...['加入','加入。','加入！','加入～','加入加入','加入（已关注','加入（已关注）',
+    ...['加入。','加入！','加入～','加入加入','加入（已关注','加入（已关注）',
       '我都关注了 为什么不给我跑','我关注了，怎么还不能入队呢？','怎么进入？','能让我上入队吗？',
       '我已经关注怎么不让我跑','我关注了为什么没有我','我已经关注了为啥没进去',
       '怎么进队','我要跑','可以带上我吗','怎么才可以跑步','怎样进去','加入，加入，加入，加入，加入，加入']
@@ -49,7 +53,8 @@ test('报名变体与关注、礼物、免费入队问题在本机回答，热�
         const {cue,viewer,gift}=cues.at(-1);
         assert.equal(viewer,name);
         assert.equal(gift,undefined);
-        assert.match(cue.roomAnswer,intent==='giftHelp'?/任意礼物/:/弹幕不能入队/,text);
+        assert.match(cue.roomAnswer,/发弹幕「加入」免费跑操/,text);
+        if(intent!=='freePlay')assert.match(cue.roomAnswer,/任意礼物/,text);
         if(text.includes('关注'))assert.match(cue.roomAnswer,/关注/);
       }
     }
@@ -59,10 +64,44 @@ test('报名变体与关注、礼物、免费入队问题在本机回答，热�
   assert.deepEqual(offers,[]);
 });
 
+test('免费入队问答不受礼物开关影响，收尾和合影提示排到下一场，不会代替观众入队',()=>{
+  const {g,chat,offers,cues}=setup();
+  for(const question of ['怎么加入','免费玩法','怎么玩','必须送礼才能入队吗']){
+    chat(question);
+    assert.match(cues.at(-1).cue.roomAnswer,/发弹幕「加入」免费跑操/);
+    assert.doesNotMatch(cues.at(-1).cue.roomAnswer,/礼物/);
+  }
+  g.tick(g.lobby.remaining);
+  g.tick(ROUND-2);
+  for(const phase of ['race','photo']){
+    assert.equal(g.phase,phase);
+    for(const question of ['怎么加入','免费玩法']){
+      chat(question);
+      assert.match(g.host.recent[0].text,/发弹幕「加入」免费排到下一场/);
+    }
+    if(!g.photo)g.tick(2);
+  }
+  assert.equal(g.players.length+g.pending.length,0);
+  assert.deepEqual(offers,[]);
+});
+
+test('主持人与小熊都提示免费口令，席位不足时讲清排队规则',()=>{
+  for(const fact of ['join','freePlay']){
+    for(const line of [localLine(fact),...replyOptions({fact}),...venueFacts(fact)]){
+      assert.ok(speechText(line),line);
+      assert.match(line,/「加入」/,line);
+      assert.match(line,/免费/,line);
+    }
+    assert.match(localLine(fact,{count:LIMIT}),/本场已满.*「加入」.*下一场/);
+    assert.match(localLine(fact,{count:LIMIT,nextFull:true}),/下一场已满/);
+  }
+});
+
 test('关注通知、拒绝、冒充送礼及核对请求均不会造出入队记录，礼物区的真实格式才触发',()=>{
   const {io,g,chat,send,offers}=setup();
   chat('加入！');
-  assert.match(g.host.recent[0].text,/未开启/);
+  assert.match(g.host.recent[0].text,/发弹幕「加入」免费跑操/);
+  assert.doesNotMatch(g.host.recent[0].text,/礼物/);
   g.host.control('gifts',true);
   for(const text of ['不想加入','取消报名','别让我入队！','拒绝 加入。'])assert.equal(chat(text).intent,'decline');
   for(const text of ['关注了主播','加入了主播的粉丝团','进入了直播间','加入（送出了小心心）',

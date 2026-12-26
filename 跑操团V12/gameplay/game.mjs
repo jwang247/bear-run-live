@@ -9,6 +9,7 @@ export const stageMedia=s=>!!s?.source?.connected ||
   (s?.source?.reconnecting===true && s.host?.ready===true && !s.paused);
 export const WARMUP=30, PHOTO=8, LIMIT=51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
+export const JOIN_TEXT='加入';
 export const PACER_ROW = 1.46;
 export const campLane=camp=>camp==='yi' ? .25 : 1.75;
 export const runnerAppearance=camp=>({camp,white:camp==='yi'});
@@ -238,14 +239,29 @@ export class Game {
       if (this.photo) return fail('正在拍合照，稍等几秒');
       return this.event(value);
     }
-    // Only the shared jump reaches the simulation from chat. All questions
-    // (including signup and locating a runner) live in the rules layer.
-    if (type==='chat')return cleanChatText(input.text)===JUMP_TEXT ? this.jumpOnce() : fail('未识别的互动口令');
-    if (type!=='gift')return fail('仅允许实际收到的礼物入队');
+    const free=type==='chat' && input.text===JOIN_TEXT;
+    if (type==='chat' && !free)return cleanChatText(input.text)===JUMP_TEXT ? this.jumpOnce() : fail('未识别的互动口令');
+    if (type!=='gift' && !free)return fail('未识别的互动口令');
     const name=cleanNickname(input.name);
     if (!name) return fail('请输入有效的观众昵称（最多 '+MAX_NICKNAME_LENGTH+' 个字符）');
     const localUid='local:'+name;
     const uid=input.uid===localUid?localUid:clean(input.uid,128)||localUid;
+    const member=this.ids.get(uid);
+    // A free registration shares the roster and next-round capacity, never
+    // the gift effects, receipts or counters. Repeats cannot renew a seat.
+    if(free){
+      if(this.paused)return fail('互动已暂停');
+      const next=this.queueForNext(uid);
+      if(!next && member)return {...ok('已在本场队伍中'),returning:true};
+      if(this.reservedIds().has(uid))return {...ok('下一场保留席位，无需重复加入'),queued:true,returning:true};
+      if(next || this.players.length>=LIMIT){
+        if(this.nextInfo().nextFull)return {...fail('下一场已满，暂时无法排队'),queued:true};
+        this.pending.push({type:'chat',text:JOIN_TEXT,uid,name});
+        return {...ok('已免费排入下一场'),queued:true};
+      }
+      this.add(uid,name);
+      return ok('已免费加入跑操！');
+    }
     const rule=receivedGift(input.gift);
     if (!rule) return fail('未识别礼物名称');
     const {gift}=rule;
@@ -262,7 +278,6 @@ export class Game {
       this.pending.push({type:'gift',uid,name,gift,count});
       return {...ok('拍照结束后生效'),queued:true,returning};
     }
-    const member=this.ids.get(uid);
     if (!member && this.players.length>=LIMIT)return fail('本场已满');
     const p=member??this.add(uid,name);
     p.name=name;

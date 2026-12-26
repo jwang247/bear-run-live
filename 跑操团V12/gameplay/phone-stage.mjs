@@ -7,6 +7,7 @@ export const photoCam=Object.freeze({x:64.8,y:116,scale:.76});
 export const infieldY=582;
 const width=198,height=226;
 export const giftPanel=Object.freeze({x:(W-width)/2,y:infieldY-height/2,width,height});
+export const joinPanel=Object.freeze({x:W/2-72,y:giftPanel.y+height+7,width:144,height:46});
 export const pawWindow=Object.freeze({deskX:W/2-38,deskWidth:76,y:giftPanel.y-53,height:46,radius:10});
 export function playSpace(c,f){
   c.translate(f.x,f.y);

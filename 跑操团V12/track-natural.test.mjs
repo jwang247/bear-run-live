@@ -53,11 +53,11 @@ test('还没有入队的观众问怎么玩，优先说明免费互动，不登�
   for(const text of ['我没入队怎么玩','不入队怎么玩','没加入能玩吗','我不想入队也能玩吗',
     '没送礼怎么玩','我还没有报名，能跳一下吗？','我这个没进队的能玩什么呀']){
     assert.equal(chat(text).intent,'freePlay',text);
-    assert.match(cues.at(-1).roomAnswer,/弹幕不能入队.*跳.*找找/);
+    assert.match(cues.at(-1).roomAnswer,/发弹幕「加入」免费跑操.*跳.*找找/);
     assert.match(g.host.recent[0].text,/^小榛 · /);
   }
   assert.equal(chat('我不想入队').intent,'decline');
-  assert.equal(chat('加入').intent,'signup');
+  assert.equal(chat('怎么加入').intent,'join');
   assert.equal(g.players.length+g.pending.length+g.jumpsThisRound,0);
   assert.equal(g.activities.active,null);
   assert.equal(io.summary().interaction.gifts,0);

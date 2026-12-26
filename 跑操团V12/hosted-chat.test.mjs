@@ -31,14 +31,14 @@ function boot(preview=true){
     depart(){g.tick(g.lobby.remaining);assert.equal(g.phase,'race');}};
 }
 
-test('正式模式的四个阶段都不能靠文字入队、预占下一场或冒充礼物',()=>{
+test('正式模式各阶段只有独立的加入口令可入队，问句、进场提示和礼物名不占位',()=>{
   const {api,g,chat,depart}=boot(false);
   g.host.open();g.host.control('gifts',true);
   const inspect=()=>{
-    for(const word of ['报名','加入','报到','我要报名','我要加入','报名跑步','加入跑步','加入跑操','找我']){
+    for(const word of ['报名','怎么加入','加入。','不想加入','加入？','报到','我要报名','我要加入','报名跑步','加入跑步','加入跑操','找我']){
       assert.equal(chat(word).ok,true,word);
     }
-    for(const text of ['加入','报到','找我','贴贴 @一二','同意','取消贴贴']){
+    for(const text of ['怎么加入','报到','找我','贴贴 @一二','同意','取消贴贴']){
       const outcome=g.dispatch({type:'chat',text,name:'小雨'});
       assert.ok(!outcome.ok || outcome.ignored==='race_only',text);
     }
@@ -122,16 +122,16 @@ test('普通礼物仍需有效名称和数量，到合影前两秒及合影时�
   assert.equal(g.effects.length,0);
 });
 
-test('报名、加入与找我都只查询，真实礼物才按来源标识入队和定位',()=>{
+test('加入与礼物共用身份，其他报名词只查询，同名不同人仍独立定位',()=>{
   const {api,g,chat,gift,latest,depart,cues}=boot();
-  assert.equal(api.summary().allowChatJoin,false);
+  assert.equal(api.summary().allowChatJoin,true);
   assert.equal(chat('怎么加入').intent,'join');
-  assert.match(latest(),/弹幕不能入队/);
+  assert.match(latest(),/「加入」免费/);
   assert.equal(chat('我在').intent,'locate');
   assert.equal(g.players.length,0);
   chat('报名','小雨',{id:'first',uid:'a'});
   assert.equal(chat('加入','小雨',{id:'first',uid:'a'}).ignored,'duplicate');
-  for(const text of ['加入','报到','我要报名','我要加入','加入跑操','报名跑步','找我','❤️❤️❤️❤️']){
+  for(const text of ['报到','我要报名','我要加入','加入跑操','报名跑步','找我','❤️❤️❤️❤️']){
     const item=read(row(text));
     if(text==='❤️❤️❤️❤️'){assert.equal(item,undefined);continue;}
     assert.equal(chat(text,'小雨',{uid:'a'}).ok,true);
@@ -158,8 +158,8 @@ test('报名、加入与找我都只查询，真实礼物才按来源标识入�
   chat('找我','小雨',{uid:'b'});
   assert.ok(g.players[1].highlight>g.now && g.players[0].highlight<=g.now);
   assert.match(latest(),/点亮/);
-  assert.equal(chat('加入','小川').intent,'signup');
-  assert.equal(g.players.length,2);
+  assert.equal(chat('加入','小川').action.action,'加入');
+  assert.equal(g.players.length,3);
   assert.equal(gift('小心心','小川').action.queued,false);
   assert.equal(g.players.length,3);
 });
@@ -374,7 +374,7 @@ test('带长昵称的礼物问答，后台和待播解说都保留完整结论',
   }
 });
 
-test('最后两秒和合影期间只排礼物，反复发送报名不能占座或改变排位',()=>{
+test('最后两秒和合影期间免费加入可排队，与礼物重复时只占一个席位',()=>{
   const {g,chat,gift,depart,latest,api}=boot();
   gift('小心心');depart();g.tick(ROUND-2);
   assert.equal(chat('报名','小溪').intent,'signup');
@@ -385,7 +385,7 @@ test('最后两秒和合影期间只排礼物，反复发送报名不能占座�
   assert.equal(g.players.length,1);
   g.tick(2);assert.equal(g.phase,'photo');
   chat('加入','小雨');chat('报名','陌生人');
-  assert.equal(api.summary().waiting,1);
+  assert.equal(api.summary().waiting,2);
   assert.equal(gift('小心心','小雨').action.queued,true);
   chat('我在','小雨');assert.match(latest(),/下一场保留席位/);
   chat('报名','小雨');assert.match(latest(),/下一场保留席位/);
@@ -484,7 +484,7 @@ test('问答只用受控词条，提问不会制造报名、礼物、地图投�
   assert.equal(g.lobby.hop,null);
   assert.deepEqual(api.summary().room,before);
   assert.equal(api.summary().interaction.gifts,0);
-  assert.ok(cues.some(({cue:c})=>c.roomAnswer?.includes('弹幕不能入队')));
+  assert.ok(cues.some(({cue:c})=>c.roomAnswer?.includes('「加入」免费')));
   for(const {cue:c,local} of cues){
     assert.equal(local,undefined);
     assert.equal(isFactIntent(c.fact),true);
@@ -493,7 +493,7 @@ test('问答只用受控词条，提问不会制造报名、礼物、地图投�
   assert.doesNotMatch(JSON.stringify([g.snapshot(),api.summary(),cues]),/微信|123456789|observer:|收到我的小心心了吗/);
 });
 
-test('面板首屏与刷新不重放，加入弹幕不影响同名礼物首次入队，原有礼物均有具体回执',()=>{
+test('面板首屏与刷新不重放，报名问答不影响同名礼物首次入队，原有礼物均有具体回执',()=>{
   const {api,g,gift,latest}=boot();
   const panel=tracker({seed:'test',conversation:true});
   const a={...row('加入','老消息'),key:'old'};
@@ -516,6 +516,32 @@ test('面板首屏与刷新不重放，加入弹幕不影响同名礼物首次�
   }
 });
 
+test('真实面板格式的独立加入指令由本机处理，刷新不重放，随后同名礼物作用于同一只熊',()=>{
+  const {api,g,latest}=boot(false);
+  g.host.open();
+  const panel=tracker({seed:'join-test',conversation:true,singleChat:true});
+  const old={...row('加入','上一位'),key:'history'};
+  const now={...row('加入','小荷'),key:'new'};
+  const gift={area:'gift',structured:true,parts:['小荷','送出了','加油鸭','×1'],ref:'1.3'};
+  assert.deepEqual(panel.tick([old]),[]);
+  const fresh=panel.tick([old,now]);
+  assert.equal(fresh.length,1);
+  assert.equal(api.event(fresh[0]).body.action.action,'加入');
+  assert.match(latest(),/^小荷 · 已免费加入/);
+  assert.equal(g.players.length,1);
+  const id=g.players[0].id;
+  assert.equal(api.summary().interaction.gifts,0);
+  assert.deepEqual(panel.tick([old,now]),[]);
+  g.host.control('gifts',true);
+  const follow=panel.tick([old,now,gift]);
+  assert.equal(follow.length,1);
+  assert.equal(api.event(follow[0]).body.action.action,'加油鸭');
+  assert.equal(g.leader,id);
+  assert.equal(g.players.length,1);
+  assert.equal(api.summary().interaction.gifts,1);
+  assert.deepEqual(panel.tick([old,now,gift]),[]);
+});
+
 test('弹幕输入礼物名称只查询玩法，关闭礼物时不提示付费动作',()=>{
   const {api,g,chat,latest,cues}=boot();
   for(const {gift} of gifts){
@@ -533,14 +559,47 @@ test('弹幕输入礼物名称只查询玩法，关闭礼物时不提示付费�
   }
 });
 
-test('不指定模式也不会走旧版免费入队路径',()=>{
-  const api=createInteractions(()=>0,null,()=>{},true);
-  api.heartbeatUpdate({connected:true});
-  api.event({type:'chat',name:'小雨',text:'加入'});
-  assert.equal(api.game.players.length,0);
-  assert.equal(api.game.trackOnly,true);
-  assert.equal(api.game.hosted,true);
-  assert.equal(api.summary().allowChatJoin,false);
+test('正式和试玩均能关闭礼物后免费入队，重复发送不多占位，不增加礼物、票数或礼物特效',()=>{
+  for(const preview of [true,false]){
+    const {api,g,chat,latest,cues,depart}=boot(preview);
+    if(!preview)g.host.open();
+    g.host.control('gifts',false);
+    chat('布布加油','小雨');
+    const before=g.camps.snapshot();
+    const result=chat('加入','小雨',{id:'first'});
+    assert.deepEqual(result.action,{type:'chat',action:'加入',queued:false});
+    assert.match(latest(),/已免费加入跑操/);
+    assert.equal(g.host.recent[0].kind,'join');
+    assert.equal(g.players[0].camp,'bu');
+    assert.deepEqual(g.camps.snapshot(),before);
+    assert.equal(chat('加入','小雨',{id:'first'}).ignored,'duplicate');
+    chat('加入','小雨');
+    assert.match(latest(),/已在本场/);
+    depart();chat('加入','小雨');chat('加入','小云');
+    assert.equal(g.players.length,2);
+    assert.equal(g.pending.length,0);
+    assert.equal(g.effects.length,0);
+    assert.equal(api.summary().interaction.gifts,0);
+    assert.equal(api.summary().hearts.received,0);
+    assert.ok(cues.every(c=>!c.local));
+    assert.equal(api.summary().allowChatJoin,true);
+  }
+});
+
+test('满场免费顺延，重复只排一次，下一场满时明确反馈，合影后自动接上',()=>{
+  const {api,g,chat,latest,depart}=boot();
+  for(let i=0;i<LIMIT;i++)chat('加入','本轮'+i);
+  assert.equal(g.players.length,LIMIT);
+  for(let i=0;i<LIMIT;i++)for(let n=0;n<2;n++)assert.equal(chat('加入','下轮'+i).action.queued,true);
+  assert.equal(g.pending.length,LIMIT);
+  assert.equal(chat('加入','再来一个').ok,false);
+  assert.match(latest(),/下一场已满/);
+  assert.equal(g.host.notices.check,0);
+  assert.equal(api.summary().interaction.gifts,0);
+  depart();g.tick(ROUND);g.tick(PHOTO);
+  assert.equal(g.players.length,LIMIT);
+  assert.equal(g.players[0].name,'下轮0');
+  assert.equal(g.pending.length,0);
 });
 
 // Synthetic panel rows only. Include unsupported chatter and repeated scans;
@@ -579,12 +638,12 @@ for(let n=1;n<=5;n++)test('高峰模拟 '+n+' · 75 个测试身份，3000 条�
       const sent={...event,id:++receipts,uid:'test-'+id};
       const cuesBefore=cues.length;
       const decision=api.event(sent).body.action;
-      if(decision?.queued){
+      if(decision?.queued && event.type==='gift'){
         queued++;
         assert.equal(event.type,'gift');
         assert.equal(cues.length,cuesBefore);
       }
-      const expected=decision?.queued?seq:seq+1;
+      const expected=decision?.queued && event.type==='gift'?seq:seq+1;
       assert.equal(g.host.seq,expected,'回执状态异常，轮次 '+step);
       if(step%4===0){
         assert.equal(api.event(sent).body.ignored,'duplicate');

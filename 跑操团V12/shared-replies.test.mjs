@@ -50,7 +50,7 @@ test('热身和跑操的相同问题只答一次，分别显示昵称、读音�
     assert.equal(g.host.recent.length,4);
     await advance(300);
     assert.equal(heard.length,1);
-    assert.match(heard[0],/^莫莫、小梨、栗子，.*弹幕不能入队/);
+    assert.match(heard[0],/^莫莫、小梨、栗子，.*发弹幕「加入」免费跑操/);
     assert.match(published[0].text,/^Momo🌈、小梨、栗子，/);
     assert.equal(n.info().groupReplies,1);
     assert.equal(n.info().groupViewers,3);
@@ -69,7 +69,7 @@ test('只留一个同问组，长昵称和批量弹幕不溢出、不重播、�
   assert.equal(heard.length,1);
   assert.ok(speechText(heard[0]));
   assert.ok(published[0].text.length<=48);
-  assert.match(heard[0],/等10位，.*弹幕不能入队/);
+  assert.match(heard[0],/等10位，.*发弹幕「加入」免费跑操/);
   assert.doesNotMatch(published[0].text,/小梨/);
   assert.equal(n.info().groupViewers,10);
   assert.equal(n.busy,false);
@@ -78,14 +78,14 @@ test('只留一个同问组，长昵称和批量弹幕不溢出、不重播、�
 test('一秒一人持续问入队，当前句不切断，仍有同问的人再合并，单条不补播',async t=>{
   const {send,n,advance,heard,published,requests}=setup(t);
   for(let i=0;i<10;i++){
-    send('果子'+i,'加入');
+    send('果子'+i,'怎么加入');
     await advance(1000);
   }
   await advance(5500);
   assert.equal(heard.length,published.length);
   assert.ok(heard.length>=2&&heard.length<=4,heard.length);
   assert.ok(n.info().groupViewers>=8);
-  assert.ok(heard.every(s=>/弹幕不能入队/.test(s)));
+  assert.ok(heard.every(s=>/发弹幕「加入」免费跑操/.test(s)));
   assert.deepEqual(requests,[]);
   assert.equal(n.busy,false);
 });
@@ -99,7 +99,7 @@ test('个人查队、礼物和自由聊天不拼接，不容许昵称和问题�
   assert.ok(first.thanks);
   send('栗子','怎么加入','paid');
   send('小雨','我在');
-  send('小桃','加入');
+  send('小桃','怎么加入');
   send('小松','怎么加入');
   assert.equal(send('小熊','我昨天去公园放风筝').ignored,'chat_busy');
   await advance(2200);
@@ -120,7 +120,7 @@ test('暂停、掉线、切场、关闭礼物和过期撤销合并，合成中�
     let finish;
     const {n,g,send,heartbeat,advance,heard,published}=setup(t,{race:change!=='race',
       render:()=>new Promise(resolve=>{finish=resolve;})});
-    send('甲甲','加入');send('乙乙','加入');
+    send('甲甲','怎么加入');send('乙乙','怎么加入');
     await advance(950);assert.equal(heard.length,1);
     if(change==='pause')g.paused=true;
     if(change==='offline')heartbeat(false);
@@ -139,9 +139,9 @@ test('暂停、掉线、切场、关闭礼物和过期撤销合并，合成中�
 
 test('第一条咨询后真的收到礼物，个人入队立即生效，不能再把已入队者合进说明',async t=>{
   const {n,io,send,advance,published}=setup(t);
-  send('小禾','加入');
+  send('小禾','怎么加入');
   send('果果','怎么加入');
-  send('花花','加入');
+  send('花花','怎么加入');
   assert.ok(io.event({type:'gift',gift:'小心心',name:'小禾',uid:'小禾'}).body.ok);
   await advance(4200);
   assert.ok(published[0].thanks);
@@ -169,7 +169,7 @@ test('同一玩法的不同问法可以一起答，问应援和问合影也各�
 
 test('收集同问时个人查队优先，落单的旧问题不补播，切场前太长的回答不合成',async t=>{
   const first=setup(t);
-  first.send('果果','加入');
+  first.send('果果','怎么加入');
   await first.advance(300);
   first.send('橙子','我在');
   await first.advance(5000);
@@ -178,7 +178,7 @@ test('收集同问时个人查队优先，落单的旧问题不补播，切场�
   assert.equal(first.n.busy,false);
   const late=setup(t,{race:false});
   late.g.tick(late.g.lobby.remaining-3);
-  late.send('梨梨','加入');late.send('苹果','怎么加入');
+  late.send('梨梨','怎么加入');late.send('苹果','怎么加入');
   await late.advance(4000);
   assert.equal(late.heard.length,0);
   assert.equal(late.n.info().groupReplies,0);
@@ -188,16 +188,16 @@ test('长句播放时逐人过期，新到的同问可以提前合成，当前�
   const slow=Promise.withResolvers();
   let calls=0;
   const {send,n,advance,heartbeat,heard,published}=setup(t,{render:()=>++calls===1?slow.promise:audio});
-  send('果果','加入');
+  send('果果','怎么加入');
   await advance(1000);
-  send('前面','加入');
+  send('前面','怎么加入');
   await advance(2900);
   slow.resolve(Buffer.alloc(44+48000*6).toString('base64'));
   await settle();
   const first=n.frame();
   assert.equal(first.seconds,6);
   await advance(100);
-  send('小梨','加入');
+  send('小梨','怎么加入');
   await advance(1500);
   send('小桃','怎么加入');
   await advance(1500);

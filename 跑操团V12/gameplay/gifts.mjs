@@ -1,5 +1,5 @@
 // Shared by the panel reader, game, narrator and browser. A gift name
-// typed in chat is a question only. Admission requires a gift event.
+// typed in chat is a question only. Free entry has no gift effect.
 export const gifts=Object.freeze([
   {gift:'小心心',icon:'heart',action:'加入跑操',question:'repeatHeart',topic:'arrive'},
   {gift:'大啤酒',icon:'beer',action:'换熊换道',question:'beer'}, // Fixed local answer

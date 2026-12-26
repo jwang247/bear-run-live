@@ -90,13 +90,13 @@ function commands(g){
 
 function giftUnavailable(g){
   if(g.host.notices.unclear)return '礼物记录不清，暂勿送礼。';
-  if(!g.host.ready || !g.host.gifts)return '礼物互动未开启，弹幕不能入队。';
+  if(!g.host.ready || !g.host.gifts)return '礼物互动未开启。';
   const {nextFull,giftWindow}=g.nextInfo();
   if(nextFull)return '下一场已满，暂勿送礼。';
   if(g.players.length>=LIMIT && giftWindow!=='next')return '本场已满，暂勿送礼。';
 }
 
-const giftHelp='任意礼物都可以加入跑操哦！';
+const giftHelp='任意礼物都能入队，也能发弹幕「加入」免费跑操。';
 const detailGifts={magicDetails:'magic',magicDistance:'magic',magicChain:'magic',magicOrder:'magic',magicSlip:'magic',bananaDetails:'banana',waterDetails:'water',flowerDetails:'flower',emperorDetails:'emperor',carDetails:'car'};
 const fullMeters=rule=>Math.round(Math.abs(rule.rate)*rule.seconds);
 // A decimal point is outside the spoken-text vocabulary.
@@ -195,16 +195,14 @@ function help(g,intent,uid) {
   switch(intent){
     case 'join':
       if(next)return next;
-      if(!photo && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
-      return giftUnavailable(g) || (g.nextInfo().giftWindow==='next'
-        ?'弹幕不能排队，实收的任意礼物排到下一场。'
-        :'应援免费。关注和弹幕不能入队跟跑，任意礼物都可以。');
-    case 'freePlay':return photo?commands(g):'弹幕不能入队，免费发「一二加油」「布布加油」「跳」或「找找」。';
+      if(!g.queueForNext(uid) && g.ids.has(uid))return '你已在本场，发「我在」定位小熊。';
+      return localLine(intent,{...state,nextFull:g.nextInfo().nextFull,gifts:!giftUnavailable(g)});
+    case 'freePlay':return localLine(intent,{...state,nextFull:g.nextInfo().nextFull});
     case 'findHelp':return '发「我在」查队，已入队可定位小熊。';
     case 'missing':
       if(next)return next+'，先别重复送，请核实赠送记录。';
       return (!g.host.gifts?'礼物互动未开启。':g.ids.has(uid)?'已在本场。':'未查到队员。')+'先别重复送，请核实赠送记录。';
-    case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':'合影结束自动开始下一场。');
+    case 'queue':return next || (g.nextInfo().nextFull?'下一场已满，暂时无法排队。':localLine(intent,state));
     case 'duration':return '热身'+WARMUP+'秒，常速跑约'+ROUND/60+'分钟，合影'+PHOTO+'秒。';
     case 'time':return room?starting(room):photo?'正在合影，稍后回起跑线。':'提问时预计还剩'+seconds+'秒。';
     case 'count':return '提问时有'+count+'位观众入队，最多'+LIMIT+'人。';
@@ -215,7 +213,7 @@ function help(g,intent,uid) {
     case 'like':return '点赞是给小熊加油，不会入队。';
     case 'leader':return g.leader?'戴领队标记的小熊在本派排头。':'默认由一二和布布带队。';
     case 'pacers':return '带星标的是系统陪跑，不占入队名额。';
-    case 'repeatHeart':return '已入队再收小心心只打卡，不重复入队。';
+    case 'repeatHeart':return '小心心能入队，已在队只打卡。发「加入」也能免费跑操。';
     case 'holdYi':return '「天鹅之梦」牵一二，下一位可接棒。';
     case 'holdBu':return '「送你花花」牵布布，下一位可接棒。';
     case 'reset':return '合影后重新组队，发「我在」查队。';
@@ -229,7 +227,7 @@ export function sharedAnswer(g,fact,uid,body){
   if(g.photo||!uid||!body)return false;
   switch(fact){
     case 'join':
-      if(g.ids.has(uid)||reservation(g,uid)||giftUnavailable(g)||g.nextInfo().giftWindow==='next')return false;
+      if(g.ids.has(uid)||reservation(g,uid)||g.nextInfo().giftWindow==='next')return false;
       break;
     case 'freePlay':
       // The generic gift menu uses the freePlay speech channel too.

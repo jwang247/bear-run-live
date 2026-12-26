@@ -4,7 +4,7 @@ import {LobbyGame,WARMUP} from './lobby.mjs';
 import {createInteractions} from './events.mjs';
 import {LIMIT,ROUND,PHOTO,gifts,PACER_ROW,LAP_METERS} from './gameplay/game.mjs';
 import {hostStatus,ready,giftsActive,photoResult,campPanel} from './gameplay/host-display.mjs';
-import {giftPanel,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
+import {giftPanel,joinPanel,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {captionLabel} from './dialogue-caption.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
 import {runnerSize,runningOrder} from './gameplay/field.mjs';
@@ -103,7 +103,7 @@ test('起跑线沿用本场操场和入队状态，显示每轮热身倒计时�
   const title=v=>capture(c=>liveNotice(c,v,0)).text;
   assert.equal(title(s),title(race(s)));
   assert.doesNotMatch(title(s),/客厅/);
-  assert.match(result(s).text,/仅观赛 · 未开放入队/);
+  assert.match(result(s).text,/发弹幕「加入」免费排到下场/);
   assert.match(result(s).text,/秒后回起跑线/);
   assert.doesNotMatch(result(s).text,/排下场|已排队|已占/);
   assert.match(board({...race(s),elapsed:ROUND-1}).text,/未开启礼物，暂勿送礼/);
@@ -214,16 +214,20 @@ test('顶部品牌和人数常驻，含两位领跑和四只陪跑，打卡不�
   count(LIMIT+6);
 });
 
-test('零观众时系统陪跑可展示，关闭礼物不宣称弹幕能入队',()=>{
+test('零观众时系统陪跑可展示，关闭礼物仍可发加入免费跟跑',()=>{
   for(const preview of [true,false]){
     const g=new LobbyGame({preview});
     g.host.open();
     g.host.control('gifts',false);
     const frame=()=>({...g.snapshot(),source:{connected:true,preview}});
     const s=frame();
-    for(const frame of [meter(s),board(s),result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
-      assert.match(frame.text,/仅观赛 · 未开放入队|未开启礼物，暂勿送礼/);
-      assert.doesNotMatch(frame.text,/报名|免费|送出|等第一位|先有观众|需有队员/);
+    for(const frame of [meter(s),board(s)]){
+      assert.match(frame.text,/未开启礼物，暂勿送礼/);
+      assert.match(frame.text,/发弹幕「加入」免费参加跑操/);
+      assert.doesNotMatch(frame.text,/报名|送出|等第一位|先有观众|需有队员/);
+    }
+    for(const frame of [result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
+      assert.match(frame.text,/发弹幕「加入」免费排到下场/);
     }
     g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     g.tick(39);
@@ -238,7 +242,8 @@ test('零观众时系统陪跑可展示，关闭礼物不宣称弹幕能入队',
     assert.equal(album.album.players.length,0);
     const ending=capture(c=>photoResult(c,album,album.now));
     assert.match(ending.text,/一二布布完成跑操/);
-    assert.doesNotMatch(ending.text,/报名|免费|送出|小心心/);
+    assert.match(ending.text,/发弹幕「加入」免费排到下场/);
+    assert.doesNotMatch(ending.text,/报名|送出|小心心/);
   }
 });
 
@@ -257,7 +262,7 @@ test('暂停和失联时礼物表标明暂勿送礼，不显示旧回执或投�
     assertNoBubble(board(halted));
     for(const panel of [meter(halted),board(halted),result(halted)]){
       assert.match(panel.text,/暂勿送礼/);
-      assert.doesNotMatch(panel.text,/免费入队|小树刚刚入队|口令|报名|弹幕投步速/);
+      assert.doesNotMatch(panel.text,/发弹幕「加入」|免费入队|小树刚刚入队|口令|报名|弹幕投步速/);
     }
     for(const panel of [meter(halted),board(halted)])fixedList(panel);
   }
@@ -613,6 +618,28 @@ test('右上角按领跑里程显示距终点米数，最后不足一米不提�
     assert.deepEqual(badge.map(l=>l.label),['距终点',String(left),'米']);
     assert.ok(badge.every(l=>l.x-l.w/2>=363&&l.x+l.w/2<=471));
     inFrame(panel);
+  }
+});
+
+test('免费加入口令常驻内场，队满和临近冲线提示下场，无位或重连时收起',()=>{
+  const s=race(state());
+  const full={...s,players:Array(LIMIT).fill(s.players[0])};
+  for(const gifts of [false,true]){
+    s.host.gifts=gifts;
+    for(const frame of [s,{...s,giftWindow:'mixed'},{...s,nextFull:true}]){
+      for(const t of [0,5,10]){
+        const panel=board(frame,t);
+        const rows=panel.labels.filter(l=>l.y>joinPanel.y&&l.y<joinPanel.y+joinPanel.height);
+        assert.deepEqual(rows.map(l=>l.label),['发弹幕「加入」','免费参加跑操']);
+        assert.ok(rows.every(l=>l.x-l.w/2>=joinPanel.x&&l.x+l.w/2<=joinPanel.x+joinPanel.width));
+        inFrame(panel);
+      }
+    }
+    for(const frame of [full,{...s,giftWindow:'next'}]){
+      assert.match(board(frame).text,/发弹幕「加入」免费排到下场/);
+      assert.doesNotMatch(board({...frame,nextFull:true}).text,/发弹幕「加入」/);
+    }
+    assert.doesNotMatch(board({...s,source:{reconnecting:true,connected:false}}).text,/发弹幕「加入」/);
   }
 });
 

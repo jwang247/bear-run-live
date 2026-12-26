@@ -9,7 +9,7 @@ import {Dialogue} from './dialogue.mjs';
 import {ROUND,PHOTO} from './gameplay/game.mjs';
 
 const wav=Buffer.alloc(44+48000).toString('base64');
-const help={fact:'join',roomAnswer:'弹幕不入队，仅支持已绑定礼物。'};
+const help={fact:'join',roomAnswer:'发弹幕「加入」免费跑操。'};
 function desk(t,render=async()=>wav){
   let now=0,online=true;
   const calls=[],spoken=[];
@@ -294,7 +294,7 @@ test('问路和报名只答入队规则，同一人连送按新增数记账且�
   assert.ok(send({type:'chat',text:'怎么加入',id:'q'}).ok);
   now+=900;n.tick();
   await settle();
-  assert.match(n.frame().text,/弹幕不能入队/);
+  assert.match(n.frame().text,/发弹幕「加入」免费跑操/);
   assert.ok(send({type:'chat',text:'报名',id:'a'}).ok);
   assert.equal(await next(),undefined);
   assert.equal(room.game.players.length,0);

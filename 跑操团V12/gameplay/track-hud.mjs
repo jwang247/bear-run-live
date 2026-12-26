@@ -4,10 +4,10 @@ import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
 import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL} from './game.mjs';
 import {giftImages,gifts} from './gifts.mjs';
-import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,giftHeading,ready,wholeMeters} from './host-display.mjs';
+import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,giftHeading,joinCommand,signUp,ready,wholeMeters} from './host-display.mjs';
 import {campStyle} from './nametags.mjs';
 import {venueFor} from './venues.mjs';
-import {giftPanel} from './phone-stage.mjs';
+import {giftPanel,joinPanel} from './phone-stage.mjs';
 
 const paper='#fffdf3',green='#23543e',pink='#ad2748';
 const icons={};
@@ -162,6 +162,14 @@ function drawGifts(c){
   });
 }
 
+function drawJoin(c,prompt){
+  const {x,y,width,height}=joinPanel;
+  const mid=x+width/2;
+  box(c,x,y,width,height,15,'#10533f','#fffdf3',2,2);
+  text(c,joinCommand,mid,y+13,18,width-9,'#fff18b',900);
+  text(c,prompt.slice(joinCommand.length),mid,y+33,16,width-12,'#ffffff',850);
+}
+
 function speakerTag(speaker,label){
   if(speaker==='主持人')return '';
   return speaker?(label?label+' · '+speaker:speaker):'';
@@ -211,6 +219,8 @@ function cached(x,y,w,h,draw){
 export function menu(c,s,t,caption,panels){
   (panels?.gifts??drawGifts)(c,artRevision);
   (panels?.heading??drawGiftHeading)(c,giftHeading(s,t));
+  const prompt=signUp(s);
+  if(prompt)(panels?.join??drawJoin)(c,prompt);
   if(ready(s)&&caption?.text){
     (panels?.bubble??drawBubble)(c,caption.text,caption.speaker,caption.label);
   }
@@ -264,6 +274,7 @@ export function createTrackHud(){
   const panels={
     gifts:cached(giftPanel.x-8,giftPanel.y-8,giftPanel.width+16,giftPanel.height+16,drawGifts),
     heading:cached(giftPanel.x-1,giftPanel.y-1,giftPanel.width+2,27,drawGiftHeading),
+    join:cached(joinPanel.x-5,joinPanel.y-5,joinPanel.width+10,joinPanel.height+10,drawJoin),
     bubble:cached(65,speechY-22,410,46,drawBubble),
     lead:cached(leadPanel.x-5,leadPanel.y-4,leadPanel.w+10,leadPanel.h+9,leadBoard),
     camps:cached(campPanel.x-5,campPanel.y-4,campPanel.w+10,campPanel.h+9,campBoard),

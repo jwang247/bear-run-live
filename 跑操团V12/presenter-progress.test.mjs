@@ -193,7 +193,7 @@ test('主持字幕只显示台词，控制台依主持、一二、布布排序',
     const ctx=new Proxy({fillText(text){output.push(text)}},{get:(obj,k)=>obj[k]??(()=>{})});
     const s={...scene,elapsed};
     menu(ctx,s,elapsed,{speaker:clip.speaker,label:captionLabel(clip),text:clip.text},
-      {gifts(){},heading(){}});
+      {gifts(){},heading(){},join(){}});
     assert.deepEqual(output,[clip.text]);
   }
   assert.deepEqual(formatShares(null),['—','—','—']);

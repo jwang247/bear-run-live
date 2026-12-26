@@ -8,7 +8,7 @@ import {venueFor} from './venues.mjs';
 import {drawSummer,summerMotion} from './summer-art.mjs';
 import {drawWinter,winterMotion} from './winter-art.mjs';
 const winter=key=>key==='xmas'||key==='snow';
-import {playSpace,paintShade,paintAlbum,photoCam,giftPanel} from './phone-stage.mjs';
+import {playSpace,paintShade,paintAlbum,photoCam,giftPanel,joinPanel} from './phone-stage.mjs';
 import {arrangeEffects,drawCharm,drawHop,drawLink,drawFeature,drawJets} from './effects.mjs';
 import {teamPainter} from './bears.mjs';
 import {drawAlbum} from './race-album.mjs';
@@ -358,7 +358,7 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
   group.sort((a,b)=>Number(!!a.feature)-Number(!!b.feature)||Number(a.high)-Number(b.high)||a.size-b.size||a.y-b.y);
   const tags=[],captains=[];
   // Keep names out of the screen-space gift board.
-  const obstacles=[giftPanel,stageRect].map(({x,y,width,height})=>({
+  const obstacles=[giftPanel,stageRect,joinPanel].map(({x,y,width,height})=>({
     x:(x+width/2-camera.x)/camera.scale, y:(y+height/2-camera.y)/camera.scale,
     w:(width+6)/camera.scale,h:(height+6)/camera.scale,weight:1000}));
   for (const a of group) {

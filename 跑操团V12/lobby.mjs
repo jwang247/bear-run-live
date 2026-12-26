@@ -2,7 +2,7 @@ import {HostSession} from './host.mjs';
 import {TrackActivity} from './track-activity.mjs';
 import {CoachEvents} from './coach-events.mjs';
 import {CampRace} from './camp-race.mjs';
-import {Game,WARMUP,PHOTO,JUMP_SECONDS,JUMP_TEXT} from './gameplay/game.mjs';
+import {Game,WARMUP,PHOTO,JUMP_SECONDS,JUMP_TEXT,JOIN_TEXT} from './gameplay/game.mjs';
 import {nextVenue,venueFor} from './gameplay/venues.mjs';
 
 export {WARMUP};
@@ -65,7 +65,7 @@ export class LobbyGame extends Game {
   dispatch(cmd){
     if(cmd?.type==='auto')return {ok:false,reason:'disabled'};
     if(this.lobby && cmd?.type==='event')return {ok:false,reason:'lobby'};
-    if(this.lobby && cmd?.type==='chat' && cmd.text!==JUMP_TEXT)return ignored('race_only');
+    if(this.lobby && cmd?.type==='chat' && cmd.text!==JUMP_TEXT && cmd.text!==JOIN_TEXT)return ignored('race_only');
     return super.dispatch(cmd);
   }
   jumpOnce(){

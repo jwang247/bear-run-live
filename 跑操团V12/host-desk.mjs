@@ -1,7 +1,7 @@
 import {isCharmed} from './race-course.mjs';
 import {venueFor} from './venues.mjs';
 import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './game.mjs';
-import {raceStanding,wholeMeters,lanePowers} from './host-display.mjs';
+import {raceStanding,wholeMeters,lanePowers,signUp} from './host-display.mjs';
 function deskPowers(side){
   return side?Object.values(lanePowers(side)).filter(Boolean).join(' '):'';
 }
@@ -245,7 +245,8 @@ export function hostDesk(refresh){
       attention?.unclear||gap||missed?'请核对直播伴侣记录，无需重复送礼。收起提醒不会补记。':'',
       attention?.check?'有 '+attention.check+' 条反馈需要核对，请查看伴侣原记录，提醒观众不要重复赠礼。':''
     ].filter(Boolean).join(' ');
-    const routine='热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
+    const prompt=signUp(frame);
+    const routine=(prompt?prompt+' · ':'')+'热身 '+WARMUP+' 秒 · '+RACE_LAPS+' 圈共 '+RACE_METERS+' 米 · 合影 '+PHOTO+' 秒';
     el('hostHint').textContent=closed?'本机互动已结束。直播状态请查看直播伴侣。':
       ended?'上一场直播已结束。返回直播伴侣主界面后会自动连接互动面板。':
       windowLag?'请检查竖屏预览。画面恢复后，连续两次读取面板正常即可恢复互动。':
@@ -340,6 +341,7 @@ export function hostDesk(refresh){
       if(trio && !seeking && (lobby||frame.phase==='race'))words.unshift('主持人，怎么加速');
       const cheers=camps && frame.phase!=='photo'?['一二加油','布布加油']:[];
       if(cheers.length)words.unshift(...cheers,'哪派领先');
+      words.unshift('加入');
       function chip(word,repeat=false){
         const b=document.createElement('button');b.type='button';b.disabled=busy||!live||!d.available;
         b.textContent=word+(repeat?' ×'+CAMP_GOAL:'');

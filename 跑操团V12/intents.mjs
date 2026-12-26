@@ -1,6 +1,6 @@
 // Only a fixed intent crosses the local language boundary. Never return a
 // substring, display name, link, or prompt extracted from an input message.
-import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, gifts, skies, stripUnsafeText } from './gameplay/game.mjs';
+import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, gifts, skies, stripUnsafeText, JOIN_TEXT } from './gameplay/game.mjs';
 import {giftRule} from './gameplay/gifts.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
@@ -125,9 +125,11 @@ function cheerSide(text){
   return /^(一二|布布)[队派]?[，,]?加油[啊呀啦]?[！!~～。.]*$/u.exec(plain)?.[1];
 }
 
-// Signup words are local help requests only. No chat creates a runner.
+// Only the literal command enrolls a viewer. Questions and quoted commands
+// must stay read-only, even after removing an address or punctuation.
 export function hostedCommand(text) {
   if (typeof text!=='string' || text.length>120 || silentComment(text)) return;
+  if(text===JOIN_TEXT)return {action:'freeJoin'};
   // Only a standalone cheer casts a vote. 一二/布布 remain seek answers.
   // Match before stripping punctuation or a name from read-only questions.
   const side=cheerSide(text);
@@ -218,7 +220,7 @@ const factRules = [
   ['previousRace', /(?:上[一个]?[轮场局把]|刚才那[一]?[轮场局])(?:的)?(?:怎么样|战报|回顾|跑了|跳了|有几|多少|有多少|几[个人圈]|结果|合影|记录|(?:谁|哪派|哪队)(?:赢|获胜|先冲线))|^上场回顾$/],
   ['jumpCount', /(?:跳了几次|跳了多少次|跳几次了|起跳次数|跳跃次数|总共跳了几下)/],
   ['freePlay', /免费|不(?:用|想|能)?(?:花钱|送礼|送东西|充钱)|零消费|光发弹幕|只发弹幕|弹幕(?:能|可以)(?:玩|入队|加入)/],
-  ['repeatHeart', /打卡|(?:同一个人|一个人|同一人).{0,5}(?:入队两次|重复入队|两只熊)|(?:小心心|已经入队|已经在队).{0,10}(?:重复|再[来发送给]|多[个次送发]|连[发送]|两[个次]|第二[个次])|(?:重复|再[来发送给]|多[送发]|连[发送]|两[个次]|第二[个次]).{0,5}小心心/],
+  ['repeatHeart', /^小心心$|打卡|(?:同一个人|一个人|同一人).{0,5}(?:入队两次|重复入队|两只熊)|(?:小心心|已经入队|已经在队).{0,10}(?:重复|再[来发送给]|多[个次送发]|连[发送]|两[个次]|第二[个次])|(?:重复|再[来发送给]|多[送发]|连[发送]|两[个次]|第二[个次]).{0,5}小心心/],
   ['bears', /(?:哪只|哪个|谁|怎么分|怎么认|如何区分).{0,4}(?:一二|布布|白熊|棕熊)|(?:白色|棕色|白熊|棕熊|两只熊).{0,5}(?:是哪个|是谁|叫什么|怎么分)|^怎么区分[啊呀呢吗]?$/],
   ['napHelp', /(?:小熊|有只熊|怎么|为什么|为啥|有人).{0,6}(?:睡着|睡觉|打瞌睡)|教练.{0,4}(?:干嘛|做什么|是谁|追|来了)/],
   ['magic', magicWords],
@@ -422,17 +424,23 @@ export function localLine(intent, state = {}) {
       return '上场'+(result?result+'，':'')+count+'前排跑完'+p.laps+'圈'+highlight+'。';
     }
     case 'join':
-      if (photo || (left !== null && left <= 2)) return '弹幕不能排队，下一场席位以实际登记为准。';
-      if (n === LIMIT) return '本场已满，发「跳」也能互动。';
-      return '礼物互动开启后，实际收到任意礼物都可以入队。';
-    case 'freePlay': return '不用入队也能玩！发「跳」让小熊起跳，发「找找」玩寻物。';
+    case 'freePlay': {
+      const closing=photo || (left !== null && left <= 2);
+      if (closing || n===LIMIT) {
+        if (state?.nextFull) return '下一场已满，暂时无法排队。';
+        return (photo?'正在合影':closing?'即将合影':'本场已满')+'，发弹幕「'+JOIN_TEXT+'」免费排到下一场。';
+      }
+      const invite='发弹幕「'+JOIN_TEXT+'」免费跑操，';
+      if (intent==='freePlay') return invite+'旁观也能发「跳」或「找找」。';
+      return invite+'无需关注。'+(state?.gifts?'任意礼物也能入队。':'');
+    }
     case 'repeatHeart': return '如果已经入队，再来小心心算打卡，同一位队员只有一只熊哦。';
     case 'missing': return '没看到效果先别重复操作，核对一下记录。已入队可以发「定位小熊」。';
     case 'bears': return '看跑道就知道啦，白熊是一二派，棕熊是布布派。';
     case 'napHelp': return '小熊在操场上跟着队伍跑，没有打盹环节。';
     case 'haltHelp': return '跑操中途没有立正环节。踩中香蕉皮会整队停一下再跑。';
     case 'pacers': return '星标是陪跑的小熊，不占观众名额，也不参加毕业合影。';
-    case 'queue': return '合影时的礼物，还有最后两秒新队员的小心心，排到下一场生效。';
+    case 'queue': return '本场满员、最后两秒和合影时，发「加入」免费排到下一场。';
     case 'reset': return '合影后队伍会重排。龙轿还剩时间的小熊能接着跑。';
     case 'duration': return '常速约跑' + ROUND / 60 + '分钟，冲线后拍' + PHOTO + '秒合照，拍完就开下一场。';
     case 'lapDuration': return '正常跑一圈大约' + LAP + '秒，加速和减速都会影响用时。';

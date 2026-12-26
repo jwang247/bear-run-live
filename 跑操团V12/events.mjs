@@ -5,7 +5,7 @@ import {publicName} from './gift-lines.mjs';
 import {addressedRole} from './speech-balance.mjs';
 import {LobbyGame} from './lobby.mjs';
 import {nextTalk,talkKey} from './track-talk.mjs';
-import { JUMP_TEXT, cleanChatText, cleanNickname } from './gameplay/game.mjs';
+import { JOIN_TEXT, JUMP_TEXT, cleanChatText, cleanNickname } from './gameplay/game.mjs';
 import { chatCandidate, classify, hostedCommand, isConversationTopic, silentComment } from './intents.mjs';
 import {feedback,giftResult,actionReceipt,answer,viewerReply} from './hosted-chat.mjs';
 
@@ -196,9 +196,8 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
         return success({ignored:'silent'});
       }
       const special=hostedCommand(text);
-      // Jumps reach the runner simulation. Camp choices, sign-ups and
-      // locations use local rules and cannot add or reserve a runner.
-      if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
+      if(special?.action==='freeJoin')action=command.text=JOIN_TEXT;
+      else if(['jump','chant'].includes(special?.action))action=command.text=JUMP_TEXT;
       else{
         if(id!==null)remember(seen,id,true,recentIds);
         return hostedReply(command,text,special);
@@ -260,6 +259,14 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
     if (comboKey !== undefined) remember(combos, comboKey, { count: cumulative, at: clock() }, maxCombos);
     total++;
     lastAction = { type: value.type, action, ...(command.count && { count: command.count }), queued };
+    if(command.text===JOIN_TEXT){
+      if(queued || returning)feedback(game,command,result.message,'chat');
+      else{
+        game.activities.record(game,'join');
+        viewerReply(game,command,result.message,notify,{kind:'join',short:true});
+      }
+      return success({action:lastAction});
+    }
     // The game already owns the next-round reservation. Keep the counters
     // and duplicate protection, but never announce a place in the queue.
     if(queued)return success({action:lastAction});
@@ -296,7 +303,7 @@ export function createInteractions(clock = () => performance.now(), priorStats, 
       waiting:game.waitingList().size,
       ...game.nextInfo(),interaction:{...interaction,lastHandledMs:lastHandledAt===null?null:Math.max(0,Math.round(clock()-lastHandledAt))},
       ...(readerHealth ? {reader:{...readerHealth}} : {}),
-      allowChatJoin:false, carryPlayers:false };
+      allowChatJoin:true, carryPlayers:false };
   }
 
   function restoreCounters(stats) {

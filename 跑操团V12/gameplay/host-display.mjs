@@ -3,7 +3,7 @@
 import {isCharmed} from './race-course.mjs';
 import {box,text,oval} from './field.mjs';
 import {drawBear} from './bears.mjs';
-import {stageMedia,CAMP_GOAL,LIMIT,raceRemaining} from './game.mjs';
+import {stageMedia,CAMP_GOAL,LIMIT,JOIN_TEXT,raceRemaining} from './game.mjs';
 import {drawName,fitName,campStyle as teams} from './nametags.mjs';
 
 const green='#155743',paper='#fffdf3',red='#9f3046';
@@ -13,7 +13,6 @@ export const atStart=s=>!!s.lobby;
 export const ready=s=>stageMedia(s) && !!s.host?.ready && !s.paused;
 const nextOnly=s=>s.giftWindow==='next'||raceRemaining(s)<=2;
 const noSeats=s=>s.nextFull===true||s.waiting>=LIMIT;
-const spectating='仅观赛 · 未开放入队';
 // Pending receipt checks stay on the host desk. The game still admits verified gifts.
 const acceptsGifts=s=>ready(s)&&!!s.source?.connected&&s.host.gifts===true;
 const canJoin=s=>acceptsGifts(s) && s.players.length<LIMIT && !nextOnly(s) && !noSeats(s);
@@ -73,13 +72,13 @@ const hints=[
   '双击屏幕点赞和大家一起玩吧！',
 ];
 
+export const joinCommand='发弹幕「'+JOIN_TEXT+'」';
+// Chat admission stays available when gift feedback is disabled.
 export function signUp(s){
-  if(!ready(s)||!s.source?.connected)return '暂勿送礼';
-  if(!acceptsGifts(s))return spectating;
-  if(noSeats(s))return '下场名额已满';
-  if(nextOnly(s))return '本场入队已结束';
-  if(s.players.length>=LIMIT)return '本场已满，等下一场';
-  return hints[0];
+  if(!ready(s)||!s.source?.connected||s.source.reconnecting)return '';
+  if(nextOnly(s)||s.players.length>=LIMIT||s.photoUntil>s.now)
+    return noSeats(s)?'':joinCommand+'免费排到下场';
+  return joinCommand+'免费参加跑操';
 }
 
 export const activityCue=s=>ready(s)&&!s.host.reviewGifts?s.activity:null;
@@ -264,7 +263,7 @@ export function photoResult(c,s,t){
   const finish=tally?.winner?raceStanding(tally)+'，赢得比赛！':tally?.finished===false?'一起看镜头，茄子！':
     s.album?.players?.length===0?'一二布布完成跑操啦！':'今天也一起跑过啦！';
   const warning=noSeats(s);
-  const status=warning?reminder(s):!acceptsGifts(s)?spectating:'';
+  const status=warning?reminder(s):signUp(s);
   if(item?.text)receipt(c,item,270,y,414,46,19);
   else text(c,finish,270,y,22,416,green,900);
   const countdown=Math.max(1,Math.ceil(s.photoUntil-t))+' 秒后回起跑线';

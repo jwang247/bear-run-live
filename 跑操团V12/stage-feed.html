@@ -796,7 +796,7 @@ function receiveFrame(e){
   else if(last?.commentary && last.commentary.seq!==state.commentary?.seq)epoch++;
   roomDesk();
   coach.frame(state);
-  const label=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':state.source?.reconnecting?'互动重连中，暂勿送礼':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 任意礼物可入队 · '+gifts.length+' 种专属玩法 · 弹幕只互动':'已接通评论 · 暂未启用礼物反馈';
+  const label=state.source?.preview?'仅供本机试玩，不接收真实弹幕和礼物，不调用付费模型。':state.source?.reconnecting?'互动重连中，暂勿送礼':!state.source?.connected?'互动尚未就绪，请勿送礼':state.host?.reviewGifts?'礼物核对中，暂勿送礼':state.host?.gifts?'已接通 · 发弹幕「加入」免费参加跑操 · 任意礼物可入队 · '+gifts.length+' 种专属玩法':'已接通评论 · 发弹幕「加入」免费参加跑操 · 暂未启用礼物反馈';
   if(source.textContent!==label)source.textContent=label;
   if (!last) {
     if(state.source?.preview)previewClock(stamp=>draw(undefined,stamp));

@@ -341,7 +341,7 @@ test('明确菜单礼物数量异常时不加人，后台记录待核对项，�
   assert.equal(rx.summary().hearts.received,0);
   assert.equal(snap().host.reviewGifts,true);
   assert.equal(giftsActive(snap()),true);
-  assert.equal(signUp(snap()),'任意礼物都可以参加跑步哦');
+  assert.equal(signUp(snap()),'发弹幕「加入」免费参加跑操');
   send([bad,row(1),{area:'chat',parts:['小雨','小熊跳一下']}]);
   assert.equal(rx.summary().hearts.received,1);
   assert.equal(g.players.length,1);

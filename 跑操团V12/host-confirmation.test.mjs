@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
 import {LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,raceRemaining} from './gameplay/game.mjs';
-import {raceStanding,wholeMeters,lanePowers} from './gameplay/host-display.mjs';
+import {raceStanding,wholeMeters,lanePowers,signUp} from './gameplay/host-display.mjs';
 import {isCharmed,teamRules} from './gameplay/race-course.mjs';
 import {venueFor} from './gameplay/venues.mjs';
 
@@ -39,7 +39,7 @@ function desk({now=Date.now,status}={}){
   const code=source.replace(/^import .*$/gm,'').replace('export function hostDesk','function hostDesk');
   const hostDesk=new Script(code+'\nhostDesk').runInNewContext({
     document:{createElement:()=>({dataset:{}}),getElementById:el,documentElement:{hasAttribute:()=>false}},
-    fetch,Date:{now},AbortSignal,isCharmed,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,
+    fetch,Date:{now},AbortSignal,isCharmed,LIMIT,RACE_LAPS,RACE_METERS,WARMUP,PHOTO,CAMP_GOAL,venueFor,raceRemaining,raceStanding,wholeMeters,lanePowers,signUp,
   });
   const ui=hostDesk(()=>{});
   const frame={round:1,phase:'race',players:[],distance:0,elapsed:0,host:{ready:true,gifts:false}};
@@ -293,6 +293,13 @@ test('断线再重连后，未确认的开关失效，即使比赛没有暂停',
     t.close('accept');
     assert.equal(t.calls.some(c=>c.action===action),false);
   }
+});
+test('主持台提示免费入队口令，关闭礼物反馈也能用',()=>{
+  const {el,frame,ui}=desk();
+  ui.frame({...frame,source:{connected:true},giftWindow:'now'});
+  assert.match(el('hostHint').textContent,/发弹幕「加入」免费参加跑操/);
+  ui.frame({...frame,source:{connected:true},giftWindow:'next'});
+  assert.match(el('hostHint').textContent,/发弹幕「加入」免费排到下场/);
 });
 test('主持台按赛程预计冲线时间，即使票数和整秒不变也更新米差与完赛结果',()=>{
   const {el,frame,ui}=desk();
