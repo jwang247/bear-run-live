@@ -15,7 +15,7 @@ export function thanksLine(name,gift){
   const edge=/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f ]+|[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f ]+$/gu;
   const display=publicName(name).display.replace(edge,'');
   // Narrower than a spoken name. Never quote chat, arbitrary gift labels or model output.
-  const safe=display!=='这位朋友' && !/^\d+$|^(?:叫我|我是)/u.test(display) && /^[\u4e00-\u9fffA-Za-z0-9]{1,10}$/u.test(display)
+  const safe=display!=='这位朋友' && !/[@＠]/u.test(name) && !/^\d+$|^(?:叫我|我是)/u.test(display) && /^[\u4e00-\u9fffA-Za-z0-9]{1,10}$/u.test(display)
     && !/主播|官方|管理员|客服|加油|送出|赠送|谢谢|打赏|刷礼|退款|[0-9]{4}/u.test(display);
   return '谢谢'+(safe?display:'你')+'送的'+(giftRule(gift)?.gift??'礼物')+'！';
 }

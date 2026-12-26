@@ -107,6 +107,94 @@ function windowKeys(pages){
   }).trim().split(/\r?\n/u).map(line=>JSON.parse(line));
 }
 
+test('同一人连续发应援，末尾固定进场提示不占用新票的位置', {skip:process.platform!=='win32'},()=>{
+  const scan=reader();
+  const pages=[['a'],['a','b'],['a','b','c'],['b','c','d'],['c','d','e']];
+  const keys=windowKeys(pages.map(nodes=>[...nodes,'notice']));
+  const io=createInteractions(()=>0,null,()=>{},false,()=>true);
+  io.heartbeatUpdate({connected:true});
+  io.game.host.open();
+  scan.tick([]);
+  for(const ids of keys){
+    const view=ids.map((cheerKey,i)=>({...(
+      i===ids.length-1?row('小树','来了'):row('6','@叁月小云..','：','一二加油')
+    ),cheerKey}));
+    const added=scan.tick(view);
+    assert.equal(added.length,1);
+    assert.equal(io.event(added[0]).body.intent,'campYi');
+    assert.deepEqual(scan.tick(view),[]);
+  }
+  assert.equal(io.game.camps.snapshot().yi.votes,5);
+  assert.equal(io.game.camps.snapshot().yi.members,1);
+  assert.ok(io.game.host.recent[0].text.startsWith('叁月小云'));
+});
+
+test('同秒的应援优先使用正文位置，只有时间列的旧面板仍按原规则去重',()=>{
+  const scan=reader();
+  const page=start=>Array.from({length:5},(_,i)=>({
+    ...stamped.Windows(cheer(),'17:05:09',i),cheerKey:'row-'+(start+i)
+  }));
+  scan.tick(page(0));
+  assert.equal(scan.tick(page(1)).length,1);
+  assert.equal(scan.tick(page(3)).length,2);
+  assert.deepEqual(scan.tick(page(3)),[]);
+  assert.deepEqual(scan.tick(page(1)),[]);
+  const legacy=reader();
+  const oldPage=start=>page(start).map(({cheerKey,...rest})=>rest);
+  legacy.tick(oldPage(0));
+  assert.deepEqual(legacy.tick(oldPage(1)),[]);
+});
+
+test('Windows 固定到场通知上方五行同人连发，逐行或两行滚动都计满二十票',
+  {skip:process.platform!=='win32'},()=>{
+  for(const step of [1,2]){
+    const scans=[];
+    const add=(last,delta,prefix='msg')=>scans.push({delta,nodes:[
+      ...Array.from({length:5},(_,i)=>prefix+(last-4+i)),'arrival'
+    ]});
+    add(5,5);
+    for(let last=5;last<20;){
+      const next=Math.min(20,last+step);
+      add(next,next-last);
+      add(next,0); // reread without scrolling
+      if(last===9){
+        add(last,0); // scroll back, then forward through the same five rows
+        add(next,0);
+      }
+      last=next;
+    }
+    add(20,0,'repaint');
+    add(20,0,'repaint');
+    const keys=windowKeys(scans.map(s=>s.nodes));
+    for(const timed of [false,true]){
+      const scan=reader(),io=createInteractions(()=>0,null,()=>{},false,()=>true);
+      io.heartbeatUpdate({connected:true});
+      io.game.host.open();
+      scan.tick([]);
+      const ids=new Set(),senders=new Set();
+      for(const [i,nodes] of keys.entries()){
+        const page=nodes.map((cheerKey,j)=>{
+          const item=j===5?row('小树','进入直播间'):
+            {...row('36','阿茶102','：','一二加油'),images:[0]};
+          return {...(timed?stamped.Windows(item,'17:05:09',j):item),cheerKey};
+        });
+        const delta=scan.tick(page);
+        assert.equal(delta.length,scans[i].delta,'step '+step+', timed '+timed+', scan '+i);
+        for(const event of delta){
+          assert.equal(event.name,'阿茶102');
+          assert.equal(io.event(event).body.intent,'campYi');
+          ids.add(event.id);senders.add(event.uid);
+        }
+        assert.deepEqual(scan.tick(page),[]);
+      }
+      assert.equal(ids.size,20);
+      assert.equal(senders.size,1);
+      const {yi,bu}=io.game.camps.snapshot();
+      assert.deepEqual([yi.votes,yi.boost,bu.votes],[20,16,0]);
+    }
+  }
+});
+
 test('Windows 同名连发十条，三行无时钟窗口逐条滚动，重扫和整页重绘不加票',
   {skip:process.platform!=='win32'},()=>{
   const pages=[];

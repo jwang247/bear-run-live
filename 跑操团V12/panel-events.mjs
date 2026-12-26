@@ -303,9 +303,10 @@ export function tracker({seed=randomUUID(),conversation=false,singleChat=false}=
           ? row.key.replace(/^(time:\d{1,2}:\d{2}(?::\d{2})?):\d+$/u,'$1')
           : visible?'time:'+clean(row.parts[0]):row.key;
         const cheer=stableChat && ['campYi','campBu'].includes(hostedCommand(action.text)?.action);
-        if(cheer && !rowKey && typeof row.cheerKey==='string'){
-          if(!row.cheerKey)continue;
-          rowKey=row.cheerKey;
+        if(cheer && (!rowKey || /^time:/u.test(rowKey)) && typeof row.cheerKey==='string'){
+          // A new message may push an identical one out within the same second.
+          if(row.cheerKey)rowKey=rowKey?rowKey+'|'+row.cheerKey:row.cheerKey;
+          else if(!rowKey)continue;
         }
         // Multiple cheers can arrive in one second. Count only identical
         // visible cheers in that second, not unrelated rows above them.

@@ -457,28 +457,33 @@ internal static class StudioPanel {
   // of identical lines. Keep only the previous page's node IDs, never text.
   sealed class ChatWindow {
     readonly string prefix="win-cheer-"+Guid.NewGuid().ToString("N")+"-";
-    Dictionary<string,long> previous=new Dictionary<string,long>();
+    Dictionary<string,int> previous=new Dictionary<string,int>();
     long first;
     public string[] Keys(string[] nodes) {
       var keys=new string[nodes.Length];
       // Never change an already anchored page to ordinal deduplication
       // just because IA2 is temporarily unavailable on the next pass.
       if(!nodes.Any(n=>n!=null))return previous.Count==0 ? keys : Enumerable.Repeat("",nodes.Length).ToArray();
-      // Anchor on the last surviving body. If everything is repainted
-      // without an anchor, retain the old positions instead of voting again.
-      long position;
-      for(int i=nodes.Length-1;i>=0;i--){
-        if(nodes[i]==null || !previous.TryGetValue(nodes[i],out position))continue;
-        first=position-i;
-        break;
-      }
-      var current=new Dictionary<string,long>();
+      // The last row can be a fixed notification while all real comments
+      // scroll above it. Use the displacement shared by surviving bodies.
+      // No overlap (repaint) keeps the current origin. Prefer no movement
+      // on ties rather than counting an old comment a second time.
+      var shifts=new Dictionary<int,int>();
+      var current=new Dictionary<string,int>();
       for(int i=0;i<nodes.Length;i++){
         string node=nodes[i];
-        if(node==null){keys[i]="";continue;}
-        if(!previous.TryGetValue(node,out position))position=first+i;
-        current[node]=position;
-        keys[i]=position<0 ? "" : prefix+position;
+        if(node==null || current.ContainsKey(node))continue;
+        current[node]=i;
+        int old,count;
+        if(!previous.TryGetValue(node,out old))continue;
+        int shift=old-i;
+        shifts.TryGetValue(shift,out count);
+        shifts[shift]=count+1;
+      }
+      if(shifts.Count!=0)first+=shifts.OrderByDescending(p=>p.Value).ThenBy(p=>Math.Abs(p.Key)).First().Key;
+      for(int i=0;i<nodes.Length;i++){
+        long position=first+i;
+        keys[i]=nodes[i]==null || position<0 ? "" : prefix+position;
       }
       previous=current;
       return keys;
@@ -509,7 +514,7 @@ internal static class StudioPanel {
     }
     var timeOccurrences=new Dictionary<string,int>();
     var chatNodes=new List<string>();
-    int start=rows.Count;
+    var chatRows=new List<ChatRow>();
     foreach(var line in lines){
       var ordered=line.OrderBy(p=>p.Bounds.X).Take(46).ToArray();
       // Determine identity from the original, visible node before stripping
@@ -525,21 +530,27 @@ internal static class StudioPanel {
         key="time:"+time+":"+occurrence;
         ordered=ordered.Where(p=>p.Text!=times[0]).ToArray();
       }
+      var formatted=FormatRow(area,ordered,key,area=="gift" && anchor!=null ? RowRef(anchor.Bounds) : null);
+      rows.Add(formatted);
       if(area=="chat"){
-        // Skip badges, avatar and author. Other messages also anchor the
-        // scroll, but only a standalone cheer will consume its position.
+        // Entry/like notices can stay pinned underneath the scrolling chat.
+        // Keep them in the reader output, but out of the position sequence.
         int colon=Array.FindIndex(ordered,p=>p.Text==":" || p.Text=="：");
+        if(colon<0 && !ordered.Any(p=>p.Text.Contains(":")||p.Text.Contains("：")) &&
+           Regex.IsMatch(String.Concat(ordered.Select(p=>p.Text)),@"(?:来了|进入了?直播间|关注了(?:你|主播)|(?:为|给)主播点(?:了)?赞了?|加入了粉丝团)$"))continue;
+        if(colon<0)colon=Array.FindIndex(ordered,p=>p.Text.EndsWith(":")||p.Text.EndsWith("："));
         int from=colon>=0 ? colon+1 : Math.Min(1,ordered.Length-1);
         var body=ordered.Skip(from).FirstOrDefault(p=>!p.Image);
-        chatNodes.Add(body==null ? null : RowRef(body.Bounds));
+        string node=body==null ? null : RowRef(body.Bounds);
+        if(node==null && anchor!=null && anchor!=body)node=RowRef(anchor.Bounds);
+        chatNodes.Add(node);
+        chatRows.Add((ChatRow)formatted);
       }
-      rows.Add(FormatRow(area,ordered,key,area=="gift" && anchor!=null ? RowRef(anchor.Bounds) : null));
     }
     if(chatNodes.Count>0){
       var keys=chatWindow.Keys(chatNodes.ToArray());
       for(int i=0;i<keys.Length;i++){
-        var chat=(ChatRow)rows[start+i];
-        if(chat.key==null)chat.cheerKey=keys[i];
+        chatRows[i].cheerKey=keys[i];
       }
     }
   }

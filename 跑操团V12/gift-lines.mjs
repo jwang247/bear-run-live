@@ -107,7 +107,9 @@ const ornament=/^(?:[ʚɞꨄღ꧁꧂ᰔᥫ᭡𓆩𓆪ᴗᵕ]|꧔ꦿ)\p{Mark}{0,
 const namePart=s=>/[\u3400-\u9fffA-Za-z0-9]/u.test(s);
 export function publicName(value) {
   if(typeof value!=='string' || value.length>512)return anonymous();
-  const raw=cleanNickname(value).normalize('NFKC');
+  // A single leading @ before a Chinese nickname is a display decoration.
+  // Leave any embedded @, URL or contact text for the existing checks.
+  const raw=cleanNickname(value).normalize('NFKC').replace(/^@(?=[\u3400-\u9fff])/u,'');
   if(!raw || /[@:/\\<>]|[.。](?:com|cn|net|org|top|me|cc|xyz|vip|co|io|app|tv|shop)\b|(?:^|\s)(?:sk[-_]|wxid_|uid[-_:])/iu.test(raw))return anonymous();
   // Only the visible nickname reaches this function. Never read an internal
   // id or pronounce a long numeric handle in full. Keep the label stable
