@@ -95,32 +95,65 @@ const english=new Map(Object.entries({
 }));
 const emojiNames=new Map([['🐻','小熊'],['🧸','小熊'],['🐼','熊猫'],['🐱','小猫'],['🐰','小兔'],
   ['🍓','草莓'],['🍊','橘子'],['🍑','桃子'],['🍒','樱桃'],['🍎','苹果'],['🌻','向日葵'],
-  ['🌙','月亮'],['🌸','樱花'],['🍀','四叶草'],['🌈','彩虹'],['🐶','小狗'],['🐳','小鲸鱼']]);
+  ['🌙','月亮'],['🌸','樱花'],['🍀','四叶草'],['🌈','彩虹'],['🐶','小狗'],['🐳','小鲸鱼'],
+  ['❤','爱心'],['💗','爱心'],['💕','爱心'],['🌹','玫瑰'],['⭐','星星'],['🌟','星星'],['✨','星光'],
+  ['☀','太阳'],['🐷','小猪'],['🦊','小狐狸'],['🌷','郁金香'],['🍋','柠檬'],['🐟','小鱼']]);
 const anonymous=()=>({display:fallback,voice:fallback});
 const pronounce=part=>english.get(part.toLowerCase())??Array.from(part.toUpperCase(),ch=>letters[ch.charCodeAt(0)-65]).join('');
 const units=new Intl.Segmenter('zh',{granularity:'grapheme'});
+// A few popular wings and hearts are Unicode letters or digit clusters.
+// Keep them on screen only at the edges of a readable nickname.
+const ornament=/^(?:[ʚɞꨄღ꧁꧂ᰔᥫ᭡𓆩𓆪ᴗᵕ]|꧔ꦿ)\p{Mark}{0,3}$/u;
+const namePart=s=>/[\u3400-\u9fffA-Za-z0-9]/u.test(s);
 export function publicName(value) {
   if(typeof value!=='string' || value.length>512)return anonymous();
   const raw=cleanNickname(value).normalize('NFKC');
   if(!raw || /[@:/\\<>]|[.。](?:com|cn|net|org|top|me|cc|xyz|vip|co|io|app|tv|shop)\b|(?:^|\s)(?:sk[-_]|wxid_|uid[-_:])/iu.test(raw))return anonymous();
+  // Only the visible nickname reaches this function. Never read an internal
+  // id or pronounce a long numeric handle in full. Keep the label stable
+  // when the narrator receives an already screened name from the roster.
+  if(/^(?:用户)?\d{5,}$/u.test(raw))return publicName('尾号'+raw.slice(-4));
+  const intro=/^(叫我|我是)(?=[\u3400-\u9fffA-Za-z])/u.exec(raw);
+  if(intro){
+    const rest=raw.slice(intro[1].length);
+    if(commands.test(rest))return anonymous();
+    const who=publicName(rest);
+    if(who.display===fallback || !/[\u3400-\u9fffA-Za-z]/u.test(who.display))return anonymous();
+    const display=intro[1]+who.display;
+    return display.length<=MAX_NICKNAME_LENGTH ? {display,voice:who.voice} : who;
+  }
   // Keep decorative emoji and separators in the caption, but test joined
   // and de-obfuscated forms as well. Never speak a long sequence of digits.
   const joined=raw.replace(/[^\u3400-\u9fffA-Za-z0-9]/gu,'');
   const han=joined.replace(/[A-Za-z0-9]/g,'');
   const latin=joined.replace(/[^A-Za-z]/g,'');
   const numberCount=(raw.match(/[\p{Number}零〇一二三四五六七八九幺两壹贰叁肆伍陆柒捌玖]/gu)??[]).length;
-  if(numberCount>=5 || [raw,joined,han,latin,joined.replace(/\d/g,'')].some(unsafe))return anonymous();
+  if([raw,joined,han,latin,joined.replace(/\d/g,'')].some(unsafe))return anonymous();
+  if(numberCount>=5){
+    // Several short decorations and Chinese numerals can add up to five.
+    // Use just the readable name, then screen that spelling independently.
+    if(han.length>=2 && /\d/u.test(raw) && !/\d{5}/u.test(joined))
+      return publicName(raw.replace(/\d+/gu,''));
+    return anonymous();
+  }
   const symbols=[...units.segment(raw)].map(p=>p.segment);
   if(!han && !latin){
-    const label=emojiNames.get(raw);
-    return label?{display:raw,voice:label}:anonymous();
+    if(/^\d{1,4}$/u.test(raw))return {display:raw,voice:raw.replace(/\d/g,n=>digits[n])};
+    const label=emojiNames.get(symbols[0]?.replace(/\ufe0f/gu,''));
+    return label && symbols.length<=4 && symbols.every(s=>s===symbols[0]) ? {display:raw,voice:label}:anonymous();
   }
   // Do not remove unknown letters from inside a handle: a visually similar
   // alphabet or a decorated contact address must not be read as a new name.
-  if(joined.length>MAX_NICKNAME_LENGTH || /[\p{Letter}]/u.test(raw.replace(/[\u3400-\u9fffA-Za-z]/gu,'')))return anonymous();
-  const pretty=symbols.filter(s=>/^[\u3400-\u9fffA-Za-z0-9_.·•~()+ \-]$/u.test(s) ||
+  const first=symbols.findIndex(namePart),last=symbols.findLastIndex(namePart);
+  const decoration=(s,i)=>(i<first || i>last) && ornament.test(s);
+  if(joined.length>MAX_NICKNAME_LENGTH || symbols.some((s,i)=>
+      !decoration(s,i) && /\p{Letter}/u.test(s.replace(/[\u3400-\u9fffA-Za-z]/gu,''))))return anonymous();
+  const pretty=symbols.filter((s,i)=>decoration(s,i) || /^[\u3400-\u9fffA-Za-z0-9_.·•~()+ \-]$/u.test(s) ||
     /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s)).join('').trim();
-  const display=pretty && pretty.length<=MAX_NICKNAME_LENGTH ? pretty : joined;
+  // A combining decoration can occupy the same grapheme as a Han letter.
+  // Never let a surviving icon or digit replace the actual name on screen.
+  const display=pretty.length<=MAX_NICKNAME_LENGTH && pretty.replace(/[^\u3400-\u9fffA-Za-z0-9]/gu,'')===joined
+    ? pretty : joined;
   const normalized=joined.replace(/\d/g,n=>digits[n]);
   const full=normalized.replace(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g,pronounce);
   const voice=full.length<=MAX_NICKNAME_LENGTH?full:

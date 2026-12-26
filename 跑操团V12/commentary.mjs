@@ -31,6 +31,9 @@ const mergeMs=900, maxWaitMs=4500, maxViewers=64;
 function fitName(name,budget){
   let {display,voice}=publicName(name);
   if(Math.max(display.length,voice.length)>budget){
+    // Keep the readable name when a group reply leaves only a few characters.
+    const plain=display.replace(/^[^\u3400-\u9fffA-Za-z0-9]+|[^\u3400-\u9fffA-Za-z0-9]+$/gu,'');
+    ({display,voice}=publicName(plain||display));
     const parts=Array.from(graphemes.segment(display),x=>x.segment);
     while(parts.length && Math.max(display.length,voice.length)>budget){
       parts.pop();

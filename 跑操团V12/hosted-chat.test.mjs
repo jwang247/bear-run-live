@@ -54,6 +54,28 @@ test('正式模式各阶段只有独立的加入口令可入队，问句、进�
   g.tick(PHOTO);assert.equal(g.phase,'lobby');assert.equal(g.players.length,0);
 });
 
+test('带等级加入后，无等级的送礼仍找到同一人，尾号相同的数字昵称各占自己的席位',()=>{
+  const {api,g}=boot(false);
+  g.host.open();g.host.control('gifts',true);
+  const panel=tracker({seed:'nicknames',conversation:true,singleChat:true});
+  const rows=[];
+  panel.tick(rows);
+  function send(area,parts,images=[]){
+    rows.push({area,parts,images,structured:true,key:'trial-'+rows.length});
+    const events=panel.tick(rows);
+    assert.equal(events.length,1);
+    assert.equal(api.event(events[0]).body.ok,true);
+  }
+  send('chat',['36','小云102','：','加入。'],[0]);
+  send('gift',['小云102','送出','小心心','×1']);
+  send('chat',['荣誉等级13','用户1234567890','：','加入']);
+  send('chat',['9876567890','：','加入']);
+  send('chat',['小ྀི熊ྀི🎀','：','加入']);
+  assert.deepEqual(g.players.map(p=>p.name),['小云102','尾号7890','尾号7890','小熊']);
+  assert.equal(new Set(g.players.map(p=>p.id)).size,4);
+  assert.equal(api.summary().hearts.checkins,1);
+});
+
 test('手机补上的中英文句号也能免费加入，重复口令不多占位，合影时只排一次',()=>{
   const {g,chat,depart,api}=boot(false);
   g.host.open();

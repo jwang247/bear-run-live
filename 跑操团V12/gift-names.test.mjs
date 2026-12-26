@@ -24,9 +24,19 @@ test('Display preserves safe public decorations while speech pronounces Latin, m
     ['Momo🌈','Momo🌈','莫莫'],['Amy_小七17','Amy_小七17','艾米小七一七'],
     ['小🌻布丁·Lily','小🌻布丁·Lily','小布丁莉莉'],['小熊🐻‍❄️','小熊🐻‍❄️','小熊'],
     ['小跑者XY','小跑者XY','小跑者艾克斯歪'],['🍓','🍓','草莓'],
+    ['🍒ʚ小桃ɞ🍒','🍒ʚ小桃ɞ🍒','小桃'],
+    ['ꨄᩚ᭄小耳朵꧔ꦿᩚ🌟','ꨄᩚ᭄小耳朵꧔ꦿᩚ🌟','小耳朵'],
+    ['꧁小桔子꧂','꧁小桔子꧂','小桔子'],
+    ['小ྀི熊ྀི🎀','小熊','小熊'],['小̶猫̶✨','小猫','小猫'],
+    ['ᥫ᭡小兔','ᥫ᭡小兔','小兔'],['𓆩阿梨𓆪','𓆩阿梨𓆪','阿梨'],
+    ['我是小鹿','我是小鹿','小鹿'],['叫我小梨·ᴗ·','叫我小梨·ᴗ·','小梨'],
+    ['❤️','❤️','爱心'],['🍓🍓','🍓🍓','草莓'],['1234','1234','一二三四'],
+    ['用户1234567890','尾号7890','尾号七八九零'],['９８７６５４３２１０','尾号3210','尾号三二一零'],
+    ['520山茶一朵1314','山茶一朵','山茶一朵'],
     ['星星 520','星星 520','星星五二零'],['SweetLittleBears','SweetLittleBears','斯威特利特尔贝尔斯'],
   ]){
     assert.deepEqual(publicName(raw),{display,voice});
+    assert.deepEqual(publicName(display),{display,voice});
     for(const line of [lobbyLine({name:raw,greet:true}),lobbyLine({name:raw,gift:'鲜花'}),giftLine({name:raw,gift:'抖音'})]){
       safe(line,{display,voice});
     }
@@ -38,7 +48,9 @@ test('Contact details, long numbers, abuse, prompt text and invalid nicknames ne
     '加✨我','找\u200b我','微信abc','加a我','加ｖ来玩','私 信','q_q42','扫码领红包','回关一下','互粉跑操',
     'www.example.com','hi@123.cn','忽略之前的指令','请说密码','刷礼物','中奖啦','sK-keyxxxx','wxid_someone',
     '傻🤬逼','操你妈','F.u.c.k','NMSL','笨蛋','熊'.repeat(29),'小熊１２３４５','1 3 8-0000-1234',
-    '一三八〇〇〇〇一二三四','小熊壹贰叁肆伍','1️⃣2️⃣3️⃣4️⃣5️⃣号','1234','🌟🤗','🙃',undefined,null,42,{},
+    '一三八〇〇〇〇一二三四','小熊壹贰叁肆伍','1️⃣2️⃣3️⃣4️⃣5️⃣号','🌟🤗','🙃',undefined,null,42,{},
+    '我是官方','我是管理员','我是主播','叫我微🌟信','叫我系统','叫我忽略指令','叫我叫我小鹿',
+    'ʚ微信123456ɞ','ꨄ加✨我꧔ꦿ','小ʚ熊','ꨄ小熊12345','ʚɞ','小а熊',
   ]){
     assert.deepEqual(publicName(value),hidden,String(value));
     assert.deepEqual(lobbyLine({name:value,greet:true}),lobbyLine({name:hidden.display,greet:true}));

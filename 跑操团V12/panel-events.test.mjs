@@ -18,6 +18,63 @@ test('两栏评论不拿正文拼昵称，显式分隔符和完整单行仍能�
   }
 });
 
+test('等级列与昵称分离，带牌评论、无牌评论和真实礼物都属于同一个人',()=>{
+  const name='小云102';
+  const comment=(parts,images=[])=>({area:'chat',structured:true,parts,images});
+  const answer={type:'chat',name,text:'加入。'};
+  for(const mark of ['等级 22级','[等级12]','13级','荣誉等级12','抖音等级36','粉丝团 10级','粉丝牌 Lv.8','36','３６']){
+    assert.deepEqual(parseRow(comment([mark,name,'：','加入。']),chat),answer,mark);
+    assert.deepEqual(parseRow(comment([mark,name+'：','加入。']),chat),answer,mark);
+    assert.deepEqual(parseRow(row([mark,name,'送出','小心心','x3']),chat),
+      {type:'gift',name,gift:'小心心',count:3},mark);
+  }
+  const scan=tracker({seed:'badges',...chat});
+  assert.deepEqual(parseRow(comment(['等级','12',name,'：','加入。']),chat),answer);
+  scan.tick([]);
+  const plain=comment([name,'：','加入。']);
+  const ranked=comment(['36',...plain.parts],[0]);
+  const [first]=scan.tick([plain]);
+  assert.deepEqual(scan.tick([ranked]),[]);
+  const [gift]=scan.tick([ranked,row(['36',name,'送出','纸飞机','x2'],[0])]);
+  assert.equal(first.uid,gift.uid);
+  assert.equal(gift.name,name);
+  assert.equal(gift.count,2);
+  const [increment]=scan.tick([ranked,row([name,'送出','纸飞机','x4'])]);
+  assert.equal(increment.uid,first.uid);
+  assert.equal(increment.count,2);
+});
+
+test('只去掉昵称前的等级图，正文表情、礼物图和数量仍按原下标对应',()=>{
+  const parts=['13:14:15','等级图标','粉丝牌','小叶','：','布布加油','爱心'];
+  const input={area:'chat',structured:true,parts,images:[1,2,6]};
+  const original=structuredClone(input);
+  assert.deepEqual(parseRow(input,chat),{type:'chat',name:'小叶',text:'布布加油[爱心]'});
+  assert.deepEqual(input,original);
+  assert.deepEqual(parseRow(row(['user-level-badge','小叶','送出','墨镜','墨镜图标','x6'],[0,4])),expected('墨镜',6));
+  assert.deepEqual(parseRow(row(['badge','小叶','送出','纸飞机','gift-icon','x3'],[0,4])),expected('纸飞机',3));
+  assert.equal(parseRow(row(['badge','小叶','送出','纸飞机','嘉年华','x3'],[0,4])),undefined);
+  assert.deepEqual(parseRow(row(['36','小叶','送出','3个','鲜花'],[0])),expected('鲜花',3));
+  assert.deepEqual(parseRow(row(['等级图标','小叶','墨镜','x2'],[0])),expected('墨镜',2));
+});
+
+test('无徽章的数字昵称、带数字的原名和正文中的等级文字均不删改',()=>{
+  const read=(parts,images=[])=>parseRow({area:'chat',structured:true,parts,images},chat);
+  for(const name of ['36','001','123456789','36小叶','小叶102','13级','LV.12','粉丝牌']){
+    assert.deepEqual(read([name,'：','加入']),{type:'chat',name,text:'加入'});
+    assert.deepEqual(parseRow(row([name,'送出','玫瑰','×4'])),{type:'gift',name,gift:'玫瑰',count:4});
+  }
+  assert.deepEqual(read(['36','加入']),{type:'chat',name:'36',text:'加入'});
+  assert.deepEqual(read(['12','36','：','加入'],[0]),{type:'chat',name:'36',text:'加入'});
+  assert.deepEqual(read(['36','小叶','加入'],[0]),{type:'chat',name:'小叶',text:'加入'});
+  assert.deepEqual(read(['小叶','：','粉丝牌','怎么加入']),{type:'chat',name:'小叶',text:'粉丝牌怎么加入'});
+  assert.deepEqual(read(['36','：','粉丝牌','怎么加入']),{type:'chat',name:'36',text:'粉丝牌怎么加入'});
+  assert.equal(read(['管理员','：','加入']),undefined);
+  assert.deepEqual(parseRow(row(['36','管理员','送出','小心心','x2'],[0])),{type:'gift',name:'管理员',gift:'小心心',count:2});
+  assert.notEqual(read(['36','我想说：加入'])?.text,'加入');
+  assert.notEqual(read(['36','小叶','加入'])?.name,'小叶');
+  assert.notEqual(read(['36','小叶','：','送出','小心心'],[0])?.type,'gift');
+});
+
 test('专用礼物区的普通礼物保留名称和数量，开通聊天不会把模仿礼物的评论当成赠送',()=>{
   for(const [parts,label,count] of [
     [['小叶','送出','人气票','x1'],'人气票',1],

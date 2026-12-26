@@ -61,9 +61,37 @@ function parseGiftRow(row, parts, line) {
   const details=giftDetails(match[2],true);
   if(details) return {type:'gift',name,...details};
 }
+// Studio can expose a level as text or as a labelled image, separate
+// from the linked sender. Never edit the spelling inside a name node.
+const levelBadge=/^(?:(?:(?:抖音|财富|荣誉|荣耀|钻石|用户|粉丝团?|粉丝牌)?等级|粉丝团?牌?|等级牌|等级徽章|勋章|徽章|lv\.?|level):?(?:lv\.?)?\d{1,3}级?|\d{1,3}级)$/iu;
+const badgeImage=/^(?:badge|(?:user|fans?|wealth)?(?:level|grade|rank)(?:badge|icon)?\d{0,3}|(?:财富|荣誉|荣耀|用户|粉丝团?)?等级(?:图标|图片|徽章)?|粉丝牌|粉丝团牌|勋章|徽章)$/iu;
+function withoutBadges(row){
+  if(row.structured!==true || row.parts.length<3)return row;
+  const images=Array.isArray(row.images)?row.images.filter(i=>Number.isInteger(i)&&i>=0&&i<row.parts.length):[];
+  const parts=row.parts.map(clean),chat=row.area==='chat';
+  let cut=0;
+  for(let i=0;i+2<parts.length;i++){
+    const label=parts[i].normalize('NFKC').replace(/\s+/gu,'').replace(/^(?:\[(.+)\]|【(.+)】)$/u,'$1$2');
+    const image=images.includes(i);
+    const number=/^[1-9]\d{0,2}$/u.test(label);
+    const splitLevel=/^(?:等级|粉丝团?牌?|lv\.?)$/iu.test(label) && /^\d{1,3}$/u.test(parts[i+1]);
+    if(!number && !metadata.test(parts[i]) && !levelBadge.test(label) && !splitLevel &&
+       !(image && badgeImage.test(label.replace(/[-_]/gu,''))))break;
+    const author=parts[i+1],after=parts[i+2];
+    // A numeric nickname followed directly by the colon or gift verb
+    // is the author. A plain number counts only before an explicit boundary.
+    if(!author || (chat?/^[:：]/u.test(author):giftVerb.test(giftText(author))))break;
+    const boundary=chat?/[:：]$/u.test(author)||/^[:：]/u.test(after):giftVerb.test(giftText(after));
+    if(!boundary && number && !image)break;
+    if(images.includes(i+1))continue;
+    if(boundary || (chat?i+3===parts.length&&!/[:：]/u.test(author):giftDetails(parts.slice(i+2).join(''),false)))cut=i+1;
+  }
+  if(!cut)return row;
+  return {...row,parts:row.parts.slice(cut),images:images.filter(i=>i>=cut).map(i=>i-cut)};
+}
 function stripMeta(parts,area){
   while(parts.length>1 && metadata.test(parts[0])){
-    if(area==='gift' && giftVerb.test(giftText(parts[1]))) break;
+    if(area==='gift'?giftVerb.test(giftText(parts[1])):/^[:：]/u.test(parts[1]))break;
     parts.shift();
   }
   return parts;
@@ -117,6 +145,8 @@ function ordinaryGift(row){
 // cannot create a gift, even if it contains the same words as a gift notice.
 export function parseRow(row,{conversation=false,singleChat=false}={}) {
   if(!['chat','gift'].includes(row?.area) || !Array.isArray(row.parts) || row.parts.length>45) return;
+  const original=row;
+  row=withoutBadges(row);
   const raw=row;
   // Only an identified picture *after* a complete gift phrase can be
   // redundant. Never strip a nickname, a plain text token or a different gift.
@@ -173,7 +203,7 @@ export function parseRow(row,{conversation=false,singleChat=false}={}) {
     if(!name || silentComment(text))return;
     // Reject hidden characters even in a fragmented command. A keyboard
     // may add a redundant presentation selector directly after an emoji.
-    if(conversation && raw.parts.some(p=>{
+    if(conversation && original.parts.some(p=>{
       if(typeof p!=='string')return false;
       const input=p.normalize('NFC'),safe=stripUnsafeText(input);
       if(input===safe)return false;
