@@ -31,14 +31,14 @@ function canvas(){
   })});
 }
 
-test('入场特写在内场上方，不占用口令或礼物板。热身只登记，暂停、重连核对和合照不画',t=>{
+test('入场特写在礼物板下方，不遮挡上方口令。热身只登记，暂停、重连核对和合照不画',t=>{
   globalThis.Path2D=class {};
   t.after(()=>delete globalThis.Path2D);
   const {g,send,frame}=scene();
   const crop=phoneCrop(9,20);
   assert.ok(stageRect.x>crop.left&&stageRect.x+stageRect.width<crop.right);
   assert.equal(stageRect.x*2+stageRect.width,540);
-  assert.ok(campPanel.y+campPanel.h<stageRect.y&&stageRect.y+stageRect.height<giftPanel.y);
+  assert.ok(campPanel.y+campPanel.h<giftPanel.y&&giftPanel.y+giftPanel.height<stageRect.y);
   send('墨镜');send('闪耀星辰','蜜糖');
   const c=canvas();
   assert.equal(drawGiftArrival(c,frame(),g.now),false);

@@ -2,7 +2,7 @@
 import {isCharmed} from './race-course.mjs';
 import {drawBear} from './bears.mjs';
 import {box,clamp,COMPANION_COUNT,ease,oval,TAU,text} from './field.mjs';
-import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL} from './game.mjs';
+import {RACE_LAPS,RACE_METERS,LAP_METERS,WARMUP,CAMP_GOAL,JOIN_TEXT} from './game.mjs';
 import {giftImages,gifts} from './gifts.mjs';
 import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,giftHeading,joinCommand,signUp,ready,wholeMeters} from './host-display.mjs';
 import {campStyle} from './nametags.mjs';
@@ -165,9 +165,11 @@ function drawGifts(c){
 function drawJoin(c,prompt){
   const {x,y,width,height}=joinPanel;
   const mid=x+width/2;
-  box(c,x,y,width,height,15,'#10533f','#fffdf3',2,2);
-  text(c,joinCommand,mid,y+13,18,width-9,'#fff18b',900);
-  text(c,prompt.slice(joinCommand.length),mid,y+33,16,width-12,'#ffffff',850);
+  box(c,x,y,width,height,15,'#073e35','#fffdf3',2,2);
+  box(c,mid+1,y+2,65,25,10,'#ffe347');
+  text(c,'发弹幕',mid-35,y+14,21,65,'#ffffff',900);
+  text(c,JOIN_TEXT,mid+33.5,y+14,25,57,'#90232b',900);
+  text(c,prompt.slice(joinCommand.length),mid,y+37,20,132,'#fff59e',900);
 }
 
 function speakerTag(speaker,label){

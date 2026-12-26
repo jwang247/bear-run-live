@@ -365,7 +365,8 @@ test('内场礼物板与跑道同心，特写和礼物板在两种场地都不�
   assert.equal(giftPanel.x+giftPanel.width/2,x+270*scale);
   assert.equal(giftPanel.y+giftPanel.height/2,y+trackCenterY*scale);
   for(const shape of ['oval','square']){
-    assert.ok(giftPanel.y+giftPanel.height<joinPanel.y);
+    assert.ok(joinPanel.y+joinPanel.height<giftPanel.y);
+    assert.ok(giftPanel.y+giftPanel.height<stageRect.y);
     for(const rect of [giftPanel,stageRect,joinPanel]){
       for(const dx of [0,rect.width])for(const dy of [0,rect.height]){
         const px=(rect.x+dx-x)/scale,py=(rect.y+dy-y)/scale;

@@ -1,11 +1,11 @@
-// Show the latest confirmed arrival just above the infield gift board.
+// Keep gift close-ups below the board so the join command stays visible.
 import {box,ease,grad,oval,text,TAU} from './field.mjs';
 import {drawRide} from './rides.mjs';
 import {drawBear} from './bears.mjs';
 import {drawNitro} from './race-effects.mjs';
 import {drawName,fitName} from './nametags.mjs';
 import {ready} from './host-display.mjs';
-import {giftPanel,pawWindow} from './phone-stage.mjs';
+import {giftPanel} from './phone-stage.mjs';
 import {gifts} from './gifts.mjs';
 import {teamRules,isCharmed} from './race-course.mjs';
 
@@ -16,7 +16,7 @@ const styles={
   popper:{rim:'#a1ffea',top:'#023e61',mid:'#00bda8',base:'#06305b',glow:'#c6ff68'}
 };
 for(const {icon,action} of gifts)if(styles[icon])styles[icon].title=action;
-const width=144,height=pawWindow.height,left=giftPanel.x+(giftPanel.width-width)/2,top=pawWindow.y;
+const width=144,height=46,left=giftPanel.x+(giftPanel.width-width)/2,top=giftPanel.y+giftPanel.height+6;
 export const stageRect={x:left,y:top,width,height};
 
 function glint(c,x,y,r,colour){

@@ -223,12 +223,11 @@ test('零观众时系统陪跑可展示，关闭礼物仍可发加入免费跟�
     const s=frame();
     for(const frame of [meter(s),board(s)]){
       assert.match(frame.text,/未开启礼物，暂勿送礼/);
-      assert.match(frame.text,/发弹幕「加入」免费参加跑操/);
+      assert.match(frame.text,/发弹幕加入免费参加跑操/);
       assert.doesNotMatch(frame.text,/报名|送出|等第一位|先有观众|需有队员/);
     }
-    for(const frame of [result(s),board({...race(s),elapsed:ROUND-1,giftWindow:'next'})]){
-      assert.match(frame.text,/发弹幕「加入」免费排到下场/);
-    }
+    assert.match(result(s).text,/发弹幕「加入」免费排到下场/);
+    assert.match(board({...race(s),elapsed:ROUND-1,giftWindow:'next'}).text,/发弹幕加入免费排到下场/);
     g.tick(g.lobby.remaining);assert.equal(g.phase,'race');
     g.tick(39);
     const active=frame();
@@ -262,7 +261,7 @@ test('暂停和失联时礼物表标明暂勿送礼，不显示旧回执或投�
     assertNoBubble(board(halted));
     for(const panel of [meter(halted),board(halted),result(halted)]){
       assert.match(panel.text,/暂勿送礼/);
-      assert.doesNotMatch(panel.text,/发弹幕「加入」|免费入队|小树刚刚入队|口令|报名|弹幕投步速/);
+      assert.doesNotMatch(panel.text,/发弹幕|免费入队|小树刚刚入队|口令|报名|弹幕投步速/);
     }
     for(const panel of [meter(halted),board(halted)])fixedList(panel);
   }
@@ -630,16 +629,18 @@ test('免费加入口令常驻内场，队满和临近冲线提示下场，无�
       for(const t of [0,5,10]){
         const panel=board(frame,t);
         const rows=panel.labels.filter(l=>l.y>joinPanel.y&&l.y<joinPanel.y+joinPanel.height);
-        assert.deepEqual(rows.map(l=>l.label),['发弹幕「加入」','免费参加跑操']);
+        assert.deepEqual(rows.map(l=>l.label),['发弹幕','加入','免费参加跑操']);
+        assert.ok(joinPanel.y+joinPanel.height<giftPanel.y);
+        assert.match(rows[1].font,/900 25px/);
         assert.ok(rows.every(l=>l.x-l.w/2>=joinPanel.x&&l.x+l.w/2<=joinPanel.x+joinPanel.width));
         inFrame(panel);
       }
     }
     for(const frame of [full,{...s,giftWindow:'next'}]){
-      assert.match(board(frame).text,/发弹幕「加入」免费排到下场/);
-      assert.doesNotMatch(board({...frame,nextFull:true}).text,/发弹幕「加入」/);
+      assert.match(board(frame).text,/发弹幕加入免费排到下场/);
+      assert.doesNotMatch(board({...frame,nextFull:true}).text,/发弹幕加入/);
     }
-    assert.doesNotMatch(board({...s,source:{reconnecting:true,connected:false}}).text,/发弹幕「加入」/);
+    assert.doesNotMatch(board({...s,source:{reconnecting:true,connected:false}}).text,/发弹幕加入/);
   }
 });
 
