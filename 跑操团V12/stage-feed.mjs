@@ -485,7 +485,7 @@ export function createStage({ clock, outputClock=()=>performance.now(), onHealth
         else if(preview && cmd.kind==='sameQuestion' && !team.photo){
           // Send three independent comments through the ordinary rules.
           // The preview never injects a prewritten combined answer.
-          for(const [name,text] of [['小禾','加入。'],['小松','我关注了为什么没有我'],['小团子','怎么进队']]){
+          for(const [name,text] of [['小禾','怎么进入？'],['小松','我关注了为什么没有我'],['小团子','怎么进队']]){
             result=director.event({type:'chat',name,text,id:++testId}).body;
             if(!result.ok)break;
           }

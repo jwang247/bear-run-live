@@ -35,10 +35,10 @@ test('正式模式各阶段只有独立的加入口令可入队，问句、进�
   const {api,g,chat,depart}=boot(false);
   g.host.open();g.host.control('gifts',true);
   const inspect=()=>{
-    for(const word of ['报名','怎么加入','加入。','不想加入','加入？','报到','我要报名','我要加入','报名跑步','加入跑步','加入跑操','找我']){
+    for(const word of ['报名','怎么加入','怎么加入。','不想加入。','加入？','加入。。','加入。吗','主持人，加入。','报到','我要报名','我要加入','报名跑步','加入跑步','加入跑操','找我']){
       assert.equal(chat(word).ok,true,word);
     }
-    for(const text of ['怎么加入','报到','找我','贴贴 @一二','同意','取消贴贴']){
+    for(const text of ['怎么加入','加入...','「加入」','报到','找我','贴贴 @一二','同意','取消贴贴']){
       const outcome=g.dispatch({type:'chat',text,name:'小雨'});
       assert.ok(!outcome.ok || outcome.ignored==='race_only',text);
     }
@@ -52,6 +52,27 @@ test('正式模式各阶段只有独立的加入口令可入队，问句、进�
   };
   inspect();depart();inspect();g.tick(ROUND-2);inspect();g.tick(2);inspect();
   g.tick(PHOTO);assert.equal(g.phase,'lobby');assert.equal(g.players.length,0);
+});
+
+test('手机补上的中英文句号也能免费加入，重复口令不多占位，合影时只排一次',()=>{
+  const {g,chat,depart,api}=boot(false);
+  g.host.open();
+  for(const [name,word] of [['小雨','加入。'],['阿云','加入.'],['团团','　加入 ． '],['青松','加入｡']]){
+    assert.deepEqual(chat(word,name).action,{type:'chat',action:'加入',queued:false});
+    chat('加入',name);
+  }
+  assert.equal(g.players.length,4);
+  depart();
+  chat('加入。','小雨');
+  chat(' 加入 。 ','小满');
+  assert.equal(g.players.length,5);
+  g.tick(ROUND);
+  assert.ok(chat('加入。','小鹿').action.queued);
+  chat('加入.','小鹿');
+  assert.equal(g.pending.length,1);
+  g.tick(PHOTO);
+  assert.deepEqual(g.players.map(p=>p.name),['小鹿']);
+  assert.equal(api.summary().interaction.gifts,0);
 });
 
 test('12 种礼物分别测试新观众，礼物名只查规则，收到礼物才入队',()=>{

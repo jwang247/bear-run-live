@@ -1,6 +1,6 @@
 // Only a fixed intent crosses the local language boundary. Never return a
 // substring, display name, link, or prompt extracted from an input message.
-import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, gifts, skies, stripUnsafeText, JOIN_TEXT } from './gameplay/game.mjs';
+import { ROUND, PHOTO, LAP, RACE_LAPS, LAP_METERS, LIMIT, gifts, skies, stripUnsafeText, JOIN_TEXT, isJoinText } from './gameplay/game.mjs';
 import {giftRule} from './gameplay/gifts.mjs';
 import {venueChoice} from './gameplay/venues.mjs';
 import {localQuestion} from './track-questions.mjs';
@@ -125,11 +125,10 @@ function cheerSide(text){
   return /^(一二|布布)[队派]?[，,]?加油[啊呀啦]?[！!~～。.]*$/u.exec(plain)?.[1];
 }
 
-// Only the literal command enrolls a viewer. Questions and quoted commands
-// must stay read-only, even after removing an address or punctuation.
+// Check the standalone command before removing an address or punctuation.
 export function hostedCommand(text) {
   if (typeof text!=='string' || text.length>120 || silentComment(text)) return;
-  if(text===JOIN_TEXT)return {action:'freeJoin'};
+  if(isJoinText(text))return {action:'freeJoin'};
   // Only a standalone cheer casts a vote. 一二/布布 remain seek answers.
   // Match before stripping punctuation or a name from read-only questions.
   const side=cheerSide(text);

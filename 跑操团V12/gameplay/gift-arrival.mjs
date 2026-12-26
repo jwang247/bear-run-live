@@ -19,7 +19,7 @@ for(const {icon,action} of gifts)if(styles[icon])styles[icon].title=action;
 const width=144,height=46,left=giftPanel.x+(giftPanel.width-width)/2,top=giftPanel.y+giftPanel.height+6;
 export const stageRect={x:left,y:top,width,height};
 
-function glint(c,x,y,r,colour){
+export function glint(c,x,y,r,colour){
   c.beginPath();
   for(let i=0;i<8;i++){
     const a=TAU*i/8,len=i%2?r*.25:r;

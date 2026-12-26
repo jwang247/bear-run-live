@@ -10,6 +10,10 @@ export const stageMedia=s=>!!s?.source?.connected ||
 export const WARMUP=30, PHOTO=8, LIMIT=51;
 export const JUMP_TEXT='小熊跳一下', JUMP_SECONDS=.95;
 export const JOIN_TEXT='加入';
+// A phone keyboard may append a full stop. Keep questions, quotes and
+// other sentences out of the roster, even when they end in the command.
+export const isJoinText=value=>typeof value==='string' && value.length<=120 &&
+  value.replace(/^\p{Zs}+|\p{Zs}+$/gu,'').replace(/\p{Zs}*[。.．｡]$/u,'')===JOIN_TEXT;
 export const PACER_ROW = 1.46;
 export const campLane=camp=>camp==='yi' ? .25 : 1.75;
 export const runnerAppearance=camp=>({camp,white:camp==='yi'});
@@ -188,7 +192,7 @@ export class Game {
     const id = ++this.playerId;
     const appearance=runnerAppearance(camp??(id%2?'yi':'bu'));
     const p = {id,name,...appearance,highlight:this.now+5,
-      joined:this.now, stats:stats(), since:this.course[appearance.camp].meters/LAP_METERS,
+      joined:this.now, freeJoinAt:null, stats:stats(), since:this.course[appearance.camp].meters/LAP_METERS,
       giant:0,nitroUntil:0,fall:0};
     this.players.push(p);
     this.ids.set(uid,p);
@@ -239,7 +243,7 @@ export class Game {
       if (this.photo) return fail('正在拍合照，稍等几秒');
       return this.event(value);
     }
-    const free=type==='chat' && input.text===JOIN_TEXT;
+    const free=type==='chat' && isJoinText(input.text);
     if (type==='chat' && !free)return cleanChatText(input.text)===JUMP_TEXT ? this.jumpOnce() : fail('未识别的互动口令');
     if (type!=='gift' && !free)return fail('未识别的互动口令');
     const name=cleanNickname(input.name);
@@ -259,7 +263,9 @@ export class Game {
         this.pending.push({type:'chat',text:JOIN_TEXT,uid,name});
         return {...ok('已免费排入下一场'),queued:true};
       }
-      this.add(uid,name);
+      const p=this.add(uid,name);
+      // The race clock is frozen until the whistle. Count backwards during warm-up.
+      p.freeJoinAt=this.now-(this.lobby?.remaining??0);
       return ok('已免费加入跑操！');
     }
     const rule=receivedGift(input.gift);

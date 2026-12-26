@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {LobbyGame,WARMUP} from './lobby.mjs';
 import {createInteractions} from './events.mjs';
 import {LIMIT,ROUND,PHOTO,gifts,PACER_ROW,LAP_METERS} from './gameplay/game.mjs';
-import {hostStatus,ready,giftsActive,photoResult,campPanel} from './gameplay/host-display.mjs';
+import {hostStatus,ready,giftsActive,photoResult} from './gameplay/host-display.mjs';
 import {giftPanel,joinPanel,photoCam,phoneCrop} from './gameplay/phone-stage.mjs';
 import {captionLabel} from './dialogue-caption.mjs';
 import {arrangeEffects} from './gameplay/effects.mjs';
@@ -41,9 +41,9 @@ const meter=s=>capture(c=>{header(c,s,0,s.lobby.time);menu(c,s,s.lobby.time)});
 const board=(s,t=0)=>capture(c=>menu(c,s.lobby?race(s):s,t));
 const result=s=>capture(c=>photoResult(c,photo(s),ROUND+2));
 const hints=['任意礼物都可以参加跑步哦','双击屏幕点赞和大家一起玩吧！'];
-const topLine=frame=>frame.labels.filter(l=>l.y>campPanel.y+campPanel.h&&l.y<teamFrame.top).map(l=>l.label);
+const captionLine=frame=>frame.labels.filter(l=>l.y>teamFrame.bottom).map(l=>l.label);
 function assertNoBubble(frame){
-  assert.deepEqual(topLine(frame),[]);
+  assert.deepEqual(captionLine(frame),[]);
 }
 function checkHeading(frame,expected){
   const parts=frame.labels.filter(l=>l.y>=giftPanel.y&&l.y<giftPanel.y+25);
@@ -52,7 +52,7 @@ function checkHeading(frame,expected){
     const left=l.align==='left'?l.x:l.x-l.w/2;
     assert.ok(left>=giftPanel.x+5 && left+l.w<=giftPanel.x+giftPanel.width-5);
   }
-  for(const hint of hints)assert.ok(!topLine(frame).join('').includes(hint));
+  for(const hint of hints)assert.ok(!captionLine(frame).join('').includes(hint));
 }
 function inFrame({labels},cam={x:0,scale:1}){
   for(const [w,h] of [[9,16],[1206,2622],[9,20]]){
@@ -644,7 +644,7 @@ test('免费加入口令常驻内场，队满和临近冲线提示下场，无�
   }
 });
 
-test('两句提示只在礼物表头轮播，每五秒切换，静默时顶部不画气泡',()=>{
+test('两句提示只在礼物表头轮播，每五秒切换，静默时不画气泡',()=>{
   const s=state();
   s.host.gifts=true;
   const slots=fixedList(board(s));
@@ -669,7 +669,7 @@ test('热身、跑操和冲刺时语音字幕独立显示，礼物板继续轮�
       const text='桔子软糖，一起跑吧！';
       for(const [i,hint] of hints.entries()){
         const frame=capture(c=>menu(c,phase,i*5,{label:captionLabel({kind}),speaker,text}));
-        assert.deepEqual(topLine(frame),[label+' · '+speaker,text]);
+        assert.deepEqual(captionLine(frame),[label+' · '+speaker,text]);
         checkHeading(frame,hint);
         assert.deepEqual(fixedList(frame),slots);
         const silent=capture(c=>menu(c,phase,i*5+.5));

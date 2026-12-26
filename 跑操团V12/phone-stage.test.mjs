@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {leadPanel,campPanel} from './gameplay/host-display.mjs';
-import {giftPanel,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
+import {giftPanel,joinPanel,photoCam,phoneCrop,playSpace} from './gameplay/phone-stage.mjs';
+import {stageRect} from './gameplay/gift-arrival.mjs';
 import {teamFrame} from './gameplay/team-camera.mjs';
 import {menu,header} from './gameplay/track-hud.mjs';
 import {launchMode} from './start.mjs';
@@ -23,7 +24,11 @@ test('手机裁切保留顶部比分和应援、全景跑道、内场礼物板�
   assert.equal(teamFrame.left+teamFrame.right,540);
   assert.ok(teamFrame.right-teamFrame.left>=400 && teamFrame.bottom-teamFrame.top>=365);
   assert.ok(leadPanel.y>139 && leadPanel.y+leadPanel.h<campPanel.y);
-  assert.ok(campPanel.y+campPanel.h<teamFrame.top && teamFrame.bottom<=881);
+  assert.equal(campPanel.y+campPanel.h,237);
+  assert.ok(campPanel.y+campPanel.h+12<=teamFrame.top && teamFrame.bottom<=855);
+  assert.equal((board.top+board.bottom)/2,556);
+  assert.ok(joinPanel.y>teamFrame.top && joinPanel.y+joinPanel.height<board.top);
+  assert.ok(stageRect.y>board.bottom && stageRect.y+stageRect.height<teamFrame.bottom);
   assert.ok(inside(board,teamFrame));
   for(const crop of screens)for(const {x,y,w,h} of [leadPanel,campPanel]){
     assert.ok(inside({left:x,top:y,right:x+w,bottom:y+h},crop));
@@ -75,13 +80,14 @@ test('满员时双熊标题、冲刺提醒、距离与字幕在所有手机裁�
       {speaker:'主持人',text:'一二布布跑操团，两边的小熊都在做最后的冲刺。'}]){
       const {boxes,labels}=captureCard(c=>menu(c,state,60,caption));
       assert.ok(score.bottom<leadPanel.y);
-      const bubble=boxes.find(box=>box.top>campPanel.y+campPanel.h && box.bottom<teamFrame.top);
-      const lines=labels.filter(l=>l.top>campPanel.y+campPanel.h && l.bottom<teamFrame.top);
+      const bubble=boxes.find(box=>box.top>teamFrame.bottom);
+      const lines=labels.filter(l=>l.top>teamFrame.bottom);
       if(!caption){
         assert.equal(bubble,undefined);
         assert.deepEqual(lines,[]);
         continue;
       }
+      assert.ok(bubble.top>=teamFrame.bottom+6 && bubble.bottom<=900);
       for(const crop of screens)assert.ok(inside(bubble,crop));
       if(caption.speaker==='主持人')assert.deepEqual(lines.map(l=>l.label),[caption.text]);
       else {

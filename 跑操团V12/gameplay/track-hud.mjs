@@ -8,6 +8,7 @@ import {atStart,campBoard,campPanel,leadBoard,leadPanel,voteFace,lanePowers,gift
 import {campStyle} from './nametags.mjs';
 import {venueFor} from './venues.mjs';
 import {giftPanel,joinPanel} from './phone-stage.mjs';
+import {teamFrame} from './team-camera.mjs';
 
 const paper='#fffdf3',green='#23543e',pink='#ad2748';
 const icons={};
@@ -177,7 +178,8 @@ function speakerTag(speaker,label){
   return speaker?(label?label+' · '+speaker:speaker):'';
 }
 
-const speechY=campPanel.y+campPanel.h+23;
+// The raised track leaves a clear row below both lanes, out of the name tags.
+const speechY=teamFrame.bottom+24;
 function drawBubble(c,line,speaker,label){
   const white=speaker==='一二',host=speaker==='主持人';
   const tag=speakerTag(speaker,label);

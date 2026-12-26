@@ -13,11 +13,11 @@ import {arrangeEffects,drawCharm,drawHop,drawLink,drawFeature,drawJets} from './
 import {teamPainter} from './bears.mjs';
 import {drawAlbum} from './race-album.mjs';
 import {drawRaceLanes,drawNitro,drawPeels,drawPowerTrails} from './race-effects.mjs';
-import {drawGiftArrival,stageRect} from './gift-arrival.mjs';
+import {drawGiftArrival,stageRect,glint} from './gift-arrival.mjs';
 import {sprintRibbon,teamDisc,captainBadge,drawCaptainCheer} from './camp-effects.mjs';
-import {campStyle,drawBadges} from './nametags.mjs';
+import {campStyle,drawBadges,fitName,drawName} from './nametags.mjs';
 import {WARMUP,LAP_METERS,JUMP_SECONDS,PACER_ROW,advanceCourse,standings,raceRemaining,CAMP_SECONDS,STEP_SECONDS,teamRules,holdLaneEffects} from './game.mjs';
-import {trackBounds,clampTrackX,trackLayer,track,runningOrder,runnerSize,layer,oval,seeded,clamp,mix,ease,TAU,W,H} from './field.mjs';
+import {trackBounds,clampTrackX,trackLayer,track,runningOrder,runnerSize,layer,oval,seeded,clamp,mix,ease,TAU,W,H,box,text} from './field.mjs';
 
 const rand=seeded(8283);
 const drops=Array.from({length:138},()=>({x:rand()*W,y:rand()*H,r:rand(),v:rand()+.55}));
@@ -148,21 +148,29 @@ export function startingLine(s){
     jump:hop&&ready(s)?{id:hop.white?-1:-2,at:hop.at,until:hop.at+JUMP_SECONDS}:null};
 }
 
-// A running V15 host may predate warmHeartAt. Annotate only the renderer's
-// snapshot, and only for a new seat with an unambiguous, fresh heart receipt.
+// Backfill arrivals on renderer snapshots from older live hosts. A null
+// freeJoinAt is an explicit gift seat, only a missing field needs inference.
+const snapshotClock=s=>s.now-(s.lobby?.remaining??0);
+const continuous=s=>ready(s)&&s.source.connected&&!s.source.reconnecting&&!(s.photoUntil>s.now);
 export function syncWarmHearts(s,last){
-  if(!last || s.round!==last.round || !s.players.length || (!s.lobby && s.elapsed>=2.6))return;
+  if(!last || s.round!==last.round || s.companionSeed!==last.companionSeed || !s.players.length)return;
   const previous=new Map(last.players.map(p=>[p.id,p]));
-  const hearts=s.lobby && last.lobby && ready(s) && ready(last)
-    ? s.feed?.filter(e=>e.sound==='heart' && e.seq>(last.feed?.[0]?.seq??0)) : null;
+  const now=snapshotClock(s),gap=now-snapshotClock(last);
+  const fresh=continuous(s)&&continuous(last)&&gap>=0&&gap<=.8;
+  const receipts=s.feed?.filter(e=>e.seq>(last.feed?.[0]?.seq??0))??[];
   for(const p of s.players){
     if(p.warmHeartAt!=null || p.id<=0)continue;
     const old=previous.get(p.id);
     if(old){
       if(old.warmHeartAt!=null)p.warmHeartAt=old.warmHeartAt;
-    }else if(hearts?.some(e=>e.message.replace(/ ×\d+$/u,'')===p.name+' · 加入跑操') &&
+      if(p.freeJoinAt===undefined && old.freeJoinAt!=null && now-old.freeJoinAt<2.6)p.freeJoinAt=old.freeJoinAt;
+    }else if(s.lobby && last.lobby && ready(s) && ready(last) &&
+             receipts.some(e=>e.sound==='heart' && e.message.replace(/ ×\d+$/u,'')===p.name+' · 加入跑操') &&
              !s.players.some(q=>q.id!==p.id && q.name===p.name)){
-      p.warmHeartAt=s.now-s.lobby.remaining;
+      p.warmHeartAt=now;
+    }else if(p.freeJoinAt===undefined && fresh && p.joined>=last.now-1e-6 &&
+             !receipts.some(e=>e.message.startsWith(p.name+' · '))){
+      p.freeJoinAt=s.lobby?now:p.joined;
     }
   }
 }
@@ -201,6 +209,71 @@ function drawWelcome(c,a){
   c.restore();
 }
 
+// Follow the same moving lane into the new slot. Keep a separate ground
+// point so the shadow, the landing ring and the feet agree even on bends.
+function joinArrival(a,age,front,slot,shape){
+  a.high=true;
+  a.joinAge=age;
+  if(age>=1.65)return;
+  const packed=a.p.packed;
+  const u=ease((age-.14)/1.08),arc=4*u*(1-u);
+  const from=track(front-(packed?.028:.052)*(1-u),slot.row,slot.lane,shape);
+  const bounce=Math.sin(Math.PI*clamp((age-1.22)/.32));
+  const grow=ease(age/.38),settle=ease((age-.86)/.79);
+  a.size*=mix(.32,1+(packed?.28:.48)*(1-settle),grow);
+  // Limit lift on the top bend to keep ears clear of the vote bar.
+  const lift=clamp(from.y-trackBounds.roadTop-a.size*.18,0,packed?49:78);
+  a.x=clampTrackX(from.x,a.size*.56);
+  a.y=from.y-lift*arc-9*bounce;
+  a.dir=from.dir;
+  a.shadow=[a.x,from.y];
+  if(age<1.54){
+    a.pose='jump';
+    a.joinHop={arc:arc+.18*bounce,bend:1-grow+.7*Math.max(0,1-Math.abs(age-1.22)/.13)};
+  }
+}
+
+function joinSparkles(c,a){
+  const age=a.joinAge,land=clamp((age-1.22)/.68);
+  c.save();
+  if(land>0 && land<1){
+    const r=a.size*(.35+.65*land);
+    c.globalAlpha*=1-land;
+    c.beginPath();c.ellipse(a.x,(a.shadow?.[1]??a.y)+a.size*.45,r,r*.26,0,0,TAU);
+    c.strokeStyle='#ffbd25';c.lineWidth=8;c.stroke();
+    c.strokeStyle='#fffbd0';c.lineWidth=4;c.stroke();
+  }
+  c.restore();
+  c.save();
+  c.globalAlpha*=1-ease((age-1.72)/.88);
+  for(let i=0;i<(a.p.packed?4:6);i++){
+    const angle=age*2.5+i*TAU/(a.p.packed?4:6);
+    const r=a.size*(.58+.16*land),star=9+3*Math.sin(9*age+i*2);
+    const x=a.x+r*Math.cos(angle),y=a.y+r*.87*Math.sin(angle);
+    glint(c,x,y,star+1,'#ffb009');c.strokeStyle='#c56a05';c.lineWidth=1.4;c.stroke();
+    glint(c,x,y,star*.68,'#ffffdd');
+  }
+  c.restore();
+}
+
+// The gift close-up always has priority over the short welcome card.
+function joinWelcome(c,group){
+  const arrivals=group.filter(a=>a.joinAge!=null);
+  if(!arrivals.length)return;
+  const {p,joinAge:age}=arrivals.reduce((a,b)=>a.joinAge<b.joinAge?a:b);
+  const {x,y,width:w,height:h}=stageRect,style=campStyle[p.camp];
+  const fade=ease(age/.22)*(1-ease((age-2.18)/.42));
+  c.save();c.globalAlpha*=fade;c.translate(x+w/2,y+h/2);c.scale(.88+.12*fade,.88+.12*fade);
+  box(c,-w/2,-h/2,w,h,15,'#fff9db','#fff',2,2);
+  box(c,-w/2+1,-h/2+1,w-2,h-2,14,'#fff9db',style.rim,2);
+  const many=arrivals.length>1;
+  text(c,many?'欢迎新队友':'欢迎加入'+style.label,0,-9,13,112,style.ink);
+  const name=many?arrivals.length+' 位小熊入队啦':p.name;
+  drawName(c,fitName(c,name,w-18,17,1),0,8,style.ink);
+  for(const side of [-1,1])glint(c,side*58,-9,6,'#ed9700');
+  c.restore();
+}
+
 export function cast(s,front,t,slots,order) {
   // Reserve the actual prop rows on entry, even if two senders were
   // side by side. On exit, let the remaining vehicles close the gap together.
@@ -226,11 +299,14 @@ export function cast(s,front,t,slots,order) {
     const baseSize=p.mate?(s.weather==='sun'?58:56):mix(runnerSize(p.packed,s.weather),36,p.density??0);
     const captainBonus=p.mate?10:12;
     const arriving=age>=-1e-6 && age<2.6;
+    const joinAge=p.freeJoinAt==null?Infinity:arrivalClock-p.freeJoinAt;
+    const joining=!arriving && joinAge>=-1e-6 && joinAge<2.6;
     if(waiting){
       const high=ready(s)&&s.lobby.locateUntil>t&&s.lobby.locateId===p.id;
       const size=baseSize+(p.pacer?captainBonus:high?9:0);
       const runner={p,x,y,dir,size,pose:'stand',progress:0,high,isLeader:false};
       if(arriving)heartArrival(runner,age,front,slot,s.trackShape,busy);
+      else if(joining)joinArrival(runner,joinAge,front,slot,s.trackShape);
       result.push(runner);
       continue;
     }
@@ -261,7 +337,7 @@ export function cast(s,front,t,slots,order) {
       progress=clamp(1-stop/teamRules.rose.seconds);
     } else if(charmed){
       pose='stand';
-    } else if (!showingOff && t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
+    } else if (!joining && !showingOff && t-p.joined<1 && p.joined>s.now-s.elapsed+1e-6 &&
         !isLeader && !p.mate && !s.effects.some(e=>e.id===p.id&&['water','emperor','tycoon'].includes(e.kind))) {
       const a=ease(t-p.joined);
       // Join from the same moving lane, even on the far side of the field.
@@ -286,9 +362,11 @@ export function cast(s,front,t,slots,order) {
         runner.boostAngle=Math.atan2(position.y-prev.y,position.x-prev.x);
       }
     }
-    if(arriving && !showingOff && !isLeader && !p.mate && pose==='run' && !(p.giant>t) &&
-       !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon'].includes(e.kind)))
-      heartArrival(runner,age,front,slot,s.trackShape,busy);
+    if((arriving||joining) && !showingOff && !isLeader && !p.mate && !(p.giant>t) &&
+       !s.effects.some(e=>e.id===p.id && ['water','emperor','tycoon'].includes(e.kind))){
+      if(arriving && pose==='run')heartArrival(runner,age,front,slot,s.trackShape,busy);
+      else if(joining && pose!=='slip')joinArrival(runner,joinAge,front,slot,s.trackShape);
+    }
     result.push(runner);
   }
   // An empty lane can still be hit. Keep linked captains holding hands.
@@ -370,6 +448,8 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
         x,top:y-a.h-2,bottom:y+a.h+2,high:true,leader:false});
       continue;
     }
+    const appearing=a.joinAge<.22;
+    if(appearing){c.save();c.globalAlpha*=ease(a.joinAge/.22);}
     teamDisc(c,a,t);
     ground(c,a.shadow?.[0]??x,a.shadow?.[1]??y,size,high);
     drawNitro(c,a,t);
@@ -377,10 +457,12 @@ export function drawTeam(c,s,t,{group,jets,front=s.front},paintRunner,camera) {
     if(a.tilt){c.save();c.translate(x,y);c.rotate(a.tilt);c.translate(-x,-y);}
     if(high) flash(c,x,y,t);
     paintRunner(c,x,y,size,{time:t+p.id*.31,strideTime:a.strideTime??t,
-      charmed:a.charmed,showingOff:a.showingOff,gazeY:a.gazeY,boosted:a.strideTime!=null,camp:p.camp,white:p.white,dir,pose,progress,hop:a.hop,leader:isLeader,
+      charmed:a.charmed,showingOff:a.showingOff,gazeY:a.gazeY,boosted:a.strideTime!=null,camp:p.camp,white:p.white,dir,pose,progress,hop:a.hop??a.joinHop,leader:isLeader,
       paired:!!p.mate,weather:s.weather,warmup});
     if(a.arrival!=null)drawWelcome(c,a);
+    if(a.joinAge!=null)joinSparkles(c,a);
     if(a.tilt)c.restore();
+    if(appearing){c.restore();continue;}
     if(!a.charmed && ((drink&&p.id===-2)||(!atStart(s)&&p.drinkUntil>t)))waterCup(c,clampTrackX(x+dir*.32*size,13),y+size*.22,t,Math.min(1.45,size/36));
     if (x<=trackBounds.left || x>=trackBounds.right) continue;
     const top=y-size*(s.weather!=='sun' ? .67 : .55);
@@ -471,6 +553,6 @@ export function renderer(canvas) {
     c.restore();
     liveNotice(c,s);
     drawHud(c,s,s.distance,t,caption);
-    drawGiftArrival(c,s,t);
+    if(!drawGiftArrival(c,s,t) && ready(s))joinWelcome(c,scene.group);
   };
 }

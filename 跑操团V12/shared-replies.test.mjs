@@ -40,7 +40,7 @@ function setup(t,{render,race=true}={}){
 test('热身和跑操的相同问题只答一次，分别显示昵称、读音，同一人重复发送不多占位置',async t=>{
   for(const race of [false,true]){
     const {send,n,g,advance,requests,heard,published,io}=setup(t,{race});
-    send('Momo🌈','加入。','a');
+    send('Momo🌈','怎么进入？','a');
     await advance(350);
     send('Momo🌈','怎么加入','a');
     send('小梨','加入！','b');

@@ -4,7 +4,7 @@
 import {oval,grad,layer,seeded,W} from './field.mjs';
 
 export const photoCam=Object.freeze({x:64.8,y:116,scale:.76});
-export const infieldY=582;
+export const infieldY=556;
 const width=198,height=226;
 export const giftPanel=Object.freeze({x:(W-width)/2,y:infieldY-height/2,width,height});
 export const joinPanel=Object.freeze({x:W/2-74,y:giftPanel.y-53,width:148,height:49});
